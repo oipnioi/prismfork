@@ -57,8 +57,10 @@ QList<BedrockVersionPtr> BedrockVersionList::scanInstalledPackages()
     try {
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
         didInit = true;
-    } catch (const winrt::hresult_changed_mode&) {
-        // Thread already initialized COM/WinRT (e.g. Qt GUI STA); reuse existing apartment.
+    } catch (const winrt::hresult_error& err) {
+        // RPC_E_CHANGED_MODE (0x80010106): thread already initialized COM/WinRT (e.g. Qt GUI STA); reuse existing apartment.
+        if (err.code() != winrt::hresult{ static_cast<int32_t>(0x80010106) })
+            qWarning() << "BedrockVersionList init_apartment failed:" << static_cast<uint32_t>(err.code()) << toQString(err.message());
     }
 
     try {

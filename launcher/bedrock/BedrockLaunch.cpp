@@ -54,7 +54,8 @@ QString queryAumidViaWinRT(const QString& packageFamilyName)
     try {
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
         didInit = true;
-    } catch (const winrt::hresult_changed_mode&) {
+    } catch (const winrt::hresult_error&) {
+        // RPC_E_CHANGED_MODE: thread already initialized COM/WinRT; reuse existing apartment.
     }
 
     QString aumid;
