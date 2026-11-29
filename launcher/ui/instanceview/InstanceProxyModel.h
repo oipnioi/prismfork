@@ -22,13 +22,24 @@ class InstanceProxyModel : public QSortFilterProxyModel {
     Q_OBJECT
 
    public:
+    enum class EditionFilter {
+        All = 0,
+        Java,
+        Bedrock,
+    };
+
     InstanceProxyModel(QObject* parent = 0);
+
+    EditionFilter editionFilter() const { return m_editionFilter; }
+    void setEditionFilter(EditionFilter filter);
 
    protected:
     QVariant data(const QModelIndex& index, int role) const override;
+    bool filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const override;
     bool lessThan(const QModelIndex& left, const QModelIndex& right) const override;
     bool subSortLessThan(const QModelIndex& left, const QModelIndex& right) const;
 
    private:
     QCollator m_naturalSort;
+    EditionFilter m_editionFilter = EditionFilter::All;
 };

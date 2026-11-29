@@ -46,7 +46,7 @@ class BedrockInstance : public BaseInstance {
     QStringList getLogFileSearchPaths() override { return { instanceRoot() }; }
     QMap<QString, QString> getVariables() override;
 
-    bool canEdit() const override { return false; }
+    bool canEdit() const override { return true; }
     bool canExport() const override { return false; }
     void populateLaunchMenu(QMenu* menu) override { Q_UNUSED(menu); }
 

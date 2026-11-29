@@ -454,6 +454,8 @@ set(JAVA_SOURCES
 set(BEDROCK_SOURCES
     bedrock/BedrockInstance.h
     bedrock/BedrockInstance.cpp
+    bedrock/BedrockInstanceCreationTask.h
+    bedrock/BedrockInstanceCreationTask.cpp
     bedrock/BedrockLaunch.h
     bedrock/BedrockLaunch.cpp
     bedrock/BedrockLaunchTask.h
@@ -935,6 +937,8 @@ SET(LAUNCHER_SOURCES
     ui/pages/instance/ModFolderPage.h
     ui/pages/instance/NotesPage.cpp
     ui/pages/instance/NotesPage.h
+    ui/pages/instance/BedrockSettingsPage.cpp
+    ui/pages/instance/BedrockSettingsPage.h
     ui/pages/instance/LogPage.cpp
     ui/pages/instance/LogPage.h
     ui/pages/instance/InstanceSettingsPage.h
@@ -972,6 +976,8 @@ SET(LAUNCHER_SOURCES
     ui/pages/global/APIPage.h
 
     # GUI - platform pages
+    ui/pages/modplatform/BedrockPage.cpp
+    ui/pages/modplatform/BedrockPage.h
     ui/pages/modplatform/CustomPage.cpp
     ui/pages/modplatform/CustomPage.h
 

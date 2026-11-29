@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+#include <QMap>
+#include <QWidget>
+
+#include "ui/pages/BasePage.h"
+
+class BedrockInstance;
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QPushButton;
+
+class BedrockSettingsPage : public QWidget, public BasePage {
+    Q_OBJECT
+
+   public:
+    explicit BedrockSettingsPage(BedrockInstance* instance, QWidget* parent = nullptr);
+    ~BedrockSettingsPage() override = default;
+
+    QString id() const override { return QStringLiteral("bedrock_settings"); }
+    QString displayName() const override { return tr("Bedrock Settings"); }
+    QIcon icon() const override { return QIcon::fromTheme(QStringLiteral("instance-settings")); }
+    QString helpPage() const override { return {}; }
+
+    bool apply() override;
+    void openedImpl() override;
+    void retranslate() override;
+
+   private slots:
+    void scanInstalled();
+    void updateDetectedPath();
+
+   private:
+    BedrockInstance* m_instance = nullptr;
+    QComboBox* m_familyCombo = nullptr;
+    QCheckBox* m_uwpCheck = nullptr;
+    QCheckBox* m_gdkCheck = nullptr;
+    QLabel* m_familyLabel = nullptr;
+    QLabel* m_modeLabel = nullptr;
+    QLabel* m_pathTitleLabel = nullptr;
+    QLabel* m_installPathLabel = nullptr;
+    QPushButton* m_scanButton = nullptr;
+    QMap<QString, QString> m_detectedPaths;
+};

@@ -18,7 +18,9 @@
 #include <BaseInstance.h>
 #include <icons/IconList.h>
 #include "Application.h"
+#include "InstanceList.h"
 #include "InstanceView.h"
+#include "bedrock/BedrockInstance.h"
 
 #include <QDebug>
 
@@ -28,6 +30,31 @@ InstanceProxyModel::InstanceProxyModel(QObject* parent) : QSortFilterProxyModel(
     m_naturalSort.setCaseSensitivity(Qt::CaseSensitivity::CaseInsensitive);
     // FIXME: use loaded translation as source of locale instead, hook this up to translation changes
     m_naturalSort.setLocale(QLocale::system());
+}
+
+void InstanceProxyModel::setEditionFilter(EditionFilter filter)
+{
+    if (m_editionFilter == filter)
+        return;
+    m_editionFilter = filter;
+    invalidateFilter();
+}
+
+bool InstanceProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const
+{
+    if (m_editionFilter == EditionFilter::All)
+        return true;
+
+    if (!sourceModel())
+        return false;
+
+    const QModelIndex idx = sourceModel()->index(sourceRow, 0, sourceParent);
+    auto* instance = static_cast<BaseInstance*>(idx.data(InstanceList::InstancePointerRole).value<void*>());
+    if (!instance)
+        return true;
+
+    const bool isBedrock = dynamic_cast<BedrockInstance*>(instance) != nullptr;
+    return m_editionFilter == EditionFilter::Bedrock ? isBedrock : !isBedrock;
 }
 
 QVariant InstanceProxyModel::data(const QModelIndex& index, int role) const

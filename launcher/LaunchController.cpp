@@ -55,6 +55,7 @@
 
 #include "BuildConfig.h"
 #include "JavaCommon.h"
+#include "bedrock/BedrockInstance.h"
 #include "launch/steps/TextPrint.h"
 #include "tasks/Task.h"
 #include "ui/dialogs/ChooseOfflineNameDialog.h"
@@ -65,6 +66,11 @@ void LaunchController::executeTask()
 {
     if (!m_instance) {
         emitFailed(tr("No instance specified!"));
+        return;
+    }
+
+    if (dynamic_cast<BedrockInstance*>(m_instance.get()) != nullptr) {
+        launchInstance();
         return;
     }
 
@@ -367,8 +373,9 @@ bool LaunchController::reauthenticateAccount(const MinecraftAccountPtr& account,
 
 void LaunchController::launchInstance()
 {
+    const bool isBedrock = dynamic_cast<BedrockInstance*>(m_instance.get()) != nullptr;
     Q_ASSERT(m_instance != nullptr);
-    Q_ASSERT(m_session.get() != nullptr);
+    Q_ASSERT(isBedrock || m_session.get() != nullptr);
 
     if (!m_instance->reloadSettings()) {
         QMessageBox::critical(m_parentWidget, tr("Error!"), tr("Couldn't load the instance profile."));
@@ -392,20 +399,22 @@ void LaunchController::launchInstance()
     connect(m_launcher, &LaunchTask::failed, this, &LaunchController::onFailed);
     connect(m_launcher, &LaunchTask::requestProgress, this, &LaunchController::onProgressRequested);
 
-    // Prepend Online and Auth Status
-    QString online_mode;
-    if (m_actualLaunchMode == LaunchMode::Normal) {
-        online_mode = "online";
+    if (!isBedrock) {
+        // Prepend Online and Auth Status
+        QString online_mode;
+        if (m_actualLaunchMode == LaunchMode::Normal) {
+            online_mode = "online";
 
-        // Prepend Server Status
-        const QStringList servers = { "login.microsoftonline.com", "session.minecraft.net", "textures.minecraft.net", "api.mojang.com" };
+            // Prepend Server Status
+            const QStringList servers = { "login.microsoftonline.com", "session.minecraft.net", "textures.minecraft.net", "api.mojang.com" };
 
-        m_launcher->prependStep(makeShared<PrintServers>(m_launcher, servers));
-    } else {
-        online_mode = m_actualLaunchMode == LaunchMode::Demo ? "demo" : "offline";
+            m_launcher->prependStep(makeShared<PrintServers>(m_launcher, servers));
+        } else {
+            online_mode = m_actualLaunchMode == LaunchMode::Demo ? "demo" : "offline";
+        }
+
+        m_launcher->prependStep(makeShared<TextPrint>(m_launcher, "Launched instance in " + online_mode + " mode\n", MessageLevel::Launcher));
     }
-
-    m_launcher->prependStep(makeShared<TextPrint>(m_launcher, "Launched instance in " + online_mode + " mode\n", MessageLevel::Launcher));
 
     // Prepend Version
     {

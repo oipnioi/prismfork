@@ -56,6 +56,8 @@ class BedrockVersionList : public BaseVersionList {
 
     static bool isSupportedPackageFamily(const QString& familyName);
     static QString channelForFamily(const QString& familyName);
+    static QString releaseFamilyName();
+    static QString previewFamilyName();
     static QList<BedrockVersionPtr> scanInstalledPackages();
 
    public slots:

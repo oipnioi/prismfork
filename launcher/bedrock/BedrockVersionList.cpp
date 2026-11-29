@@ -49,6 +49,16 @@ QString BedrockVersionList::channelForFamily(const QString& familyName)
     return tr("Release");
 }
 
+QString BedrockVersionList::releaseFamilyName()
+{
+    return QString::fromLatin1(kReleaseFamilyName);
+}
+
+QString BedrockVersionList::previewFamilyName()
+{
+    return QString::fromLatin1(kPreviewFamilyName);
+}
+
 QList<BedrockVersionPtr> BedrockVersionList::scanInstalledPackages()
 {
     QList<BedrockVersionPtr> packages;

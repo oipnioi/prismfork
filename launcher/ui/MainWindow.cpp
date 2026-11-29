@@ -68,8 +68,10 @@
 #include <QProgressDialog>
 #include <QShortcut>
 #include <QStatusBar>
+#include <QTabBar>
 #include <QToolBar>
 #include <QToolButton>
+#include <QVBoxLayout>
 #include <QWidget>
 #include <QWidgetAction>
 #include <memory>
@@ -331,7 +333,30 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         view->setSourceOfGroupCollapseStatus(
             [](const QString& groupName) -> bool { return APPLICATION->instances()->isGroupCollapsed(groupName); });
         connect(view, &InstanceView::groupStateChanged, APPLICATION->instances(), &InstanceList::on_GroupStateChanged);
-        ui->horizontalLayout->addWidget(view);
+
+        auto* viewContainer = new QWidget(this);
+        auto* viewLayout = new QVBoxLayout(viewContainer);
+        viewLayout->setContentsMargins(0, 0, 0, 0);
+        viewLayout->setSpacing(0);
+
+        m_editionTabs = new QTabBar(viewContainer);
+        m_editionTabs->setExpanding(false);
+        m_editionTabs->setDocumentMode(true);
+        m_editionTabs->addTab(tr("All"));
+        m_editionTabs->setTabData(0, static_cast<int>(InstanceProxyModel::EditionFilter::All));
+        m_editionTabs->addTab(tr("Java"));
+        m_editionTabs->setTabData(1, static_cast<int>(InstanceProxyModel::EditionFilter::Java));
+        m_editionTabs->addTab(tr("Bedrock"));
+        m_editionTabs->setTabData(2, static_cast<int>(InstanceProxyModel::EditionFilter::Bedrock));
+        connect(m_editionTabs, &QTabBar::currentChanged, this, [this](int index) {
+            if (!proxymodel || !m_editionTabs || index < 0)
+                return;
+            proxymodel->setEditionFilter(static_cast<InstanceProxyModel::EditionFilter>(m_editionTabs->tabData(index).toInt()));
+        });
+
+        viewLayout->addWidget(m_editionTabs);
+        viewLayout->addWidget(view, 1);
+        ui->horizontalLayout->addWidget(viewContainer);
     }
     // The cat background
     {
@@ -455,6 +480,12 @@ void MainWindow::retranslateUi()
     }
 
     ui->retranslateUi(this);
+
+    if (m_editionTabs && m_editionTabs->count() >= 3) {
+        m_editionTabs->setTabText(0, tr("All"));
+        m_editionTabs->setTabText(1, tr("Java"));
+        m_editionTabs->setTabText(2, tr("Bedrock"));
+    }
 
     MinecraftAccountPtr defaultAccount = APPLICATION->accounts()->defaultAccount();
     if (defaultAccount) {
@@ -1157,6 +1188,8 @@ void MainWindow::processURLs(QList<QUrl> urls)
 
         auto inst = APPLICATION->instances()->getInstanceById(dlg.selectedInstanceKey);
         auto minecraftInst = dynamic_cast<MinecraftInstance*>(inst);
+        if (!minecraftInst)
+            continue;
 
         switch (type) {
             case ModPlatform::ResourceType::ResourcePack:

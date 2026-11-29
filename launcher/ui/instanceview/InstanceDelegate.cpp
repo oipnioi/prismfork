@@ -36,6 +36,7 @@
 #include "InstanceDelegate.h"
 #include <QApplication>
 #include <QDebug>
+#include <QFontMetrics>
 #include <QPainter>
 #include <QTextLayout>
 #include <QTextOption>
@@ -46,6 +47,7 @@
 #include "BaseInstance.h"
 #include "InstanceList.h"
 #include "InstanceView.h"
+#include "bedrock/BedrockInstance.h"
 
 // Origin: Qt
 static void viewItemTextLayout(QTextLayout& textLayout, int lineWidth, qreal& height, qreal& widthUsed)
@@ -310,6 +312,29 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     // FIXME: this really has no business of being here. Make generic.
     auto instance = (BaseInstance*)index.data(InstanceList::InstancePointerRole).value<void*>();
     if (instance) {
+        if (dynamic_cast<BedrockInstance*>(instance) != nullptr) {
+            painter->save();
+            QFont badgeFont = opt.font;
+            badgeFont.setBold(true);
+            if (badgeFont.pointSize() > 0)
+                badgeFont.setPointSize(qMax(6, badgeFont.pointSize() - 2));
+            painter->setFont(badgeFont);
+            const QFontMetrics fm(badgeFont);
+            const QString label = QStringLiteral("BE");
+            const int padX = 4;
+            const int padY = 1;
+            const QRect badgeRect(opt.rect.left() + 4,
+                                  opt.rect.top() + 4,
+                                  fm.horizontalAdvance(label) + padX * 2,
+                                  fm.height() + padY * 2);
+            painter->setRenderHint(QPainter::Antialiasing, true);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(opt.palette.highlight());
+            painter->drawRoundedRect(badgeRect, 3, 3);
+            painter->setPen(opt.palette.highlightedText().color());
+            painter->drawText(badgeRect, Qt::AlignCenter, label);
+            painter->restore();
+        }
         drawBadges(painter, opt, instance, mode, state);
     }
 
