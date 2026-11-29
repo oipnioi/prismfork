@@ -2,6 +2,8 @@
 
 #include "BedrockProcessWatch.h"
 
+#include <iterator>
+
 #include "BaseInstance.h"
 #include "bedrock/BedrockLaunch.h"
 #include "bedrock/BedrockLaunchTask.h"
@@ -19,11 +21,11 @@
 namespace {
 
 constexpr int kPollIntervalMs = 250;
-constexpr qint64 kStartupGraceMs = 15000;
 
 }  // namespace
 
-BedrockProcessWatch::BedrockProcessWatch(BedrockLaunchTask* parent) : LaunchStep(parent), m_bedrockTask(parent)
+BedrockProcessWatch::BedrockProcessWatch(BedrockLaunchTask* parent, int startupGraceMs)
+    : LaunchStep(parent), m_bedrockTask(parent), m_startupGraceMs(startupGraceMs > 0 ? startupGraceMs : 30000)
 {
     m_pollTimer.setInterval(kPollIntervalMs);
     connect(&m_pollTimer, &QTimer::timeout, this, &BedrockProcessWatch::onPollTimer);
@@ -46,6 +48,13 @@ void BedrockProcessWatch::closeHandle()
     m_processHandle = nullptr;
 #endif
     m_watchedPid = -1;
+    m_attachedToGameProcess = false;
+}
+
+void BedrockProcessWatch::failWithLog(const QString& reason)
+{
+    emit logLine(reason + QLatin1Char('\n'), MessageLevel::Error);
+    emitFailed(reason);
 }
 
 bool BedrockProcessWatch::attachToPid(qint64 pid)
@@ -62,6 +71,13 @@ bool BedrockProcessWatch::attachToPid(qint64 pid)
     if (!handle)
         return false;
 
+    wchar_t pathBuf[1024]{};
+    DWORD size = static_cast<DWORD>(std::size(pathBuf));
+    if (::QueryFullProcessImageNameW(handle, 0, pathBuf, &size) && size > 0) {
+        const QString exePath = QString::fromWCharArray(pathBuf, static_cast<qsizetype>(size));
+        m_attachedToGameProcess = BedrockLaunch::isMinecraftExecutable(exePath);
+    }
+
     m_processHandle = static_cast<void*>(handle);
     m_watchedPid = pid;
     return true;
@@ -75,7 +91,7 @@ void BedrockProcessWatch::executeTask()
 {
 #ifdef Q_OS_WIN
     if (!m_parent || !m_parent->baseInstance()) {
-        emitFailed(tr("No Bedrock instance available for process monitoring."));
+        failWithLog(tr("No Bedrock instance available for process monitoring."));
         return;
     }
 
@@ -89,15 +105,9 @@ void BedrockProcessWatch::executeTask()
         }
     }
 
-    if (!m_processHandle && m_installLocation.trimmed().isEmpty()) {
-        m_parent->setPid(-1);
-        m_parent->baseInstance()->setMinecraftRunning(false);
-        emitFailed(tr("Unable to open Bedrock process handle (PID %1).").arg(initialPid));
-        return;
-    }
-
     if (m_processHandle) {
         setStatus(tr("Monitoring Minecraft Bedrock (PID %1)...").arg(m_watchedPid));
+        emit logLine(QStringLiteral("Monitoring Minecraft Bedrock process (PID: %1).\n").arg(m_watchedPid), MessageLevel::Launcher);
     } else {
         setStatus(tr("Waiting for Minecraft Bedrock process..."));
     }
@@ -105,7 +115,7 @@ void BedrockProcessWatch::executeTask()
     m_startupElapsed.start();
     m_pollTimer.start();
 #else
-    emitFailed(tr("Bedrock process monitoring is only supported on Windows."));
+    failWithLog(tr("Bedrock process monitoring is only supported on Windows."));
 #endif
 }
 
@@ -129,13 +139,22 @@ void BedrockProcessWatch::onPollTimer()
             exitCode = 1;
         }
 
+        const bool wasGameProcess = m_attachedToGameProcess;
         closeHandle();
 
         // UWP activation broker/splash PID may exit while the main Minecraft.Windows.exe process continues.
         const QList<qint64> surviving = BedrockLaunch::findRunningGamePids(m_installLocation);
         if (!surviving.isEmpty() && attachToPid(surviving.first())) {
             m_parent->setPid(m_watchedPid);
+            m_attachedToGameProcess = true;
             setStatus(tr("Monitoring Minecraft Bedrock (PID %1)...").arg(m_watchedPid));
+            return;
+        }
+
+        if (!wasGameProcess && exitCode == 0 && m_startupElapsed.elapsed() < m_startupGraceMs) {
+            // Transient UWP/GDK activation helper exited before Minecraft.Windows.exe spawned; keep polling.
+            m_parent->setPid(-1);
+            setStatus(tr("Waiting for Minecraft Bedrock process..."));
             return;
         }
 
@@ -147,16 +166,18 @@ void BedrockProcessWatch::onPollTimer()
     const QList<qint64> pids = BedrockLaunch::findRunningGamePids(m_installLocation);
     if (!pids.isEmpty() && attachToPid(pids.first())) {
         m_parent->setPid(m_watchedPid);
+        m_attachedToGameProcess = true;
         setStatus(tr("Monitoring Minecraft Bedrock (PID %1)...").arg(m_watchedPid));
+        emit logLine(QStringLiteral("Monitoring Minecraft Bedrock process (PID: %1).\n").arg(m_watchedPid), MessageLevel::Launcher);
         return;
     }
 
-    if (m_startupElapsed.elapsed() >= kStartupGraceMs) {
+    if (m_startupElapsed.elapsed() >= m_startupGraceMs) {
         m_pollTimer.stop();
         m_parent->setPid(-1);
         if (auto* inst = m_parent->baseInstance())
             inst->setMinecraftRunning(false);
-        emitFailed(tr("Timed out waiting for Minecraft Bedrock process."));
+        failWithLog(tr("Timed out waiting for Minecraft Bedrock process."));
     }
 #endif
 }
@@ -167,12 +188,11 @@ void BedrockProcessWatch::finishGame(quint32 exitCode)
     if (auto* inst = m_parent->baseInstance())
         inst->setMinecraftRunning(false);
 
-    emit logLine(QStringLiteral("Minecraft Bedrock exited with code %1.\n").arg(exitCode), MessageLevel::Launcher);
-
     if (exitCode == 0) {
+        emit logLine(QStringLiteral("Minecraft Bedrock exited with code %1.\n").arg(exitCode), MessageLevel::Launcher);
         emitSucceeded();
     } else {
-        emitFailed(tr("Minecraft Bedrock exited with code %1 (0x%2).").arg(exitCode).arg(QString::number(exitCode, 16)));
+        failWithLog(tr("Minecraft Bedrock exited with code %1 (0x%2).").arg(exitCode).arg(QString::number(exitCode, 16)));
     }
 }
 

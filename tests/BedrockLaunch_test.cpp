@@ -2,13 +2,17 @@
 
 #include <QDir>
 #include <QFile>
+#include <QList>
+#include <QPair>
 #include <QTemporaryDir>
 #include <QTest>
 #include <memory>
 
+#include <MessageLevel.h>
 #include <bedrock/BedrockInstance.h>
 #include <bedrock/BedrockLaunch.h>
 #include <bedrock/BedrockLaunchTask.h>
+#include <bedrock/BedrockProcessWatch.h>
 #include <settings/INISettingsObject.h>
 
 namespace {
@@ -27,6 +31,44 @@ void registerBaseGlobalSettings(INISettingsObject& global)
     global.registerSetting("ConsoleMaxLines", 100000);
     global.registerSetting("ConsoleOverflowStop", true);
 }
+
+struct TestBedrockEnv {
+    QTemporaryDir rootDir;
+    std::unique_ptr<INISettingsObject> globalSettings;
+    std::unique_ptr<BedrockInstance> instance;
+    std::unique_ptr<BedrockLaunchTask> task;
+    BedrockVersionPtr pkg;
+
+    bool init(bool writeManifest = true)
+    {
+        if (!rootDir.isValid())
+            return false;
+        if (writeManifest) {
+            QFile manifest(QDir(rootDir.path()).filePath(QStringLiteral("AppxManifest.xml")));
+            if (!manifest.open(QIODevice::WriteOnly | QIODevice::Text))
+                return false;
+            manifest.write(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+                "<Package><Identity Name=\"Microsoft.MinecraftUWP\" Version=\"1.26.1301.0\" />\n"
+                "<Applications><Application Id=\"Game\" Executable=\"Minecraft.Windows.exe\" /></Applications></Package>");
+            manifest.close();
+        }
+        globalSettings = std::make_unique<INISettingsObject>(QDir(rootDir.path()).filePath(QStringLiteral("global.cfg")));
+        registerBaseGlobalSettings(*globalSettings);
+
+        auto instSettings = std::make_unique<INISettingsObject>(QDir(rootDir.path()).filePath(QStringLiteral("instance.cfg")));
+        instance = std::make_unique<BedrockInstance>(globalSettings.get(), std::move(instSettings), rootDir.path());
+        instance->setPackageFamilyName(QStringLiteral("MICROSOFT.MINECRAFTUWP_8wekyb3d8bbwe"));
+
+        task = BedrockLaunchTask::create(instance.get());
+        pkg = std::make_shared<BedrockVersion>();
+        pkg->packageFamilyName = QStringLiteral("MICROSOFT.MINECRAFTUWP_8wekyb3d8bbwe");
+        pkg->packageFullName = QStringLiteral("MICROSOFT.MINECRAFTUWP_1.26.1301.0_x64__8wekyb3d8bbwe");
+        pkg->installLocation = rootDir.path();
+        pkg->version = Version(QStringLiteral("1.26.1301.0"));
+        return task != nullptr;
+    }
+};
 
 }  // namespace
 
@@ -113,6 +155,104 @@ class BedrockLaunchTest : public QObject {
         QVERIFY(!missingPkgStep.wasSuccessful());
         QVERIFY(missingPkgStep.failReason().contains(QStringLiteral("not installed")));
         QVERIFY(!task->isFinished());
+    }
+
+    void test_activationFailureLogsErrorToConsole()
+    {
+        TestBedrockEnv env;
+        QVERIFY(env.init());
+
+        BedrockLaunch step(
+            env.task.get(), [pkg = env.pkg]() -> QList<BedrockVersionPtr> { return { pkg }; },
+            [](const QString& aumid, qint64*, QString* errOut) {
+                if (errOut)
+                    *errOut = QStringLiteral("ActivateApplication(%1) failed: HRESULT 0x80070002").arg(aumid);
+                return false;
+            });
+        QVERIFY(disconnect(&step, &LaunchStep::finished, env.task.get(), &LaunchTask::onStepFinished));
+
+        QList<QPair<QString, MessageLevel>> logs;
+        connect(&step, &LaunchStep::logLine, &step, [&logs](const QString& line, MessageLevel level) { logs.append({ line, level }); });
+
+        step.start();
+        QVERIFY(step.isFinished());
+        QVERIFY(!step.wasSuccessful());
+
+        bool hasErrorLog = false;
+        for (const auto& entry : logs) {
+            if (entry.second == MessageLevel::Error && entry.first.contains(QStringLiteral("0x80070002"))) {
+                hasErrorLog = true;
+                break;
+            }
+        }
+        QVERIFY(hasErrorLog);
+    }
+
+    void test_activationSuccessLogsPid()
+    {
+        TestBedrockEnv env;
+        QVERIFY(env.init());
+
+        BedrockLaunch step(
+            env.task.get(), [pkg = env.pkg]() -> QList<BedrockVersionPtr> { return { pkg }; },
+            [](const QString&, qint64* pidOut, QString*) {
+                if (pidOut)
+                    *pidOut = 4242;
+                return true;
+            });
+        QVERIFY(disconnect(&step, &LaunchStep::finished, env.task.get(), &LaunchTask::onStepFinished));
+
+        QList<QPair<QString, MessageLevel>> logs;
+        connect(&step, &LaunchStep::logLine, &step, [&logs](const QString& line, MessageLevel level) { logs.append({ line, level }); });
+
+        step.start();
+        QVERIFY(step.isFinished());
+        QVERIFY(step.wasSuccessful());
+        QCOMPARE(env.task->pid(), 4242);
+        QVERIFY(env.instance->isMinecraftRunning());
+
+        bool hasPidLog = false;
+        for (const auto& entry : logs) {
+            if (entry.second == MessageLevel::Launcher && entry.first.contains(QStringLiteral("PID: 4242"))) {
+                hasPidLog = true;
+                break;
+            }
+        }
+        QVERIFY(hasPidLog);
+    }
+
+    void test_processWatchPollsWithoutInstallLocationAndLogsTimeout()
+    {
+        TestBedrockEnv env;
+        QVERIFY(env.init(false));
+
+        env.task->setPid(-1);
+        env.task->setInstallLocation(QString());
+
+        BedrockProcessWatch watch(env.task.get(), 40);
+        QVERIFY(disconnect(&watch, &LaunchStep::finished, env.task.get(), &LaunchTask::onStepFinished));
+
+        QList<QPair<QString, MessageLevel>> logs;
+        connect(&watch, &LaunchStep::logLine, &watch, [&logs](const QString& line, MessageLevel level) { logs.append({ line, level }); });
+
+        watch.start();
+#ifdef Q_OS_WIN
+        // Must enter polling mode rather than failing synchronously when installLocation is empty and pid <= 0.
+        QVERIFY(watch.isRunning());
+        QVERIFY(!watch.isFinished());
+        QTRY_VERIFY_WITH_TIMEOUT(watch.isFinished(), 3000);
+#endif
+        QVERIFY(watch.isFinished());
+        QVERIFY(!watch.wasSuccessful());
+
+        bool hasErrorLog = false;
+        for (const auto& entry : logs) {
+            if (entry.second == MessageLevel::Error && !entry.first.trimmed().isEmpty()) {
+                hasErrorLog = true;
+                break;
+            }
+        }
+        QVERIFY(hasErrorLog);
     }
 };
 

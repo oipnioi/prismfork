@@ -94,10 +94,27 @@ QList<BedrockVersionPtr> BedrockVersionList::scanInstalledPackages()
                                          .arg(ver.Build)
                                          .arg(ver.Revision));
 
-            try {
-                entry->installLocation = toQString(pkg.InstalledLocation().Path());
-            } catch (const winrt::hresult_error&) {
-                // Staged or broken registrations may lack an accessible folder path.
+            if constexpr (requires { pkg.InstalledPath(); }) {
+                try {
+                    entry->installLocation = toQString(pkg.InstalledPath());
+                } catch (const winrt::hresult_error&) {
+                }
+            }
+            if (entry->installLocation.isEmpty()) {
+                if constexpr (requires { pkg.EffectivePath(); }) {
+                    try {
+                        entry->installLocation = toQString(pkg.EffectivePath());
+                    } catch (const winrt::hresult_error&) {
+                    }
+                }
+            }
+            if (entry->installLocation.isEmpty()) {
+                try {
+                    if (auto loc = pkg.InstalledLocation())
+                        entry->installLocation = toQString(loc.Path());
+                } catch (const winrt::hresult_error&) {
+                    // Staged or broken registrations may lack an accessible folder path.
+                }
             }
 
             packages.append(std::move(entry));

@@ -6,6 +6,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QXmlStreamReader>
+#include <memory>
+#include <thread>
 
 #include "bedrock/BedrockInstance.h"
 #include "bedrock/BedrockLaunchTask.h"
@@ -47,17 +49,33 @@ QString canonicalWinPath(QString path)
 }
 
 #ifdef Q_OS_WIN
-QString queryAumidViaWinRT(const QString& packageFamilyName)
+QString formatHResultMessage(HRESULT hr)
 {
-#if __has_include(<winrt/Windows.ApplicationModel.Core.h>)
-    bool didInit = false;
-    try {
-        winrt::init_apartment(winrt::apartment_type::multi_threaded);
-        didInit = true;
-    } catch (const winrt::hresult_error&) {
-        // RPC_E_CHANGED_MODE: thread already initialized COM/WinRT; reuse existing apartment.
-    }
+    wchar_t* msgBuf = nullptr;
+    // Microsoft Learn: FormatMessageW system lookup for Win32/HRESULT diagnostics
+    // https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-formatmessagew
+    const DWORD flags = FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS;
+    const DWORD len = ::FormatMessageW(flags, nullptr, static_cast<DWORD>(hr), MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
+                                       reinterpret_cast<LPWSTR>(&msgBuf), 0, nullptr);
+    if (len == 0 || !msgBuf)
+        return {};
+    const QString msg = QString::fromWCharArray(msgBuf, static_cast<qsizetype>(len)).trimmed();
+    ::LocalFree(msgBuf);
+    return msg;
+}
 
+QString formatHResultError(const QString& prefix, HRESULT hr)
+{
+    const QString hex = QString::number(static_cast<quint32>(hr), 16).rightJustified(8, QLatin1Char('0')).toUpper();
+    const QString winMsg = formatHResultMessage(hr);
+    if (winMsg.isEmpty())
+        return QObject::tr("%1: HRESULT 0x%2").arg(prefix, hex);
+    return QObject::tr("%1: HRESULT 0x%2 (%3)").arg(prefix, hex, winMsg);
+}
+
+#if __has_include(<winrt/Windows.ApplicationModel.Core.h>)
+QString queryAumidBody(const QString& packageFamilyName)
+{
     QString aumid;
     try {
         // Microsoft Learn: Package.GetAppListEntriesAsync + AppListEntry.AppUserModelId
@@ -81,7 +99,43 @@ QString queryAumidViaWinRT(const QString& packageFamilyName)
         }
     } catch (const winrt::hresult_error&) {
     }
+    return aumid;
+}
+#endif
 
+QString queryAumidViaWinRT(const QString& packageFamilyName)
+{
+#if __has_include(<winrt/Windows.ApplicationModel.Core.h>)
+    bool didInit = false;
+    bool needMtaThread = false;
+    try {
+        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        didInit = true;
+    } catch (const winrt::hresult_error& err) {
+        // RPC_E_CHANGED_MODE (0x80010106): thread is STA (e.g. Qt GUI thread); C++/WinRT forbids blocking .get() on STA.
+        if (err.code() == winrt::hresult{ static_cast<int32_t>(0x80010106) })
+            needMtaThread = true;
+    }
+
+    if (needMtaThread) {
+        QString aumid;
+        std::thread worker([&packageFamilyName, &aumid]() {
+            bool workerInit = false;
+            try {
+                winrt::init_apartment(winrt::apartment_type::multi_threaded);
+                workerInit = true;
+            } catch (const winrt::hresult_error&) {
+                return;
+            }
+            aumid = queryAumidBody(packageFamilyName);
+            if (workerInit)
+                winrt::uninit_apartment();
+        });
+        worker.join();
+        return aumid;
+    }
+
+    const QString aumid = queryAumidBody(packageFamilyName);
     if (didInit)
         winrt::uninit_apartment();
     return aumid;
@@ -97,6 +151,14 @@ QString queryAumidViaWinRT(const QString& packageFamilyName)
 BedrockLaunch::BedrockLaunch(BedrockLaunchTask* parent, PackageScannerFn scanner, ActivateFn activator)
     : LaunchStep(parent), m_bedrockTask(parent), m_scanner(std::move(scanner)), m_activator(std::move(activator))
 {}
+
+BedrockLaunch::~BedrockLaunch()
+{
+    if (m_activationThread) {
+        disconnect(m_activationThread.data(), nullptr, this, nullptr);
+        m_activationThread->wait();
+    }
+}
 
 bool BedrockLaunch::isMinecraftExecutable(const QString& exeName)
 {
@@ -241,7 +303,7 @@ bool BedrockLaunch::activateByAumid(const QString& aumid, qint64* pidOut, QStrin
     const bool shouldUninit = (hrInit == S_OK || hrInit == S_FALSE);
     if (FAILED(hrInit) && hrInit != RPC_E_CHANGED_MODE) {
         if (errorOut)
-            *errorOut = QObject::tr("CoInitializeEx failed: HRESULT 0x%1").arg(static_cast<quint32>(hrInit), 8, 16, QLatin1Char('0'));
+            *errorOut = formatHResultError(QObject::tr("CoInitializeEx failed"), hrInit);
         return false;
     }
 
@@ -257,8 +319,7 @@ bool BedrockLaunch::activateByAumid(const QString& aumid, qint64* pidOut, QStrin
     HRESULT hr = ::CoCreateInstance(CLSID_ApplicationActivationManager, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&manager));
     if (FAILED(hr) || !manager) {
         if (errorOut)
-            *errorOut = QObject::tr("CoCreateInstance(ApplicationActivationManager) failed: HRESULT 0x%1")
-                            .arg(static_cast<quint32>(hr), 8, 16, QLatin1Char('0'));
+            *errorOut = formatHResultError(QObject::tr("CoCreateInstance(ApplicationActivationManager) failed"), hr);
         uninitCom();
         return false;
     }
@@ -273,9 +334,7 @@ bool BedrockLaunch::activateByAumid(const QString& aumid, qint64* pidOut, QStrin
 
     if (FAILED(hr)) {
         if (errorOut)
-            *errorOut = QObject::tr("ActivateApplication(%1) failed: HRESULT 0x%2")
-                            .arg(aumid)
-                            .arg(static_cast<quint32>(hr), 8, 16, QLatin1Char('0'));
+            *errorOut = formatHResultError(QObject::tr("ActivateApplication(%1) failed").arg(aumid), hr);
         return false;
     }
 
@@ -292,17 +351,58 @@ bool BedrockLaunch::activateByAumid(const QString& aumid, qint64* pidOut, QStrin
 #endif
 }
 
+void BedrockLaunch::failWithLog(const QString& reason)
+{
+    emit logLine(reason + QLatin1Char('\n'), MessageLevel::Error);
+    emitFailed(reason);
+}
+
+void BedrockLaunch::finishActivation(bool ok, qint64 pid, const QString& error, const QString& installLocation)
+{
+    auto* instance = m_bedrockTask ? m_bedrockTask->bedrockInstance() : nullptr;
+    if (!instance) {
+        failWithLog(tr("No Bedrock instance attached to launch task."));
+        return;
+    }
+
+    if (!ok) {
+        QString detailed = error.isEmpty() ? tr("Failed to activate Minecraft Bedrock.") : error;
+        if (installLocation.trimmed().isEmpty()) {
+            detailed += QLatin1Char('\n') +
+                        tr("Hint: Package InstallLocation is empty; the Windows AppX registration may be broken or incomplete.");
+        }
+        failWithLog(detailed);
+        return;
+    }
+
+    if (pid <= 0) {
+        const QList<qint64> spawned = findRunningGamePids(installLocation);
+        if (!spawned.isEmpty())
+            pid = spawned.first();
+    }
+
+    m_parent->setPid(pid > 0 ? pid : -1);
+    instance->setMinecraftRunning(true);
+    if (pid > 0) {
+        emit logLine(QStringLiteral("Bedrock activated (PID: %1)\n").arg(pid), MessageLevel::Launcher);
+    } else {
+        emit logLine(QStringLiteral("Bedrock activated; waiting for game process...\n"), MessageLevel::Launcher);
+    }
+
+    emitSucceeded();
+}
+
 void BedrockLaunch::executeTask()
 {
     auto* instance = m_bedrockTask ? m_bedrockTask->bedrockInstance() : nullptr;
     if (!instance) {
-        emitFailed(tr("No Bedrock instance attached to launch task."));
+        failWithLog(tr("No Bedrock instance attached to launch task."));
         return;
     }
 
     const QString family = instance->packageFamilyName().trimmed();
     if (family.isEmpty()) {
-        emitFailed(tr("Bedrock instance does not have a PackageFamilyName configured."));
+        failWithLog(tr("Bedrock instance does not have a PackageFamilyName configured."));
         return;
     }
 
@@ -317,43 +417,66 @@ void BedrockLaunch::executeTask()
     }
 
     if (!matchedPkg) {
-        emitFailed(tr("Minecraft Bedrock package (%1) is not installed or registered.").arg(family));
+        failWithLog(tr("Minecraft Bedrock package (%1) is not installed or registered.").arg(family));
         return;
     }
 
+#ifdef Q_OS_WIN
+    if (!m_activator && !matchedPkg->installLocation.trimmed().isEmpty()) {
+        const QString nativeLoc = QDir::toNativeSeparators(matchedPkg->installLocation.trimmed());
+        const DWORD attrs = ::GetFileAttributesW(reinterpret_cast<const wchar_t*>(nativeLoc.utf16()));
+        if (attrs == INVALID_FILE_ATTRIBUTES) {
+            const DWORD err = ::GetLastError();
+            if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
+                failWithLog(tr("Minecraft Bedrock install folder does not exist: %1\n"
+                               "The Windows package registration may be broken or uninstalled.")
+                                .arg(nativeLoc));
+                return;
+            }
+        }
+    }
+#endif
+
     const QList<qint64> existingPids = findRunningGamePids(matchedPkg->installLocation);
     if (!existingPids.isEmpty()) {
-        emitFailed(tr("Minecraft Bedrock is already running (PID %1).").arg(existingPids.first()));
+        failWithLog(tr("Minecraft Bedrock is already running (PID %1).").arg(existingPids.first()));
         return;
     }
 
     QString error;
     const QString aumid = resolveAumid(matchedPkg->packageFamilyName, matchedPkg->installLocation, &error);
     if (aumid.isEmpty()) {
-        emitFailed(error);
+        failWithLog(error);
         return;
     }
 
-    m_bedrockTask->setInstallLocation(matchedPkg->installLocation);
+    const QString installLoc = matchedPkg->installLocation;
+    m_bedrockTask->setInstallLocation(installLoc);
     emit logLine(QStringLiteral("Activating Minecraft Bedrock (%1)...\n").arg(aumid), MessageLevel::Launcher);
     setStatus(tr("Launching Minecraft Bedrock..."));
 
-    qint64 pid = 0;
-    const bool ok = m_activator ? m_activator(aumid, &pid, &error) : activateByAumid(aumid, &pid, &error);
-    if (!ok) {
-        emitFailed(error);
+    if (m_activator) {
+        qint64 pid = 0;
+        const bool ok = m_activator(aumid, &pid, &error);
+        finishActivation(ok, pid, error, installLoc);
         return;
     }
 
-    if (pid <= 0) {
-        const QList<qint64> spawned = findRunningGamePids(matchedPkg->installLocation);
-        if (!spawned.isEmpty())
-            pid = spawned.first();
-    }
-
-    m_parent->setPid(pid > 0 ? pid : -1);
-    instance->setMinecraftRunning(true);
-    emit logLine(QStringLiteral("Bedrock activated (PID: %1)\n").arg(m_parent->pid()), MessageLevel::Launcher);
-
-    emitSucceeded();
+    struct ActivationResult {
+        bool ok = false;
+        qint64 pid = 0;
+        QString error;
+    };
+    auto result = std::make_shared<ActivationResult>();
+    auto* worker = QThread::create([aumid, result]() {
+        result->ok = BedrockLaunch::activateByAumid(aumid, &result->pid, &result->error);
+    });
+    m_activationThread = worker;
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    connect(worker, &QThread::finished, this, [this, worker, result, installLoc]() {
+        if (m_activationThread == worker)
+            m_activationThread.clear();
+        finishActivation(result->ok, result->pid, result->error, installLoc);
+    });
+    worker->start();
 }

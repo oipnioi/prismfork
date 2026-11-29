@@ -14,7 +14,7 @@ class BedrockProcessWatch : public LaunchStep {
     Q_OBJECT
 
    public:
-    explicit BedrockProcessWatch(BedrockLaunchTask* parent);
+    explicit BedrockProcessWatch(BedrockLaunchTask* parent, int startupGraceMs = 30000);
     ~BedrockProcessWatch() override;
 
     void executeTask() override;
@@ -27,6 +27,7 @@ class BedrockProcessWatch : public LaunchStep {
    private:
     bool attachToPid(qint64 pid);
     void closeHandle();
+    void failWithLog(const QString& reason);
     void finishGame(quint32 exitCode);
 
     BedrockLaunchTask* m_bedrockTask = nullptr;
@@ -35,4 +36,6 @@ class BedrockProcessWatch : public LaunchStep {
     QElapsedTimer m_startupElapsed;
     qint64 m_watchedPid = -1;
     void* m_processHandle = nullptr;
+    int m_startupGraceMs = 30000;
+    bool m_attachedToGameProcess = false;
 };

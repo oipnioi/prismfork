@@ -3,7 +3,9 @@
 #pragma once
 
 #include <QList>
+#include <QPointer>
 #include <QString>
+#include <QThread>
 #include <functional>
 
 #include "bedrock/BedrockVersionList.h"
@@ -19,7 +21,7 @@ class BedrockLaunch : public LaunchStep {
     using ActivateFn = std::function<bool(const QString& aumid, qint64* pidOut, QString* errorOut)>;
 
     explicit BedrockLaunch(BedrockLaunchTask* parent, PackageScannerFn scanner = {}, ActivateFn activator = {});
-    ~BedrockLaunch() override = default;
+    ~BedrockLaunch() override;
 
     void executeTask() override;
     bool canAbort() const override { return false; }
@@ -31,7 +33,11 @@ class BedrockLaunch : public LaunchStep {
     static bool activateByAumid(const QString& aumid, qint64* pidOut, QString* errorOut, const QString& arguments = {});
 
    private:
+    void failWithLog(const QString& reason);
+    void finishActivation(bool ok, qint64 pid, const QString& error, const QString& installLocation);
+
     BedrockLaunchTask* m_bedrockTask = nullptr;
     PackageScannerFn m_scanner;
     ActivateFn m_activator;
+    QPointer<QThread> m_activationThread;
 };
