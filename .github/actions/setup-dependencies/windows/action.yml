@@ -34,7 +34,7 @@ runs:
         java-version: 17
 
     - name: Setup vcpkg cache (MSVC)
-      if: ${{ inputs.msystem == '' && inputs.build-type == 'Debug' && vars.ENABLE_VCPKG_NUGET_CACHE == 'true' }}
+      if: ${{ inputs.msystem == '' && inputs.build-type == 'Debug' && env.ENABLE_VCPKG_NUGET_CACHE == 'true' }}
       shell: pwsh
       env:
         USERNAME: ${{ github.repository_owner }}
