@@ -209,7 +209,8 @@ class BedrockLaunchTest : public QObject {
         QVERIFY(step.isFinished());
         QVERIFY(step.wasSuccessful());
         QCOMPARE(env.task->pid(), 4242);
-        QVERIFY(env.instance->isMinecraftRunning());
+        QVERIFY(env.instance->isRunning());
+        QVERIFY(env.instance->lastLaunch() > 0);
 
         bool hasPidLog = false;
         for (const auto& entry : logs) {
