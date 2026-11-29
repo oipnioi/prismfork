@@ -45,21 +45,23 @@ class BedrockLaunchTest : public QObject {
 
     void test_parseApplicationIdFromManifestXml()
     {
-        const QString validXml = QStringLiteral(R"(<?xml version="1.0" encoding="utf-8"?>
-<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
-  <Identity Name="Microsoft.MinecraftUWP" Version="1.21.5007.0" />
-  <Applications>
-    <Application Id="Helper" Executable="Helper.exe" />
-    <Application Id="App" Executable="Minecraft.Windows.exe" />
-  </Applications>
-</Package>)");
+        const QString validXml = QStringLiteral(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+            "<Package xmlns=\"http://schemas.microsoft.com/appx/manifest/foundation/windows10\">\n"
+            "  <Identity Name=\"Microsoft.MinecraftUWP\" Version=\"1.21.5007.0\" />\n"
+            "  <Applications>\n"
+            "    <Application Id=\"Helper\" Executable=\"Helper.exe\" />\n"
+            "    <Application Id=\"App\" Executable=\"Minecraft.Windows.exe\" />\n"
+            "  </Applications>\n"
+            "</Package>");
 
         QString err;
         QCOMPARE(BedrockLaunch::parseApplicationIdFromManifestXml(validXml, &err), QStringLiteral("App"));
         QVERIFY(err.isEmpty());
 
-        const QString invalidIdXml = QStringLiteral(R"(<?xml version="1.0"?>
-<Package><Applications><Application Id="Bad!Id" Executable="Minecraft.Windows.exe" /></Applications></Package>)");
+        const QString invalidIdXml = QStringLiteral(
+            "<?xml version=\"1.0\"?>\n"
+            "<Package><Applications><Application Id=\"Bad!Id\" Executable=\"Minecraft.Windows.exe\" /></Applications></Package>");
         QCOMPARE(BedrockLaunch::parseApplicationIdFromManifestXml(invalidIdXml, &err), QString());
         QVERIFY(!err.isEmpty());
 
@@ -74,9 +76,10 @@ class BedrockLaunchTest : public QObject {
 
         QFile f(QDir(dir.path()).filePath(QStringLiteral("AppxManifest.xml")));
         QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
-        f.write(R"(<?xml version="1.0" encoding="utf-8"?>
-<Package><Identity Name="Microsoft.MinecraftWindowsBeta" Version="1.21.6020.0" />
-<Applications><Application Id="App" Executable="Minecraft.Windows.exe" /></Applications></Package>)");
+        f.write(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+            "<Package><Identity Name=\"Microsoft.MinecraftWindowsBeta\" Version=\"1.21.6020.0\" />\n"
+            "<Applications><Application Id=\"App\" Executable=\"Minecraft.Windows.exe\" /></Applications></Package>");
         f.close();
 
         QString err;
