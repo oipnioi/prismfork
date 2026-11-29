@@ -69,7 +69,7 @@ void LaunchController::executeTask()
         return;
     }
 
-    if (dynamic_cast<BedrockInstance*>(m_instance.get()) != nullptr) {
+    if (dynamic_cast<BedrockInstance*>(m_instance) != nullptr) {
         launchInstance();
         return;
     }
@@ -373,7 +373,7 @@ bool LaunchController::reauthenticateAccount(const MinecraftAccountPtr& account,
 
 void LaunchController::launchInstance()
 {
-    const bool isBedrock = dynamic_cast<BedrockInstance*>(m_instance.get()) != nullptr;
+    const bool isBedrock = dynamic_cast<BedrockInstance*>(m_instance) != nullptr;
     Q_ASSERT(m_instance != nullptr);
     Q_ASSERT(isBedrock || m_session.get() != nullptr);
 
