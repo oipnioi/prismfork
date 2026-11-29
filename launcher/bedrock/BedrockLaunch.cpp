@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QProcess>
 #include <QXmlStreamReader>
 #include <memory>
 #include <thread>
@@ -148,8 +149,12 @@ QString queryAumidViaWinRT(const QString& packageFamilyName)
 
 }  // namespace
 
-BedrockLaunch::BedrockLaunch(BedrockLaunchTask* parent, PackageScannerFn scanner, ActivateFn activator)
-    : LaunchStep(parent), m_bedrockTask(parent), m_scanner(std::move(scanner)), m_activator(std::move(activator))
+BedrockLaunch::BedrockLaunch(BedrockLaunchTask* parent, PackageScannerFn scanner, ActivateFn activator, DirectLaunchFn directLauncher)
+    : LaunchStep(parent)
+    , m_bedrockTask(parent)
+    , m_scanner(std::move(scanner))
+    , m_activator(std::move(activator))
+    , m_directLauncher(std::move(directLauncher))
 {}
 
 BedrockLaunch::~BedrockLaunch()
@@ -357,6 +362,26 @@ void BedrockLaunch::failWithLog(const QString& reason)
     emitFailed(reason);
 }
 
+bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString& workingDir, qint64* pidOut, QString* errorOut)
+{
+    if (exePath.trimmed().isEmpty() || !QFileInfo::exists(exePath)) {
+        if (errorOut)
+            *errorOut = QObject::tr("Minecraft Bedrock executable not found: %1").arg(QDir::toNativeSeparators(exePath));
+        return false;
+    }
+
+    qint64 pid = 0;
+    if (!QProcess::startDetached(exePath, {}, workingDir, &pid)) {
+        if (errorOut)
+            *errorOut = QObject::tr("Failed to start Minecraft Bedrock executable: %1").arg(QDir::toNativeSeparators(exePath));
+        return false;
+    }
+
+    if (pidOut)
+        *pidOut = pid;
+    return true;
+}
+
 void BedrockLaunch::finishActivation(bool ok, qint64 pid, const QString& error, const QString& installLocation)
 {
     auto* instance = m_bedrockTask ? m_bedrockTask->bedrockInstance() : nullptr;
@@ -401,59 +426,99 @@ void BedrockLaunch::executeTask()
     }
 
     const QString family = instance->packageFamilyName().trimmed();
-    if (family.isEmpty()) {
+    const QString configuredPath = instance->installPath().trimmed();
+    if (family.isEmpty() && configuredPath.isEmpty()) {
         failWithLog(tr("Bedrock instance does not have a PackageFamilyName configured."));
         return;
     }
 
     setStatus(tr("Checking installed Bedrock package..."));
     const QList<BedrockVersionPtr> installed = m_scanner ? m_scanner() : BedrockVersionList::scanInstalledPackages();
+
+    const bool preferGDK = instance->isGDK() && !instance->isUWP();
+    const bool preferUWP = instance->isUWP() && !instance->isGDK();
+
     BedrockVersionPtr matchedPkg;
-    for (const auto& pkg : installed) {
-        if (pkg && pkg->packageFamilyName.compare(family, Qt::CaseInsensitive) == 0) {
-            matchedPkg = pkg;
-            break;
+    if (!configuredPath.isEmpty()) {
+        BedrockVersionPtr fromConfigured =
+            family.isEmpty() ? nullptr : BedrockVersionList::selectBestPackage(installed, family, configuredPath, preferGDK, preferUWP);
+        if (fromConfigured &&
+            QDir::cleanPath(fromConfigured->installLocation).compare(QDir::cleanPath(configuredPath), Qt::CaseInsensitive) == 0) {
+            matchedPkg = fromConfigured;
+        } else {
+            matchedPkg = BedrockVersionList::inspectInstallDirectory(configuredPath);
         }
+    }
+    if (!matchedPkg && !family.isEmpty()) {
+        matchedPkg = BedrockVersionList::selectBestPackage(installed, family, configuredPath, preferGDK, preferUWP);
     }
 
     if (!matchedPkg) {
-        failWithLog(tr("Minecraft Bedrock package (%1) is not installed or registered.").arg(family));
-        return;
-    }
-
-#ifdef Q_OS_WIN
-    if (!m_activator && !matchedPkg->installLocation.trimmed().isEmpty()) {
-        const QString nativeLoc = QDir::toNativeSeparators(matchedPkg->installLocation.trimmed());
-        const DWORD attrs = ::GetFileAttributesW(reinterpret_cast<const wchar_t*>(nativeLoc.utf16()));
-        if (attrs == INVALID_FILE_ATTRIBUTES) {
-            const DWORD err = ::GetLastError();
-            if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
+        for (const auto& candidate : installed) {
+            if (candidate && candidate->packageFamilyName.compare(family, Qt::CaseInsensitive) == 0 &&
+                !candidate->installLocation.trimmed().isEmpty()) {
                 failWithLog(tr("Minecraft Bedrock install folder does not exist: %1\n"
-                               "The Windows package registration may be broken or uninstalled.")
-                                .arg(nativeLoc));
+                               "No valid fallback GDK/UWP package was found for %2.")
+                                .arg(QDir::toNativeSeparators(candidate->installLocation), family));
                 return;
             }
         }
+        failWithLog(tr("Minecraft Bedrock package (%1) is not installed or registered.").arg(family.isEmpty() ? configuredPath : family));
+        return;
+    }
+
+    const QString installLoc = matchedPkg->installLocation.trimmed();
+#ifdef Q_OS_WIN
+    if (!m_activator && !m_directLauncher && !installLoc.isEmpty() &&
+        !BedrockVersionList::isValidInstallDirectory(installLoc, !matchedPkg->isDevelopmentMode)) {
+        failWithLog(tr("Minecraft Bedrock install folder is invalid or missing executable: %1")
+                        .arg(QDir::toNativeSeparators(installLoc)));
+        return;
     }
 #endif
 
-    const QList<qint64> existingPids = findRunningGamePids(matchedPkg->installLocation);
+    const QList<qint64> existingPids = findRunningGamePids(installLoc);
     if (!existingPids.isEmpty()) {
         failWithLog(tr("Minecraft Bedrock is already running (PID %1).").arg(existingPids.first()));
         return;
     }
 
+    m_bedrockTask->setInstallLocation(installLoc);
+    setStatus(tr("Launching Minecraft Bedrock..."));
+
+    // Matches LeviLauncher versionlaunch: unregistered GDK instances run Minecraft.Windows.exe directly;
+    // registered Store/UWP packages activate via Windows AppModel (IApplicationActivationManager).
+    const bool useDirectGdkLaunch = matchedPkg->isGDK && !matchedPkg->isRegistered;
+    if (useDirectGdkLaunch) {
+        const QString exePath = BedrockVersionList::findExecutableInDir(installLoc);
+        if (exePath.isEmpty()) {
+            failWithLog(tr("Minecraft Bedrock executable not found in: %1").arg(QDir::toNativeSeparators(installLoc)));
+            return;
+        }
+        emit logLine(QStringLiteral("Launching Minecraft Bedrock GDK (%1)...\n").arg(QDir::toNativeSeparators(exePath)),
+                     MessageLevel::Launcher);
+        qint64 pid = 0;
+        QString error;
+        const bool ok = m_directLauncher ? m_directLauncher(exePath, installLoc, &pid, &error)
+                                         : launchExecutableDirect(exePath, installLoc, &pid, &error);
+        finishActivation(ok, pid, error, installLoc);
+        return;
+    }
+
+    if (!matchedPkg->isRegistered && !m_activator) {
+        failWithLog(tr("Minecraft Bedrock UWP package at %1 is not registered in Windows.")
+                        .arg(QDir::toNativeSeparators(installLoc)));
+        return;
+    }
+
     QString error;
-    const QString aumid = resolveAumid(matchedPkg->packageFamilyName, matchedPkg->installLocation, &error);
+    const QString aumid = resolveAumid(matchedPkg->packageFamilyName, installLoc, &error);
     if (aumid.isEmpty()) {
         failWithLog(error);
         return;
     }
 
-    const QString installLoc = matchedPkg->installLocation;
-    m_bedrockTask->setInstallLocation(installLoc);
     emit logLine(QStringLiteral("Activating Minecraft Bedrock (%1)...\n").arg(aumid), MessageLevel::Launcher);
-    setStatus(tr("Launching Minecraft Bedrock..."));
 
     if (m_activator) {
         qint64 pid = 0;

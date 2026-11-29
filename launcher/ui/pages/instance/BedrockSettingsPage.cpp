@@ -98,10 +98,19 @@ void BedrockSettingsPage::scanInstalled()
     m_detectedPaths.clear();
 
     const auto packages = BedrockVersionList::scanInstalledPackages();
+    const QString preferredPath = m_instance ? m_instance->installPath() : QString();
+    const bool preferGDK = m_gdkCheck->isChecked() && !m_uwpCheck->isChecked();
+    const bool preferUWP = m_uwpCheck->isChecked() && !m_gdkCheck->isChecked();
+
     for (const auto& pkg : packages) {
         if (!pkg || pkg->packageFamilyName.isEmpty())
             continue;
-        m_detectedPaths.insert(pkg->packageFamilyName.toLower(), pkg->installLocation);
+        const QString key = pkg->packageFamilyName.toLower();
+        if (!m_detectedPaths.contains(key)) {
+            auto best = BedrockVersionList::selectBestPackage(packages, pkg->packageFamilyName, preferredPath, preferGDK, preferUWP);
+            if (best)
+                m_detectedPaths.insert(key, best->installLocation);
+        }
         if (m_familyCombo->findText(pkg->packageFamilyName, Qt::MatchFixedString) < 0)
             m_familyCombo->addItem(pkg->packageFamilyName);
     }
@@ -112,9 +121,10 @@ void BedrockSettingsPage::scanInstalled()
 
 void BedrockSettingsPage::updateDetectedPath()
 {
+    const QString configuredPath = m_instance ? m_instance->installPath().trimmed() : QString();
     const QString familyKey = m_familyCombo->currentText().trimmed().toLower();
-    const QString path = m_detectedPaths.value(familyKey);
-    if (familyKey.isEmpty()) {
+    const QString path = !configuredPath.isEmpty() ? configuredPath : m_detectedPaths.value(familyKey);
+    if (familyKey.isEmpty() && configuredPath.isEmpty()) {
         m_installPathLabel->setText(tr("No package family configured"));
     } else if (path.isEmpty()) {
         m_installPathLabel->setText(tr("Not detected locally"));

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#include <QDir>
 #include <QEventLoop>
+#include <QFile>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 
@@ -119,6 +122,83 @@ class BedrockVersionListTest : public QObject {
             QVERIFY(pkg != nullptr);
             QVERIFY(BedrockVersionList::isSupportedPackageFamily(pkg->packageFamilyName));
         }
+    }
+
+    void test_inspectInstallDirectoryDetectsGdkAndUwpAndRejectsMissingExe()
+    {
+        auto writeFile = [](const QString& path, const QByteArray& content) {
+            QFile f(path);
+            if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                return false;
+            return f.write(content) == content.size();
+        };
+
+        // GDK folder containing both MicrosoftGame.Config and appxmanifest.xml (MicrosoftGame.Config must win)
+        QTemporaryDir gdkDir;
+        QVERIFY(gdkDir.isValid());
+        QVERIFY(writeFile(QDir(gdkDir.path()).filePath(QStringLiteral("Minecraft.Windows.exe")), "exe"));
+        QVERIFY(writeFile(QDir(gdkDir.path()).filePath(QStringLiteral("MicrosoftGame.Config")),
+                          "<Game configVersion=\"1\"><Identity Name=\"MICROSOFT.MINECRAFTUWP\" Version=\"1.26.1301.0\" /></Game>"));
+        QVERIFY(writeFile(QDir(gdkDir.path()).filePath(QStringLiteral("appxmanifest.xml")),
+                          "<Package><Identity Name=\"Microsoft.MinecraftUWP\" Version=\"1.26.1301.0\" /></Package>"));
+
+        auto gdk = BedrockVersionList::inspectInstallDirectory(gdkDir.path());
+        QVERIFY(gdk != nullptr);
+        QVERIFY(gdk->isGDK);
+        QVERIFY(!gdk->isUWP);
+        QVERIFY(!gdk->isRegistered);
+        QCOMPARE(gdk->version.toString(), QStringLiteral("1.26.1301.0"));
+        QCOMPARE(gdk->channel, QStringLiteral("Release"));
+        QCOMPARE(gdk->packageFamilyName.toLower(), BedrockVersionList::releaseFamilyName().toLower());
+
+        // UWP preview folder
+        QTemporaryDir uwpDir;
+        QVERIFY(uwpDir.isValid());
+        QVERIFY(writeFile(QDir(uwpDir.path()).filePath(QStringLiteral("Minecraft.Windows.exe")), "exe"));
+        QVERIFY(writeFile(QDir(uwpDir.path()).filePath(QStringLiteral("AppxManifest.xml")),
+                          "<Package><Identity Name=\"Microsoft.MinecraftWindowsBeta\" Version=\"1.26.2001.0\" /></Package>"));
+
+        auto uwp = BedrockVersionList::inspectInstallDirectory(uwpDir.path());
+        QVERIFY(uwp != nullptr);
+        QVERIFY(uwp->isUWP);
+        QVERIFY(!uwp->isGDK);
+        QCOMPARE(uwp->channel, QStringLiteral("Preview"));
+        QCOMPARE(uwp->packageFamilyName.toLower(), BedrockVersionList::previewFamilyName().toLower());
+
+        // Folder without executable must be rejected
+        QTemporaryDir incompleteDir;
+        QVERIFY(incompleteDir.isValid());
+        QVERIFY(writeFile(QDir(incompleteDir.path()).filePath(QStringLiteral("MicrosoftGame.Config")),
+                          "<Game configVersion=\"1\"><Identity Name=\"MICROSOFT.MINECRAFTUWP\" Version=\"1.26.1301.0\" /></Game>"));
+        QVERIFY(BedrockVersionList::inspectInstallDirectory(incompleteDir.path()) == nullptr);
+        QVERIFY(BedrockVersionList::inspectInstallDirectory(QDir(incompleteDir.path()).filePath(QStringLiteral("does-not-exist"))) == nullptr);
+    }
+
+    void test_selectBestPackageSkipsGhostAndPrefersValid()
+    {
+        QTemporaryDir validDir;
+        QVERIFY(validDir.isValid());
+        const QString ghostPath = validDir.filePath(QStringLiteral("ghost-missing-subdir"));
+        QFile exeFile(QDir(validDir.path()).filePath(QStringLiteral("Minecraft.Windows.exe")));
+        QVERIFY(exeFile.open(QIODevice::WriteOnly));
+        exeFile.write("exe");
+        exeFile.close();
+
+        auto ghost = makePkg(QStringLiteral("MICROSOFT.MINECRAFTUWP_8wekyb3d8bbwe"),
+                             QStringLiteral("MICROSOFT.MINECRAFTUWP_1.99.0.0_x64__8wekyb3d8bbwe"), QStringLiteral("1.99.0.0"), ghostPath, true);
+        ghost->isRegistered = true;
+        ghost->isUWP = true;
+
+        auto valid = makePkg(QStringLiteral("Microsoft.MinecraftUWP_8wekyb3d8bbwe"),
+                             QString(), QStringLiteral("1.26.1301.0"), validDir.path(), false);
+        valid->isGDK = true;
+
+        QList<BedrockVersionPtr> onlyGhost{ ghost };
+        QVERIFY(BedrockVersionList::selectBestPackage(onlyGhost, QStringLiteral("Microsoft.MinecraftUWP_8wekyb3d8bbwe")) == nullptr);
+
+        QList<BedrockVersionPtr> mixed{ ghost, valid };
+        auto picked = BedrockVersionList::selectBestPackage(mixed, QStringLiteral("MICROSOFT.MINECRAFTUWP_8wekyb3d8bbwe"), QString(), false, true);
+        QVERIFY(picked == valid);
     }
 };
 

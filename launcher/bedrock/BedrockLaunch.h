@@ -19,8 +19,12 @@ class BedrockLaunch : public LaunchStep {
    public:
     using PackageScannerFn = std::function<QList<BedrockVersionPtr>()>;
     using ActivateFn = std::function<bool(const QString& aumid, qint64* pidOut, QString* errorOut)>;
+    using DirectLaunchFn = std::function<bool(const QString& exePath, const QString& workingDir, qint64* pidOut, QString* errorOut)>;
 
-    explicit BedrockLaunch(BedrockLaunchTask* parent, PackageScannerFn scanner = {}, ActivateFn activator = {});
+    explicit BedrockLaunch(BedrockLaunchTask* parent,
+                           PackageScannerFn scanner = {},
+                           ActivateFn activator = {},
+                           DirectLaunchFn directLauncher = {});
     ~BedrockLaunch() override;
 
     void executeTask() override;
@@ -31,6 +35,7 @@ class BedrockLaunch : public LaunchStep {
     static QString resolveAumid(const QString& packageFamilyName, const QString& installLocation, QString* errorOut = nullptr);
     static QList<qint64> findRunningGamePids(const QString& installLocation);
     static bool activateByAumid(const QString& aumid, qint64* pidOut, QString* errorOut, const QString& arguments = {});
+    static bool launchExecutableDirect(const QString& exePath, const QString& workingDir, qint64* pidOut, QString* errorOut);
 
    private:
     void failWithLog(const QString& reason);
@@ -39,5 +44,6 @@ class BedrockLaunch : public LaunchStep {
     BedrockLaunchTask* m_bedrockTask = nullptr;
     PackageScannerFn m_scanner;
     ActivateFn m_activator;
+    DirectLaunchFn m_directLauncher;
     QPointer<QThread> m_activationThread;
 };

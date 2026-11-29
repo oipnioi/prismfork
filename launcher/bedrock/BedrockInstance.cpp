@@ -16,6 +16,7 @@ void BedrockInstance::saveNow()
     SettingsObject::Lock lock(m_settings.get());
     m_settings->set("InstanceType", QStringLiteral("Bedrock"));
     m_settings->set("BedrockPackageFamilyName", m_packageFamilyName);
+    m_settings->set("BedrockInstallPath", m_installPath);
     m_settings->set("BedrockIsUWP", m_isUWP);
     m_settings->set("BedrockIsGDK", m_isGDK);
 }
@@ -26,10 +27,12 @@ void BedrockInstance::loadSpecificSettings()
         return;
 
     m_settings->registerSetting("BedrockPackageFamilyName", QString());
+    m_settings->registerSetting("BedrockInstallPath", QString());
     m_settings->registerSetting("BedrockIsUWP", false);
     m_settings->registerSetting("BedrockIsGDK", false);
 
     m_packageFamilyName = m_settings->get("BedrockPackageFamilyName").toString();
+    m_installPath = m_settings->get("BedrockInstallPath").toString();
     m_isUWP = m_settings->get("BedrockIsUWP").toBool();
     m_isGDK = m_settings->get("BedrockIsGDK").toBool();
 
@@ -89,6 +92,15 @@ void BedrockInstance::setPackageFamilyName(const QString& familyName)
     emit propertiesChanged(this);
 }
 
+void BedrockInstance::setInstallPath(const QString& path)
+{
+    if (m_installPath == path)
+        return;
+    m_installPath = path;
+    m_settings->set("BedrockInstallPath", m_installPath);
+    emit propertiesChanged(this);
+}
+
 void BedrockInstance::setIsUWP(bool uwp)
 {
     if (m_isUWP == uwp)
@@ -128,6 +140,8 @@ QStringList BedrockInstance::verboseDescription(AuthSessionPtr /*session*/, Mine
     QStringList out;
     out << QStringLiteral("Type: ") + typeName();
     out << QStringLiteral("Package Family: ") + (m_packageFamilyName.isEmpty() ? QStringLiteral("<unset>") : m_packageFamilyName);
+    if (!m_installPath.isEmpty())
+        out << QStringLiteral("Install Path: ") + m_installPath;
     out << QStringLiteral("UWP: ") + (m_isUWP ? QStringLiteral("yes") : QStringLiteral("no"));
     out << QStringLiteral("GDK: ") + (m_isGDK ? QStringLiteral("yes") : QStringLiteral("no"));
     return out;

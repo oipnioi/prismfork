@@ -80,7 +80,8 @@ class BedrockIntegrationTest : public QObject {
         QVERIFY(QDir().mkpath(instancesDir));
 
         const QString bedrockDir = QDir(instancesDir).filePath(QStringLiteral("bedrock-preview"));
-        BedrockInstanceCreationTask creationTask(BedrockVersionList::previewFamilyName(), true, false);
+        const QString customInstallPath = QStringLiteral("C:/Games/BedrockPreview");
+        BedrockInstanceCreationTask creationTask(BedrockVersionList::previewFamilyName(), true, false, customInstallPath);
         creationTask.setParentSettings(&globalSettings);
         creationTask.setStagingPath(bedrockDir);
         creationTask.setName(QStringLiteral("Bedrock Preview"));
@@ -101,6 +102,7 @@ class BedrockIntegrationTest : public QObject {
         QVERIFY(loadedBedrock != nullptr);
         QCOMPARE(loadedBedrock->name(), QStringLiteral("Bedrock Preview"));
         QCOMPARE(loadedBedrock->packageFamilyName(), BedrockVersionList::previewFamilyName());
+        QCOMPARE(loadedBedrock->installPath(), customInstallPath);
         QVERIFY(loadedBedrock->isUWP());
         QVERIFY(!loadedBedrock->isGDK());
         QVERIFY(loadedBedrock->canEdit());

@@ -255,6 +255,69 @@ class BedrockLaunchTest : public QObject {
         }
         QVERIFY(hasErrorLog);
     }
+
+    void test_launchSkipsGhostAndRunsDirectGdkExecutable()
+    {
+        TestBedrockEnv env;
+        QVERIFY(env.init(false));
+
+        QFile exeFile(QDir(env.rootDir.path()).filePath(QStringLiteral("Minecraft.Windows.exe")));
+        QVERIFY(exeFile.open(QIODevice::WriteOnly));
+        exeFile.write("exe");
+        exeFile.close();
+
+        QFile cfgFile(QDir(env.rootDir.path()).filePath(QStringLiteral("MicrosoftGame.Config")));
+        QVERIFY(cfgFile.open(QIODevice::WriteOnly | QIODevice::Text));
+        cfgFile.write("<Game configVersion=\"1\"><Identity Name=\"MICROSOFT.MINECRAFTUWP\" Version=\"1.26.1301.0\" /></Game>");
+        cfgFile.close();
+
+        const QString ghostPath = env.rootDir.filePath(QStringLiteral("ghost-missing-subdir"));
+
+        auto ghostPkg = std::make_shared<BedrockVersion>();
+        ghostPkg->packageFamilyName = QStringLiteral("MICROSOFT.MINECRAFTUWP_8wekyb3d8bbwe");
+        ghostPkg->installLocation = ghostPath;
+        ghostPkg->version = Version(QStringLiteral("1.99.0.0"));
+        ghostPkg->isRegistered = true;
+        ghostPkg->isUWP = true;
+
+        auto gdkPkg = std::make_shared<BedrockVersion>();
+        gdkPkg->packageFamilyName = QStringLiteral("Microsoft.MinecraftUWP_8wekyb3d8bbwe");
+        gdkPkg->installLocation = env.rootDir.path();
+        gdkPkg->version = Version(QStringLiteral("1.26.1301.0"));
+        gdkPkg->isGDK = true;
+        gdkPkg->isUWP = false;
+        gdkPkg->isRegistered = false;
+
+        bool comCalled = false;
+        bool directCalled = false;
+        QString launchedExe;
+        QString launchedDir;
+
+        BedrockLaunch step(
+            env.task.get(), [ghostPkg, gdkPkg]() -> QList<BedrockVersionPtr> { return { ghostPkg, gdkPkg }; },
+            [&comCalled](const QString&, qint64*, QString*) {
+                comCalled = true;
+                return false;
+            },
+            [&directCalled, &launchedExe, &launchedDir](const QString& exe, const QString& workDir, qint64* pidOut, QString*) {
+                directCalled = true;
+                launchedExe = exe;
+                launchedDir = workDir;
+                if (pidOut)
+                    *pidOut = 7777;
+                return true;
+            });
+        QVERIFY(disconnect(&step, &LaunchStep::finished, env.task.get(), &LaunchTask::onStepFinished));
+
+        step.start();
+        QVERIFY(step.isFinished());
+        QVERIFY2(step.wasSuccessful(), qPrintable(step.failReason()));
+        QVERIFY(!comCalled);
+        QVERIFY(directCalled);
+        QVERIFY(BedrockLaunch::isMinecraftExecutable(launchedExe));
+        QCOMPARE(QDir::cleanPath(launchedDir), QDir::cleanPath(env.rootDir.path()));
+        QCOMPARE(env.task->pid(), 7777);
+    }
 };
 
 QTEST_GUILESS_MAIN(BedrockLaunchTest)

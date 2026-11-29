@@ -90,9 +90,14 @@ void BedrockPage::retranslate()
 void BedrockPage::setSelectedVersion(BaseVersion::Ptr version)
 {
     m_selectedVersion = std::dynamic_pointer_cast<BedrockVersion>(version);
-    if (m_selectedVersion && !m_selectedVersion->packageFamilyName.isEmpty()) {
-        const QSignalBlocker blocker(m_familyCombo);
-        m_familyCombo->setCurrentText(m_selectedVersion->packageFamilyName);
+    if (m_selectedVersion) {
+        const QSignalBlocker familyBlocker(m_familyCombo);
+        const QSignalBlocker uwpBlocker(m_uwpCheck);
+        const QSignalBlocker gdkBlocker(m_gdkCheck);
+        if (!m_selectedVersion->packageFamilyName.isEmpty())
+            m_familyCombo->setCurrentText(m_selectedVersion->packageFamilyName);
+        m_gdkCheck->setChecked(m_selectedVersion->isGDK);
+        m_uwpCheck->setChecked(m_selectedVersion->isUWP || !m_selectedVersion->isGDK);
     }
     suggestCurrent();
 }
@@ -114,15 +119,17 @@ void BedrockPage::suggestCurrent()
     }
 
     QString suggestedName;
+    QString installPath;
     if (m_selectedVersion && family.compare(m_selectedVersion->packageFamilyName, Qt::CaseInsensitive) == 0) {
         suggestedName = QStringLiteral("Minecraft Bedrock %1").arg(m_selectedVersion->name());
+        installPath = m_selectedVersion->installLocation;
     } else if (family.compare(BedrockVersionList::previewFamilyName(), Qt::CaseInsensitive) == 0) {
         suggestedName = tr("Minecraft Bedrock Preview");
     } else {
         suggestedName = tr("Minecraft Bedrock");
     }
 
-    m_dialog->setSuggestedPack(suggestedName,
-                               new BedrockInstanceCreationTask(family, m_uwpCheck->isChecked(), m_gdkCheck->isChecked()));
+    m_dialog->setSuggestedPack(
+        suggestedName, new BedrockInstanceCreationTask(family, m_uwpCheck->isChecked(), m_gdkCheck->isChecked(), installPath));
     m_dialog->setSuggestedIcon(QStringLiteral("bedrock"));
 }

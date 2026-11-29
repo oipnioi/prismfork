@@ -28,6 +28,9 @@ class BedrockInstance : public BaseInstance {
     QString packageFamilyName() const { return m_packageFamilyName; }
     void setPackageFamilyName(const QString& familyName);
 
+    QString installPath() const { return m_installPath; }
+    void setInstallPath(const QString& path);
+
     bool isUWP() const { return m_isUWP; }
     void setIsUWP(bool uwp);
 
@@ -54,6 +57,7 @@ class BedrockInstance : public BaseInstance {
 
    private:
     QString m_packageFamilyName;
+    QString m_installPath;
     bool m_isUWP = false;
     bool m_isGDK = false;
 };

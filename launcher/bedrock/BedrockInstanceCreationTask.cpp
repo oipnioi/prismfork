@@ -9,8 +9,12 @@
 #include "bedrock/BedrockInstance.h"
 #include "settings/INISettingsObject.h"
 
-BedrockInstanceCreationTask::BedrockInstanceCreationTask(QString packageFamilyName, bool isUWP, bool isGDK)
-    : InstanceTask(), m_packageFamilyName(std::move(packageFamilyName)), m_isUWP(isUWP), m_isGDK(isGDK)
+BedrockInstanceCreationTask::BedrockInstanceCreationTask(QString packageFamilyName, bool isUWP, bool isGDK, QString installPath)
+    : InstanceTask()
+    , m_packageFamilyName(std::move(packageFamilyName))
+    , m_isUWP(isUWP)
+    , m_isGDK(isGDK)
+    , m_installPath(std::move(installPath))
 {}
 
 void BedrockInstanceCreationTask::executeTask()
@@ -38,6 +42,7 @@ void BedrockInstanceCreationTask::executeTask()
     instance.setName(name());
     instance.setIconKey(m_instIcon.isEmpty() ? QStringLiteral("bedrock") : m_instIcon);
     instance.setPackageFamilyName(family);
+    instance.setInstallPath(m_installPath.trimmed());
     instance.setIsUWP(m_isUWP);
     instance.setIsGDK(m_isGDK);
     instance.saveNow();

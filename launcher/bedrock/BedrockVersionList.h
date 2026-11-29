@@ -19,6 +19,8 @@ struct BedrockVersion : public BaseVersion {
     {
         if (!packageFullName.isEmpty())
             return packageFullName;
+        if (!installLocation.isEmpty())
+            return QStringLiteral("%1:%2:%3").arg(packageFamilyName, version.toString(), installLocation);
         return QStringLiteral("%1:%2").arg(packageFamilyName, version.toString());
     }
 
@@ -31,6 +33,9 @@ struct BedrockVersion : public BaseVersion {
     QString installLocation;
     QString channel;
     bool isDevelopmentMode = false;
+    bool isGDK = false;
+    bool isUWP = false;
+    bool isRegistered = false;
 };
 
 using BedrockVersionPtr = std::shared_ptr<BedrockVersion>;
@@ -58,6 +63,14 @@ class BedrockVersionList : public BaseVersionList {
     static QString channelForFamily(const QString& familyName);
     static QString releaseFamilyName();
     static QString previewFamilyName();
+    static QString findExecutableInDir(const QString& dir);
+    static bool isValidInstallDirectory(const QString& dir, bool allowProtectedStore = false);
+    static BedrockVersionPtr inspectInstallDirectory(const QString& dir);
+    static BedrockVersionPtr selectBestPackage(const QList<BedrockVersionPtr>& candidates,
+                                               const QString& packageFamilyName,
+                                               const QString& preferredInstallLocation = {},
+                                               bool preferGDK = false,
+                                               bool preferUWP = false);
     static QList<BedrockVersionPtr> scanInstalledPackages();
 
    public slots:
