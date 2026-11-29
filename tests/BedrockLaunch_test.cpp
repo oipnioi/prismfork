@@ -106,10 +106,13 @@ class BedrockLaunchTest : public QObject {
 
         BedrockLaunch missingPkgStep(
             task.get(), []() -> QList<BedrockVersionPtr> { return {}; }, [](const QString&, qint64*, QString*) { return true; });
+        // Prevent an unqueued test step's finished() signal from starting task->m_steps[0] on an unstarted task.
+        QVERIFY(disconnect(&missingPkgStep, &LaunchStep::finished, task.get(), &LaunchTask::onStepFinished));
         missingPkgStep.start();
         QVERIFY(missingPkgStep.isFinished());
         QVERIFY(!missingPkgStep.wasSuccessful());
         QVERIFY(missingPkgStep.failReason().contains(QStringLiteral("not installed")));
+        QVERIFY(!task->isFinished());
     }
 };
 
