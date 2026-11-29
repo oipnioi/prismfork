@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+#pragma once
+
+#include <QMap>
+#include <QProcessEnvironment>
+#include <QSet>
+#include <QString>
+#include <QStringList>
+
+#include "BaseInstance.h"
+
+class BedrockInstance : public BaseInstance {
+    Q_OBJECT
+
+   public:
+    BedrockInstance(SettingsObject* globalSettings, std::unique_ptr<SettingsObject> settings, const QString& rootDir);
+    ~BedrockInstance() override = default;
+
+    void saveNow() override;
+    void loadSpecificSettings() override;
+
+    QString typeName() const override;
+    QString windowTitle() const override;
+    QString iconKey() const override;
+    QString getStatusbarDescription() override;
+
+    QString packageFamilyName() const { return m_packageFamilyName; }
+    void setPackageFamilyName(const QString& familyName);
+
+    bool isUWP() const { return m_isUWP; }
+    void setIsUWP(bool uwp);
+
+    bool isGDK() const { return m_isGDK; }
+    void setIsGDK(bool gdk);
+
+    QString modsRoot() const override { return {}; }
+    QSet<QString> traits() const override { return {}; }
+    QString instanceConfigFolder() const override { return instanceRoot(); }
+
+    QList<Task::Ptr> createUpdateTask() override { return {}; }
+    LaunchTask* createLaunchTask(AuthSessionPtr account, MinecraftTarget::Ptr targetToJoin) override;
+
+    QProcessEnvironment createEnvironment() override { return {}; }
+    QProcessEnvironment createLaunchEnvironment() override { return {}; }
+    QStringList getLogFileSearchPaths() override { return { instanceRoot() }; }
+    QMap<QString, QString> getVariables() override;
+
+    bool canEdit() const override { return false; }
+    bool canExport() const override { return false; }
+    void populateLaunchMenu(QMenu* menu) override { Q_UNUSED(menu); }
+
+    QStringList verboseDescription(AuthSessionPtr session, MinecraftTarget::Ptr targetToJoin) override;
+
+   private:
+    QString m_packageFamilyName;
+    bool m_isUWP = false;
+    bool m_isGDK = false;
+};
