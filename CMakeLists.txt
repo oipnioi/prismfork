@@ -46,17 +46,22 @@ if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
         "$<$<AND:$<CONFIG:Release,RelWithDebInfo>,$<COMPILE_LANGUAGE:C,CXX>>:/Gw;/Gy;/guard:cf>"
     )
 
-    add_link_options(
-        # /LTCG allows for linking wholy optimizated programs
-        # /MANIFEST:NO disables generating a manifest file, we instead provide our own
-        # /STACK sets the stack reserve size, ATL's pack list needs 3-4 MiB as of November 2022, provide 8 MiB
-        "$<$<COMPILE_LANGUAGE:C,CXX>:/LTCG;/MANIFEST:NO;/STACK:8388608>"
-    )
+    # sccache cannot cache MSVC /GL whole-program IL bytecode
+    if(CMAKE_CXX_COMPILER_LAUNCHER MATCHES "sccache" OR "$ENV{CMAKE_CXX_COMPILER_LAUNCHER}" MATCHES "sccache")
+        add_link_options("$<$<COMPILE_LANGUAGE:C,CXX>:/MANIFEST:NO;/STACK:8388608>")
+    else()
+        add_link_options(
+            # /LTCG allows for linking wholy optimizated programs
+            # /MANIFEST:NO disables generating a manifest file, we instead provide our own
+            # /STACK sets the stack reserve size, ATL's pack list needs 3-4 MiB as of November 2022, provide 8 MiB
+            "$<$<COMPILE_LANGUAGE:C,CXX>:/LTCG;/MANIFEST:NO;/STACK:8388608>"
+        )
 
-    # /GL enables whole program optimizations
-    # NOTE: With Clang, this is implemented as regular LTO and only used during linking
-    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-        add_compile_options("$<$<AND:$<CONFIG:Release,RelWithDebInfo>,$<COMPILE_LANGUAGE:C,CXX>>:/GL>")
+        # /GL enables whole program optimizations
+        # NOTE: With Clang, this is implemented as regular LTO and only used during linking
+        if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+            add_compile_options("$<$<AND:$<CONFIG:Release,RelWithDebInfo>,$<COMPILE_LANGUAGE:C,CXX>>:/GL>")
+        endif()
     endif()
 
     # See https://github.com/ccache/ccache/issues/1040

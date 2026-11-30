@@ -34,7 +34,7 @@ runs:
         java-version: 17
 
     - name: Setup vcpkg cache (MSVC)
-      if: ${{ inputs.msystem == '' && inputs.build-type == 'Debug' && env.ENABLE_VCPKG_NUGET_CACHE == 'true' }}
+      if: ${{ inputs.msystem == '' && env.ENABLE_VCPKG_NUGET_CACHE == 'true' }}
       shell: pwsh
       env:
         USERNAME: ${{ github.repository_owner }}
@@ -52,6 +52,23 @@ runs:
           setapikey "$env:GITHUB_TOKEN" `
           -Source "$env:FEED_URL"
         "VCPKG_BINARY_SOURCES=clear;nuget,$env:FEED_URL,readwrite" | Out-File -Append $env:GITHUB_ENV
+
+    - name: Cache vcpkg binary packages (MSVC)
+      if: ${{ inputs.msystem == '' && env.ENABLE_VCPKG_NUGET_CACHE != 'true' }}
+      uses: actions/cache@v5.0.4
+      with:
+        path: ${{ runner.temp }}\vcpkg-cache
+        key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ inputs.vcvars-arch }}-${{ hashFiles('vcpkg.json') }}
+        restore-keys: |
+          vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ inputs.vcvars-arch }}-
+
+    - name: Configure vcpkg local binary cache (MSVC)
+      if: ${{ inputs.msystem == '' && env.ENABLE_VCPKG_NUGET_CACHE != 'true' }}
+      shell: pwsh
+      run: |
+        $cacheDir = Join-Path $env:RUNNER_TEMP "vcpkg-cache"
+        New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+        "VCPKG_BINARY_SOURCES=clear;files,$cacheDir,readwrite" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
     - name: Setup vcpkg environment (MSVC)
       if: ${{ inputs.msystem == '' }}

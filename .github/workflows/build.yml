@@ -97,11 +97,20 @@ jobs:
 
       - name: Configure project
         run: |
-          cmake --preset "$CMAKE_PRESET"
+          cmake_args=()
+          if [ "${CMAKE_CXX_COMPILER_LAUNCHER:-}" = "sccache" ]; then
+            # sccache cannot cache MSVC /Yu precompiled headers or /GL bytecode
+            cmake_args+=(-DLauncher_USE_PCH=OFF -DENABLE_LTO=OFF)
+          fi
+          cmake --preset "$CMAKE_PRESET" "${cmake_args[@]}"
 
       - name: Run build
         run: |
           cmake --build --preset "$CMAKE_PRESET" --config "$BUILD_TYPE"
+
+      - name: Show sccache stats
+        if: ${{ env.CMAKE_CXX_COMPILER_LAUNCHER == 'sccache' }}
+        run: sccache --show-stats
 
       - name: Run tests
         run: |
