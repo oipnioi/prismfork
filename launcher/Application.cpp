@@ -795,7 +795,7 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         m_settings->registerSetting("CatOpacity", 100);
         m_settings->registerSetting("CatFit", "fit");
 
-        m_settings->registerSetting("StatusBarVisible", true);
+        m_settings->registerSetting("StatusBarVisible", false);
 
         m_settings->registerSetting("ToolbarsLocked", false);
 
@@ -1225,8 +1225,16 @@ bool Application::createSetupWizard()
     bool wizardRequired = javaRequired || languageRequired || pasteInterventionRequired || themeInterventionRequired || askjava || login;
     if (wizardRequired) {
         // set default theme after going into theme wizard
-        if (!validIcons)
-            settings()->set("IconTheme", QString("pe_colored"));
+        if (!validIcons) {
+#if defined(Q_OS_WIN32) && QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+            const QString defaultIcons = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark
+                                             ? QStringLiteral("breeze_dark")
+                                             : QStringLiteral("breeze_light");
+#else
+            const QString defaultIcons = QStringLiteral("breeze_dark");
+#endif
+            settings()->set("IconTheme", defaultIcons);
+        }
         if (!validWidgets) {
 #if defined(Q_OS_WIN32) && QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
             const QString style =

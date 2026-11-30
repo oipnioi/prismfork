@@ -124,8 +124,8 @@ class InstanceView : public QAbstractItemView {
     int m_rightMargin = 5;
     int m_bottomMargin = 5;
     int m_categoryMargin = 5;
-    int m_spacing = 5;
-    int m_itemWidth = 100;
+    int m_spacing = 8;
+    int m_itemWidth = 224;
     int m_currentItemsPerRow = -1;
     int m_currentCursorColumn = -1;
     mutable QCache<int, QRect> m_geometryCache;

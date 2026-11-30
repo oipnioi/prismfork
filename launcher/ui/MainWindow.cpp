@@ -67,6 +67,8 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPainterPath>
 #include <QProgressDialog>
 #include <QShortcut>
 #include <QStatusBar>
@@ -140,6 +142,185 @@ void repolishWidget(QWidget* widget)
     widget->style()->unpolish(widget);
     widget->style()->polish(widget);
 }
+
+enum class PfIcon {
+    BrandLogo,
+    Library,
+    Add,
+    Folder,
+    Settings,
+    Help,
+    Update,
+    Account,
+    Play,
+    Stop,
+    ChevronDown,
+    Edit,
+    Group,
+    Export,
+    Copy,
+    Shortcut,
+    Trash
+};
+
+QIcon makePfIcon(PfIcon kind, const QColor& color = QColor(156, 163, 175))
+{
+    QPixmap pm(36, 36);
+    pm.fill(Qt::transparent);
+    pm.setDevicePixelRatio(2.0);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    QPen pen(color, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    p.setPen(pen);
+    p.setBrush(Qt::NoBrush);
+
+    switch (kind) {
+        case PfIcon::BrandLogo: {
+            QPainterPath outer;
+            outer.moveTo(9, 1.5);
+            outer.lineTo(16.5, 14.5);
+            outer.lineTo(1.5, 14.5);
+            outer.closeSubpath();
+            p.setPen(QPen(QColor(16, 185, 129), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(QColor(16, 185, 129, 46));
+            p.drawPath(outer);
+
+            QPainterPath inner;
+            inner.moveTo(9, 6.0);
+            inner.lineTo(12.8, 12.8);
+            inner.lineTo(5.2, 12.8);
+            inner.closeSubpath();
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(16, 185, 129));
+            p.drawPath(inner);
+            break;
+        }
+        case PfIcon::Library: {
+            p.drawRoundedRect(QRectF(2.5, 2.5, 5.2, 5.2), 1.3, 1.3);
+            p.drawRoundedRect(QRectF(10.3, 2.5, 5.2, 5.2), 1.3, 1.3);
+            p.drawRoundedRect(QRectF(2.5, 10.3, 5.2, 5.2), 1.3, 1.3);
+            p.drawRoundedRect(QRectF(10.3, 10.3, 5.2, 5.2), 1.3, 1.3);
+            break;
+        }
+        case PfIcon::Add: {
+            p.drawLine(QPointF(9, 3.5), QPointF(9, 14.5));
+            p.drawLine(QPointF(3.5, 9), QPointF(14.5, 9));
+            break;
+        }
+        case PfIcon::Folder: {
+            QPainterPath path;
+            path.moveTo(2.5, 5.0);
+            path.lineTo(7.2, 5.0);
+            path.lineTo(8.7, 6.8);
+            path.lineTo(15.5, 6.8);
+            path.lineTo(15.5, 14.2);
+            path.lineTo(2.5, 14.2);
+            path.closeSubpath();
+            p.drawPath(path);
+            break;
+        }
+        case PfIcon::Settings: {
+            p.drawEllipse(QPointF(9, 9), 2.5, 2.5);
+            p.drawEllipse(QPointF(9, 9), 5.6, 5.6);
+            break;
+        }
+        case PfIcon::Help: {
+            p.drawEllipse(QPointF(9, 9), 6.2, 6.2);
+            p.drawArc(QRectF(7.0, 5.4, 4.0, 3.6), 0, 180 * 16);
+            p.drawLine(QPointF(9, 9.0), QPointF(9, 10.4));
+            p.drawPoint(QPointF(9, 12.6));
+            break;
+        }
+        case PfIcon::Update: {
+            p.drawArc(QRectF(3.0, 3.0, 12.0, 12.0), 30 * 16, 260 * 16);
+            p.drawLine(QPointF(14.0, 3.8), QPointF(14.4, 6.8));
+            p.drawLine(QPointF(14.4, 6.8), QPointF(11.4, 6.5));
+            break;
+        }
+        case PfIcon::Account: {
+            p.drawEllipse(QPointF(9, 6.2), 2.8, 2.8);
+            p.drawArc(QRectF(3.8, 10.5, 10.4, 6.5), 0, 180 * 16);
+            break;
+        }
+        case PfIcon::Play: {
+            QPainterPath tri;
+            tri.moveTo(5.0, 3.4);
+            tri.lineTo(14.6, 9.0);
+            tri.lineTo(5.0, 14.6);
+            tri.closeSubpath();
+            p.setPen(Qt::NoPen);
+            p.setBrush(color);
+            p.drawPath(tri);
+            break;
+        }
+        case PfIcon::Stop: {
+            p.setPen(Qt::NoPen);
+            p.setBrush(color);
+            p.drawRoundedRect(QRectF(4.2, 4.2, 9.6, 9.6), 2.0, 2.0);
+            break;
+        }
+        case PfIcon::ChevronDown: {
+            p.drawLine(QPointF(4.8, 7.0), QPointF(9.0, 11.4));
+            p.drawLine(QPointF(9.0, 11.4), QPointF(13.2, 7.0));
+            break;
+        }
+        case PfIcon::Edit: {
+            p.drawLine(QPointF(3.2, 5.5), QPointF(14.8, 5.5));
+            p.drawLine(QPointF(3.2, 12.5), QPointF(14.8, 12.5));
+            p.drawEllipse(QPointF(6.5, 5.5), 1.8, 1.8);
+            p.drawEllipse(QPointF(11.5, 12.5), 1.8, 1.8);
+            break;
+        }
+        case PfIcon::Group: {
+            QPainterPath path;
+            path.moveTo(3.0, 9.0);
+            path.lineTo(9.0, 3.2);
+            path.lineTo(15.0, 9.0);
+            path.lineTo(9.0, 14.8);
+            path.closeSubpath();
+            p.drawPath(path);
+            break;
+        }
+        case PfIcon::Export: {
+            p.drawLine(QPointF(9, 11.5), QPointF(9, 3.2));
+            p.drawLine(QPointF(5.8, 6.2), QPointF(9, 3.0));
+            p.drawLine(QPointF(12.2, 6.2), QPointF(9, 3.0));
+            p.drawLine(QPointF(3.5, 11.5), QPointF(3.5, 14.5));
+            p.drawLine(QPointF(3.5, 14.5), QPointF(14.5, 14.5));
+            p.drawLine(QPointF(14.5, 14.5), QPointF(14.5, 11.5));
+            break;
+        }
+        case PfIcon::Copy: {
+            p.drawRoundedRect(QRectF(6.5, 6.5, 8.2, 8.2), 1.5, 1.5);
+            p.drawLine(QPointF(4.2, 11.0), QPointF(3.3, 11.0));
+            p.drawLine(QPointF(3.3, 11.0), QPointF(3.3, 3.3));
+            p.drawLine(QPointF(3.3, 3.3), QPointF(11.0, 3.3));
+            p.drawLine(QPointF(11.0, 3.3), QPointF(11.0, 4.2));
+            break;
+        }
+        case PfIcon::Shortcut: {
+            p.drawLine(QPointF(7.0, 11.0), QPointF(14.5, 3.5));
+            p.drawLine(QPointF(10.0, 3.5), QPointF(14.5, 3.5));
+            p.drawLine(QPointF(14.5, 3.5), QPointF(14.5, 8.0));
+            p.drawLine(QPointF(13.0, 10.5), QPointF(13.0, 14.5));
+            p.drawLine(QPointF(13.0, 14.5), QPointF(3.5, 14.5));
+            p.drawLine(QPointF(3.5, 14.5), QPointF(3.5, 5.0));
+            p.drawLine(QPointF(3.5, 5.0), QPointF(7.5, 5.0));
+            break;
+        }
+        case PfIcon::Trash: {
+            p.drawLine(QPointF(3.5, 5.0), QPointF(14.5, 5.0));
+            p.drawLine(QPointF(6.8, 3.0), QPointF(11.2, 3.0));
+            p.drawLine(QPointF(4.8, 5.0), QPointF(5.4, 14.5));
+            p.drawLine(QPointF(5.4, 14.5), QPointF(12.6, 14.5));
+            p.drawLine(QPointF(12.6, 14.5), QPointF(13.2, 5.0));
+            break;
+        }
+    }
+
+    return QIcon(pm);
+}
 }  // namespace
 
 #include "InstanceCopyTask.h"
@@ -170,53 +351,130 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     setAccessibleName(BuildConfig.LAUNCHER_DISPLAYNAME);
 #endif
 
-    // instance toolbar stuff
+    // instance toolbar stuff (Levi Right-Side Instance Dock)
     {
-        // Qt doesn't like vertical moving toolbars, so we have to force them...
-        // See https://github.com/PolyMC/PolyMC/issues/493
         connect(ui->instanceToolBar, &QToolBar::orientationChanged,
                 [this](Qt::Orientation) { ui->instanceToolBar->setOrientation(Qt::Vertical); });
 
-        // if you try to add a widget to a toolbar in a .ui file
-        // qt designer will delete it when you save the file >:(
-        changeIconButton = new LabeledToolButton(this);
-        changeIconButton->setObjectName(QStringLiteral("changeIconButton"));
-        changeIconButton->setIcon(QIcon::fromTheme("news"));
-        changeIconButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-        connect(changeIconButton, &QToolButton::clicked, this, &MainWindow::on_actionChangeInstIcon_triggered);
-        ui->instanceToolBar->insertWidgetBefore(ui->actionLaunchInstance, changeIconButton);
+        ui->instanceToolBar->setMinimumWidth(212);
+        ui->instanceToolBar->setMaximumWidth(212);
+        ui->instanceToolBar->setMovable(false);
+        ui->instanceToolBar->setFloatable(false);
 
-        renameButton = new LabeledToolButton(this);
-        renameButton->setObjectName(QStringLiteral("renameButton"));
-        renameButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-        connect(renameButton, &QToolButton::clicked, this, &MainWindow::on_actionRenameInstance_triggered);
-        ui->instanceToolBar->insertWidgetBefore(ui->actionLaunchInstance, renameButton);
+        // Hero Card owns Launch/Kill; keep Launch/Kill in context menu and shortcuts, not duplicated in the right dock.
+        ui->instanceToolBar->removeAction(ui->actionLaunchInstance);
+        ui->instanceToolBar->removeAction(ui->actionKillInstance);
+        if (!ui->instanceToolBar->actions().isEmpty() && ui->instanceToolBar->actions().first()->isSeparator())
+            ui->instanceToolBar->removeAction(ui->instanceToolBar->actions().first());
 
-        ui->instanceToolBar->insertSeparator(ui->actionLaunchInstance);
+        ui->actionEditInstance->setIcon(makePfIcon(PfIcon::Edit));
+        ui->actionChangeInstGroup->setIcon(makePfIcon(PfIcon::Group));
+        ui->actionViewSelectedInstFolder->setIcon(makePfIcon(PfIcon::Folder));
+        ui->actionExportInstance->setIcon(makePfIcon(PfIcon::Export));
+        ui->actionCopyInstance->setIcon(makePfIcon(PfIcon::Copy));
+        ui->actionCreateInstanceShortcut->setIcon(makePfIcon(PfIcon::Shortcut));
+        ui->actionDeleteInstance->setIcon(makePfIcon(PfIcon::Trash, QColor(248, 113, 113)));
 
-        ui->instanceToolBar->setMinimumWidth(206);
-        ui->instanceToolBar->setMaximumWidth(232);
+        m_rightInstCard = new QFrame(this);
+        m_rightInstCard->setObjectName(QStringLiteral("pfRightInstCard"));
+        m_rightInstCard->setFrameShape(QFrame::NoFrame);
+        auto* cardLayout = new QHBoxLayout(m_rightInstCard);
+        cardLayout->setContentsMargins(8, 8, 8, 8);
+        cardLayout->setSpacing(8);
+
+        m_rightIconBtn = new QToolButton(m_rightInstCard);
+        m_rightIconBtn->setObjectName(QStringLiteral("pfRightIconBtn"));
+        m_rightIconBtn->setFixedSize(34, 34);
+        m_rightIconBtn->setIconSize(QSize(26, 26));
+        m_rightIconBtn->setToolTip(tr("Change icon"));
+        connect(m_rightIconBtn, &QToolButton::clicked, this, &MainWindow::on_actionChangeInstIcon_triggered);
+        cardLayout->addWidget(m_rightIconBtn);
+
+        auto* cardTextCol = new QVBoxLayout();
+        cardTextCol->setContentsMargins(0, 0, 0, 0);
+        cardTextCol->setSpacing(1);
+
+        m_rightInstName = new QLabel(tr("No instance"), m_rightInstCard);
+        m_rightInstName->setObjectName(QStringLiteral("pfRightInstName"));
+        m_rightInstName->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        cardTextCol->addWidget(m_rightInstName);
+
+        m_rightInstSub = new QLabel(BuildConfig.LAUNCHER_DISPLAYNAME.toUpper(), m_rightInstCard);
+        m_rightInstSub->setObjectName(QStringLiteral("pfRightInstSub"));
+        m_rightInstSub->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        cardTextCol->addWidget(m_rightInstSub);
+
+        cardLayout->addLayout(cardTextCol, 1);
+        ui->instanceToolBar->insertWidgetBefore(ui->actionEditInstance, m_rightInstCard);
 
         m_rightSectionLabel = new QLabel(tr("INSTANCE ACTIONS"), this);
         m_rightSectionLabel->setObjectName(QStringLiteral("pfRightSectionLabel"));
         ui->instanceToolBar->insertWidgetBefore(ui->actionEditInstance, m_rightSectionLabel);
+
+        // restore the instance toolbar settings
+        auto const setting_name = QString("WideBarVisibility_%1").arg(ui->instanceToolBar->objectName());
+        instanceToolbarSetting = APPLICATION->settings()->getOrRegisterSetting(setting_name);
+
+        ui->instanceToolBar->setVisibilityState(QByteArray::fromBase64(instanceToolbarSetting->get().toString().toUtf8()));
 
         if (auto* deleteBtn = ui->instanceToolBar->widgetForAction(ui->actionDeleteInstance)) {
             deleteBtn->setProperty("danger", true);
             repolishWidget(deleteBtn);
         }
 
+        auto* dockSpacer = new QWidget(this);
+        dockSpacer->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+        ui->instanceToolBar->addWidget(dockSpacer);
+
+        auto* footerWidget = new QWidget(this);
+        footerWidget->setObjectName(QStringLiteral("pfRightFooter"));
+        auto* footerLayout = new QHBoxLayout(footerWidget);
+        footerLayout->setContentsMargins(4, 6, 4, 2);
+        footerLayout->setSpacing(6);
+
+        m_rightPlaytimeLabel = new QLabel(tr("Playtime"), footerWidget);
+        m_rightPlaytimeLabel->setObjectName(QStringLiteral("pfRightFooterLabel"));
+        footerLayout->addWidget(m_rightPlaytimeLabel);
+        footerLayout->addStretch(1);
+
+        m_rightPlaytimeValue = new QLabel(QStringLiteral("0s"), footerWidget);
+        m_rightPlaytimeValue->setObjectName(QStringLiteral("pfRightFooterValue"));
+        footerLayout->addWidget(m_rightPlaytimeValue);
+        ui->instanceToolBar->addWidget(footerWidget);
+
+        ui->instanceToolBar->addContextMenuAction(ui->instanceToolBar->toggleViewAction());
+        ui->instanceToolBar->addContextMenuAction(ui->actionToggleStatusBar);
+    }
+
+    // set the menu for folders, help, accounts, and export; then rebuild minimal PrismFork top header
+    {
+        ui->actionFoldersButton->setMenu(ui->foldersMenu);
+
+        ui->actionHelpButton->setMenu(new QMenu(this));
+        ui->actionHelpButton->menu()->addActions(ui->helpMenu->actions());
+        ui->actionHelpButton->menu()->removeAction(ui->actionCheckUpdate);
+        ui->actionHelpButton->menu()->removeAction(ui->actionMoreNews);
+        helpMenuButton = nullptr;
+
+        auto exportInstanceMenu = new QMenu(this);
+        exportInstanceMenu->addAction(ui->actionExportInstanceZip);
+        exportInstanceMenu->addAction(ui->actionExportInstanceMrPack);
+        exportInstanceMenu->addAction(ui->actionExportInstanceFlamePack);
+        ui->actionExportInstance->setMenu(exportInstanceMenu);
+
+        ui->mainToolBar->clear();
+        ui->mainToolBar->setMovable(false);
+        ui->mainToolBar->setFloatable(false);
+        ui->mainToolBar->setContextMenuPolicy(Qt::PreventContextMenu);
+
         auto* brandWidget = new QWidget(this);
         brandWidget->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
         auto* brandLayout = new QHBoxLayout(brandWidget);
-        brandLayout->setContentsMargins(2, 0, 8, 0);
-        brandLayout->setSpacing(6);
+        brandLayout->setContentsMargins(0, 0, 6, 0);
+        brandLayout->setSpacing(8);
 
         auto* brandIcon = new QLabel(brandWidget);
-        QIcon appIcon = windowIcon();
-        if (appIcon.isNull())
-            appIcon = QIcon::fromTheme("minecraft");
-        brandIcon->setPixmap(appIcon.pixmap(20, 20));
+        brandIcon->setPixmap(makePfIcon(PfIcon::BrandLogo).pixmap(20, 20));
         brandLayout->addWidget(brandIcon);
 
         m_brandTitle = new QLabel(BuildConfig.LAUNCHER_DISPLAYNAME, brandWidget);
@@ -226,42 +484,24 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         m_brandBadge = new QLabel(tr("UNIFIED EDITION"), brandWidget);
         m_brandBadge->setObjectName(QStringLiteral("pfBrandBadge"));
         brandLayout->addWidget(m_brandBadge);
+        ui->mainToolBar->addWidget(brandWidget);
 
-        ui->mainToolBar->insertWidget(ui->actionAddInstance, brandWidget);
-        ui->mainToolBar->insertSeparator(ui->actionAddInstance);
+        auto* topSpacer = new QWidget(this);
+        topSpacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        ui->mainToolBar->addWidget(topSpacer);
 
-        // restore the instance toolbar settings
-        auto const setting_name = QString("WideBarVisibility_%1").arg(ui->instanceToolBar->objectName());
-        instanceToolbarSetting = APPLICATION->settings()->getOrRegisterSetting(setting_name);
+        auto* topCreateBtn = new QToolButton(this);
+        topCreateBtn->setObjectName(QStringLiteral("pfTopCreateBtn"));
+        topCreateBtn->setText(tr("+ Create / Download"));
+        topCreateBtn->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        connect(topCreateBtn, &QToolButton::clicked, ui->actionAddInstance, &QAction::trigger);
+        ui->mainToolBar->addWidget(topCreateBtn);
 
-        ui->instanceToolBar->setVisibilityState(QByteArray::fromBase64(instanceToolbarSetting->get().toString().toUtf8()));
-
-        ui->instanceToolBar->addContextMenuAction(ui->newsToolBar->toggleViewAction());
-        ui->instanceToolBar->addContextMenuAction(ui->instanceToolBar->toggleViewAction());
-        ui->instanceToolBar->addContextMenuAction(ui->actionToggleStatusBar);
-        ui->instanceToolBar->addContextMenuAction(ui->actionLockToolbars);
-    }
-
-    // set the menu for the folders help, accounts, and export tool buttons
-    {
-        auto foldersMenuButton = dynamic_cast<QToolButton*>(ui->mainToolBar->widgetForAction(ui->actionFoldersButton));
-        ui->actionFoldersButton->setMenu(ui->foldersMenu);
-        foldersMenuButton->setPopupMode(QToolButton::InstantPopup);
-
-        helpMenuButton = dynamic_cast<QToolButton*>(ui->mainToolBar->widgetForAction(ui->actionHelpButton));
-        ui->actionHelpButton->setMenu(new QMenu(this));
-        ui->actionHelpButton->menu()->addActions(ui->helpMenu->actions());
-        ui->actionHelpButton->menu()->removeAction(ui->actionCheckUpdate);
-        helpMenuButton->setPopupMode(QToolButton::InstantPopup);
-
-        auto accountMenuButton = dynamic_cast<QToolButton*>(ui->mainToolBar->widgetForAction(ui->actionAccountsButton));
-        accountMenuButton->setPopupMode(QToolButton::InstantPopup);
-
-        auto exportInstanceMenu = new QMenu(this);
-        exportInstanceMenu->addAction(ui->actionExportInstanceZip);
-        exportInstanceMenu->addAction(ui->actionExportInstanceMrPack);
-        exportInstanceMenu->addAction(ui->actionExportInstanceFlamePack);
-        ui->actionExportInstance->setMenu(exportInstanceMenu);
+        ui->mainToolBar->addAction(ui->actionAccountsButton);
+        if (auto* accountMenuButton = dynamic_cast<QToolButton*>(ui->mainToolBar->widgetForAction(ui->actionAccountsButton))) {
+            accountMenuButton->setPopupMode(QToolButton::InstantPopup);
+            accountMenuButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        }
     }
 
     // hide, disable and show stuff
@@ -295,9 +535,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         connect(ui->actionViewLog, &QAction::triggered, this, [] { APPLICATION->showLogWindow(); });
     }
 
-    // add the toolbar toggles to the view menu
+    // add the toolbar toggles to the view menu (exclude legacy news toolbar)
     ui->viewMenu->addAction(ui->instanceToolBar->toggleViewAction());
-    ui->viewMenu->addAction(ui->newsToolBar->toggleViewAction());
+    ui->actionMoreNews->setVisible(false);
+    ui->newsToolBar->toggleViewAction()->setVisible(false);
+    removeToolBar(ui->newsToolBar);
+    ui->newsToolBar->hide();
 
     updateThemeMenu();
     updateMainToolBar();
@@ -325,20 +568,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         connect(secretEventFilter, &KonamiCode::triggered, this, &MainWindow::konamiTriggered);
     }
 
-    // Add the news label to the news toolbar.
-    {
-        m_newsChecker.reset(new NewsChecker(APPLICATION->network(), BuildConfig.NEWS_RSS_URL));
-        newsLabel = new QToolButton();
-        newsLabel->setIcon(QIcon::fromTheme("news"));
-        newsLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-        newsLabel->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        newsLabel->setFocusPolicy(Qt::NoFocus);
-        ui->newsToolBar->insertWidget(ui->actionMoreNews, newsLabel);
-
-        connect(newsLabel, &QAbstractButton::clicked, this, &MainWindow::newsButtonClicked);
-        connect(m_newsChecker.get(), &NewsChecker::newsLoaded, this, &MainWindow::updateNewsLabel);
-        updateNewsLabel();
-    }
+    m_newsChecker.reset(new NewsChecker(APPLICATION->network(), BuildConfig.NEWS_RSS_URL));
 
     // Create the instance list widget
     {
@@ -385,16 +615,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
 
         m_navRail = new QWidget(this);
         m_navRail->setObjectName(QStringLiteral("pfNavRail"));
-        m_navRail->setFixedWidth(58);
+        m_navRail->setFixedWidth(56);
         auto* railLayout = new QVBoxLayout(m_navRail);
-        railLayout->setContentsMargins(8, 12, 8, 12);
-        railLayout->setSpacing(8);
+        railLayout->setContentsMargins(7, 14, 7, 14);
+        railLayout->setSpacing(10);
 
         auto makeRailButton = [this, railLayout](const QIcon& icon, const QString& tip, bool active = false) {
             auto* btn = new QToolButton(m_navRail);
             btn->setToolButtonStyle(Qt::ToolButtonIconOnly);
-            btn->setIconSize(QSize(20, 20));
-            btn->setFixedSize(42, 42);
+            btn->setIconSize(QSize(18, 18));
+            btn->setFixedSize(40, 40);
             btn->setIcon(icon);
             btn->setToolTip(tip);
             if (active) {
@@ -405,45 +635,51 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
             return btn;
         };
 
-        QIcon instancesIcon = QIcon::fromTheme("minecraft");
-        if (instancesIcon.isNull())
-            instancesIcon = windowIcon();
-        auto* navInstancesBtn = makeRailButton(instancesIcon, tr("Library"), true);
+        auto* navInstancesBtn = makeRailButton(makePfIcon(PfIcon::Library, QColor(52, 211, 153)), tr("Instances"), true);
         connect(navInstancesBtn, &QToolButton::clicked, this, [this] {
             if (view)
                 view->setFocus();
         });
 
+        ui->actionAddInstance->setIcon(makePfIcon(PfIcon::Add));
         auto* navAddBtn = makeRailButton(ui->actionAddInstance->icon(), tr("Add Instance"));
         navAddBtn->setDefaultAction(ui->actionAddInstance);
 
+        ui->actionFoldersButton->setIcon(makePfIcon(PfIcon::Folder));
         auto* navFoldersBtn = makeRailButton(ui->actionFoldersButton->icon(), tr("Folders"));
         navFoldersBtn->setDefaultAction(ui->actionFoldersButton);
         navFoldersBtn->setPopupMode(QToolButton::InstantPopup);
 
+        ui->actionSettings->setIcon(makePfIcon(PfIcon::Settings));
         auto* navSettingsBtn = makeRailButton(ui->actionSettings->icon(), tr("Settings"));
         navSettingsBtn->setDefaultAction(ui->actionSettings);
 
         railLayout->addStretch(1);
 
+        ui->actionHelpButton->setIcon(makePfIcon(PfIcon::Help));
+        auto* navHelpBtn = makeRailButton(ui->actionHelpButton->icon(), tr("Help"));
+        navHelpBtn->setDefaultAction(ui->actionHelpButton);
+        navHelpBtn->setPopupMode(QToolButton::InstantPopup);
+
+        ui->actionCheckUpdate->setIcon(makePfIcon(PfIcon::Update));
         auto* navUpdateBtn = makeRailButton(ui->actionCheckUpdate->icon(), tr("Check for Updates"));
         navUpdateBtn->setDefaultAction(ui->actionCheckUpdate);
 
-        auto* navAccountsBtn = makeRailButton(ui->actionAccountsButton->icon(), tr("Accounts"));
+        auto* navAccountsBtn = makeRailButton(makePfIcon(PfIcon::Account, QColor(52, 211, 153)), tr("Accounts"));
         navAccountsBtn->setDefaultAction(ui->actionAccountsButton);
         navAccountsBtn->setPopupMode(QToolButton::InstantPopup);
 
         auto* viewContainer = new QWidget(this);
         auto* viewLayout = new QVBoxLayout(viewContainer);
-        viewLayout->setContentsMargins(14, 12, 14, 8);
-        viewLayout->setSpacing(10);
+        viewLayout->setContentsMargins(16, 14, 16, 10);
+        viewLayout->setSpacing(12);
 
         m_heroCard = new QFrame(viewContainer);
         m_heroCard->setObjectName(QStringLiteral("pfHeroCard"));
         m_heroCard->setFrameShape(QFrame::NoFrame);
         auto* heroLayout = new QHBoxLayout(m_heroCard);
-        heroLayout->setContentsMargins(16, 14, 16, 14);
-        heroLayout->setSpacing(14);
+        heroLayout->setContentsMargins(20, 18, 20, 18);
+        heroLayout->setSpacing(16);
 
         m_heroIconLabel = new QLabel(m_heroCard);
         m_heroIconLabel->setFixedSize(56, 56);
@@ -452,7 +688,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
 
         auto* heroMetaCol = new QVBoxLayout();
         heroMetaCol->setContentsMargins(0, 0, 0, 0);
-        heroMetaCol->setSpacing(4);
+        heroMetaCol->setSpacing(5);
 
         auto* heroChipsRow = new QHBoxLayout();
         heroChipsRow->setContentsMargins(0, 0, 0, 0);
@@ -480,18 +716,35 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
 
         heroLayout->addLayout(heroMetaCol, 1);
 
+        auto* heroActionRow = new QHBoxLayout();
+        heroActionRow->setContentsMargins(0, 0, 0, 0);
+        heroActionRow->setSpacing(6);
+
         m_heroLaunchBtn = new QToolButton(m_heroCard);
         m_heroLaunchBtn->setObjectName(QStringLiteral("pfHeroLaunchBtn"));
         m_heroLaunchBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        m_heroLaunchBtn->setIconSize(QSize(18, 18));
-        m_heroLaunchBtn->setMinimumHeight(40);
+        m_heroLaunchBtn->setIconSize(QSize(16, 16));
+        m_heroLaunchBtn->setMinimumHeight(42);
         connect(m_heroLaunchBtn, &QToolButton::clicked, this, [this] {
             if (m_selectedInstance && m_selectedInstance->isRunning())
                 on_actionKillInstance_triggered();
             else
                 on_actionLaunchInstance_triggered();
         });
-        heroLayout->addWidget(m_heroLaunchBtn);
+        heroActionRow->addWidget(m_heroLaunchBtn);
+
+        m_heroMenuBtn = new QToolButton(m_heroCard);
+        m_heroMenuBtn->setObjectName(QStringLiteral("pfHeroMenuBtn"));
+        m_heroMenuBtn->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        m_heroMenuBtn->setIcon(makePfIcon(PfIcon::ChevronDown, QColor(2, 44, 34)));
+        m_heroMenuBtn->setIconSize(QSize(16, 16));
+        m_heroMenuBtn->setMinimumHeight(42);
+        m_heroMenuBtn->setFixedWidth(34);
+        m_heroMenuBtn->setPopupMode(QToolButton::InstantPopup);
+        m_heroMenuBtn->setToolTip(tr("Launch options"));
+        heroActionRow->addWidget(m_heroMenuBtn);
+
+        heroLayout->addLayout(heroActionRow);
 
         auto* filterRow = new QHBoxLayout();
         filterRow->setContentsMargins(0, 0, 0, 0);
@@ -502,11 +755,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         m_editionTabs->setExpanding(false);
         m_editionTabs->setDocumentMode(true);
         m_editionTabs->setDrawBase(false);
-        m_editionTabs->addTab(tr("All"));
+        m_editionTabs->addTab(tr("All Instances"));
         m_editionTabs->setTabData(0, static_cast<int>(InstanceProxyModel::EditionFilter::All));
-        m_editionTabs->addTab(tr("Java"));
+        m_editionTabs->addTab(tr("Java Edition"));
         m_editionTabs->setTabData(1, static_cast<int>(InstanceProxyModel::EditionFilter::Java));
-        m_editionTabs->addTab(tr("Bedrock"));
+        m_editionTabs->addTab(tr("Bedrock Edition"));
         m_editionTabs->setTabData(2, static_cast<int>(InstanceProxyModel::EditionFilter::Bedrock));
         connect(m_editionTabs, &QTabBar::currentChanged, this, [this](int index) {
             if (!proxymodel || !m_editionTabs || index < 0)
@@ -534,16 +787,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         ui->horizontalLayout->addWidget(viewContainer, 1);
         updateHeroCard();
     }
-    // The cat background
-    {
-        // set the cat action priority here so you can still see the action in qt designer
-        ui->actionCAT->setPriority(QAction::LowPriority);
-        bool cat_enable = APPLICATION->settings()->get("TheCat").toBool();
-        ui->actionCAT->setChecked(cat_enable);
-        connect(ui->actionCAT, &QAction::toggled, this, &MainWindow::onCatToggled);
-        connect(APPLICATION, &Application::currentCatChanged, this, &MainWindow::onCatChanged);
-        setCatBackground(cat_enable);
-    }
+    // Legacy cat action hidden in PrismFork clean layout
+    ui->actionCAT->setVisible(false);
 
     // Togglable status bar
     {
@@ -583,11 +828,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     statusBar()->addPermanentWidget(m_statusLeft, 1);
     statusBar()->addPermanentWidget(m_statusCenter, 0);
 
-    // Add "manage accounts" button, right align
-    QWidget* spacer = new QWidget();
-    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    ui->mainToolBar->insertWidget(ui->actionAccountsButton, spacer);
-
     // Use undocumented property... https://stackoverflow.com/questions/7121718/create-a-scrollbar-in-a-submenu-qt
     ui->accountsMenu->setStyleSheet("QMenu { menu-scrollable: 1; }");
 
@@ -601,15 +841,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
 
     // Show initial account
     defaultAccountChanged();
-
-    // TODO: refresh accounts here?
-    // auto accounts = APPLICATION->accounts();
-
-    // load the news
-    {
-        m_newsChecker->reloadNews();
-        updateNewsLabel();
-    }
 
     if (APPLICATION->updaterEnabled()) {
         bool updatesAllowed = APPLICATION->updatesAreAllowed();
@@ -661,20 +892,16 @@ void MainWindow::retranslateUi()
         m_brandBadge->setText(tr("UNIFIED EDITION"));
     if (m_rightSectionLabel)
         m_rightSectionLabel->setText(tr("INSTANCE ACTIONS"));
+    if (m_rightPlaytimeLabel)
+        m_rightPlaytimeLabel->setText(tr("Playtime"));
     if (m_instanceSearchEdit)
         m_instanceSearchEdit->setPlaceholderText(tr("Search instances..."));
     if (m_editionTabs && m_editionTabs->count() >= 3) {
-        m_editionTabs->setTabText(0, tr("All"));
-        m_editionTabs->setTabText(1, tr("Java"));
-        m_editionTabs->setTabText(2, tr("Bedrock"));
+        m_editionTabs->setTabText(0, tr("All Instances"));
+        m_editionTabs->setTabText(1, tr("Java Edition"));
+        m_editionTabs->setTabText(2, tr("Bedrock Edition"));
     }
     updateHeroCard();
-
-    if (m_editionTabs && m_editionTabs->count() >= 3) {
-        m_editionTabs->setTabText(0, tr("All"));
-        m_editionTabs->setTabText(1, tr("Java"));
-        m_editionTabs->setTabText(2, tr("Bedrock"));
-    }
 
     MinecraftAccountPtr defaultAccount = APPLICATION->accounts()->defaultAccount();
     if (defaultAccount) {
@@ -682,12 +909,14 @@ void MainWindow::retranslateUi()
         ui->actionAccountsButton->setText(profileLabel);
     }
 
-    changeIconButton->setToolTip(ui->actionChangeInstIcon->toolTip());
-    renameButton->setToolTip(ui->actionRenameInstance->toolTip());
+    if (changeIconButton)
+        changeIconButton->setToolTip(ui->actionChangeInstIcon->toolTip());
+    if (renameButton)
+        renameButton->setToolTip(ui->actionRenameInstance->toolTip());
 
     // replace the %1 with the launcher display name in some actions
-    if (helpMenuButton->toolTip().contains("%1"))
-        helpMenuButton->setToolTip(helpMenuButton->toolTip().arg(BuildConfig.LAUNCHER_DISPLAYNAME));
+    if (ui->actionHelpButton->toolTip().contains("%1"))
+        ui->actionHelpButton->setToolTip(ui->actionHelpButton->toolTip().arg(BuildConfig.LAUNCHER_DISPLAYNAME));
 
     for (auto action : ui->helpMenu->actions()) {
         if (action->text().contains("%1"))
@@ -832,8 +1061,10 @@ void MainWindow::updateHeroCard()
     if (!m_heroCard)
         return;
 
+    const bool noDays = APPLICATION->settings()->get("ShowGameTimeWithoutDays").toBool();
     if (!m_selectedInstance) {
-        m_heroIconLabel->setPixmap(APPLICATION->icons()->getIcon("grass").pixmap(52, 52));
+        const QIcon fallbackIcon = APPLICATION->icons()->getIcon("grass");
+        m_heroIconLabel->setPixmap(fallbackIcon.pixmap(52, 52));
         m_heroTitleLabel->setText(tr("No instance selected"));
         m_heroMetaLabel->setText(tr("Select an instance below or create a new Java or Bedrock profile."));
         m_heroEditionChip->setText(BuildConfig.LAUNCHER_DISPLAYNAME.toUpper());
@@ -843,11 +1074,26 @@ void MainWindow::updateHeroCard()
         m_heroLaunchBtn->setEnabled(false);
         m_heroLaunchBtn->setProperty("running", false);
         m_heroLaunchBtn->setText(tr("Launch"));
-        m_heroLaunchBtn->setIcon(ui->actionLaunchInstance->icon());
+        m_heroLaunchBtn->setIcon(makePfIcon(PfIcon::Play, QColor(113, 113, 122)));
+        if (m_heroMenuBtn) {
+            m_heroMenuBtn->setEnabled(false);
+            m_heroMenuBtn->setMenu(nullptr);
+        }
+        if (m_rightIconBtn)
+            m_rightIconBtn->setIcon(fallbackIcon);
+        if (m_rightInstName)
+            m_rightInstName->setText(tr("No instance"));
+        if (m_rightInstSub)
+            m_rightInstSub->setText(BuildConfig.LAUNCHER_DISPLAYNAME.toUpper());
+        if (m_rightPlaytimeValue) {
+            const int totalAll = APPLICATION->instances()->getTotalPlayTime();
+            m_rightPlaytimeValue->setText(totalAll > 0 ? Time::prettifyDuration(totalAll, noDays) : QStringLiteral("0s"));
+        }
     } else {
         const bool isBedrock = m_selectedInstance->typeName().compare(QStringLiteral("Bedrock"), Qt::CaseInsensitive) == 0;
         const bool isRunning = m_selectedInstance->isRunning();
-        m_heroIconLabel->setPixmap(APPLICATION->icons()->getIcon(m_selectedInstance->iconKey()).pixmap(52, 52));
+        const QIcon instIcon = APPLICATION->icons()->getIcon(m_selectedInstance->iconKey());
+        m_heroIconLabel->setPixmap(instIcon.pixmap(52, 52));
         m_heroTitleLabel->setText(m_selectedInstance->name());
         m_heroMetaLabel->setText(m_selectedInstance->getStatusbarDescription());
         m_heroEditionChip->setText(isBedrock ? tr("BEDROCK EDITION") : tr("JAVA EDITION"));
@@ -858,11 +1104,31 @@ void MainWindow::updateHeroCard()
         if (isRunning) {
             m_heroLaunchBtn->setEnabled(true);
             m_heroLaunchBtn->setText(tr("Kill"));
-            m_heroLaunchBtn->setIcon(ui->actionKillInstance->icon());
+            m_heroLaunchBtn->setIcon(makePfIcon(PfIcon::Stop, QColor(255, 255, 255)));
+            if (m_heroMenuBtn) {
+                m_heroMenuBtn->setEnabled(false);
+                m_heroMenuBtn->setMenu(nullptr);
+            }
         } else {
-            m_heroLaunchBtn->setEnabled(m_selectedInstance->canLaunch());
+            const bool canLaunch = m_selectedInstance->canLaunch();
+            m_heroLaunchBtn->setEnabled(canLaunch);
             m_heroLaunchBtn->setText(tr("Launch"));
-            m_heroLaunchBtn->setIcon(ui->actionLaunchInstance->icon());
+            m_heroLaunchBtn->setIcon(makePfIcon(PfIcon::Play, canLaunch ? QColor(2, 44, 34) : QColor(113, 113, 122)));
+            if (m_heroMenuBtn) {
+                QMenu* menu = ui->actionLaunchInstance->menu();
+                m_heroMenuBtn->setMenu(menu);
+                m_heroMenuBtn->setEnabled(canLaunch && menu && !menu->isEmpty());
+            }
+        }
+        if (m_rightIconBtn)
+            m_rightIconBtn->setIcon(instIcon);
+        if (m_rightInstName)
+            m_rightInstName->setText(m_selectedInstance->name());
+        if (m_rightInstSub)
+            m_rightInstSub->setText(isBedrock ? tr("BEDROCK") : tr("JAVA"));
+        if (m_rightPlaytimeValue) {
+            const int64_t played = m_selectedInstance->totalTimePlayed();
+            m_rightPlaytimeValue->setText(played > 0 ? Time::prettifyDuration(played, noDays) : QStringLiteral("0s"));
         }
     }
 
@@ -1021,7 +1287,7 @@ void MainWindow::defaultAccountChanged()
         ui->actionAccountsButton->setText(profileLabel);
         auto face = account->getFace();
         if (face.isNull()) {
-            ui->actionAccountsButton->setIcon(QIcon::fromTheme("noaccount"));
+            ui->actionAccountsButton->setIcon(makePfIcon(PfIcon::Account, QColor(52, 211, 153)));
         } else {
             ui->actionAccountsButton->setIcon(face);
         }
@@ -1029,7 +1295,7 @@ void MainWindow::defaultAccountChanged()
     }
 
     // Set the icon to the "no account" icon.
-    ui->actionAccountsButton->setIcon(QIcon::fromTheme("noaccount"));
+    ui->actionAccountsButton->setIcon(makePfIcon(PfIcon::Account, QColor(52, 211, 153)));
     ui->actionAccountsButton->setText(tr("Accounts"));
 }
 
@@ -1065,6 +1331,8 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* ev)
 
 void MainWindow::updateNewsLabel()
 {
+    if (!newsLabel)
+        return;
     if (m_newsChecker->isLoadingNews()) {
         newsLabel->setText(tr("Loading news..."));
         newsLabel->setEnabled(false);
@@ -1478,7 +1746,9 @@ void MainWindow::on_actionChangeInstIcon_triggered()
         m_selectedInstance->setIconKey(dlg.selectedIconKey);
         auto icon = APPLICATION->icons()->getIcon(dlg.selectedIconKey);
         ui->actionChangeInstIcon->setIcon(icon);
-        changeIconButton->setIcon(icon);
+        if (changeIconButton)
+            changeIconButton->setIcon(icon);
+        updateHeroCard();
     }
 }
 
@@ -1487,7 +1757,9 @@ void MainWindow::iconUpdated(QString icon)
     if (icon == m_currentInstIcon) {
         auto new_icon = APPLICATION->icons()->getIcon(m_currentInstIcon);
         ui->actionChangeInstIcon->setIcon(new_icon);
-        changeIconButton->setIcon(new_icon);
+        if (changeIconButton)
+            changeIconButton->setIcon(new_icon);
+        updateHeroCard();
     }
 }
 
@@ -1496,7 +1768,8 @@ void MainWindow::updateInstanceToolIcon(QString new_icon)
     m_currentInstIcon = new_icon;
     auto icon = APPLICATION->icons()->getIcon(m_currentInstIcon);
     ui->actionChangeInstIcon->setIcon(icon);
-    changeIconButton->setIcon(icon);
+    if (changeIconButton)
+        changeIconButton->setIcon(icon);
     updateHeroCard();
 }
 
@@ -1943,7 +2216,8 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
 
         ui->actionKillInstance->setEnabled(m_selectedInstance->isRunning());
         ui->actionExportInstance->setEnabled(m_selectedInstance->canExport());
-        renameButton->setText(m_selectedInstance->name());
+        if (renameButton)
+            renameButton->setText(m_selectedInstance->name());
         m_statusLeft->setText(m_selectedInstance->getStatusbarDescription());
         updateStatusCenter();
         updateInstanceToolIcon(m_selectedInstance->iconKey());
@@ -1985,7 +2259,8 @@ void MainWindow::selectionBad()
     ui->instanceToolBar->setEnabled(false);
     setInstanceActionsEnabled(false);
     updateLaunchButton();
-    renameButton->setText(tr("Rename Instance"));
+    if (renameButton)
+        renameButton->setText(tr("Rename Instance"));
     updateInstanceToolIcon("grass");
 
     // ...and then see if we can enable the previously selected instance

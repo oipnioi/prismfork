@@ -208,14 +208,11 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     opt.textElideMode = Qt::ElideRight;
     opt.displayAlignment = Qt::AlignTop | Qt::AlignHCenter;
 
-    QStyle* style = opt.widget ? opt.widget->style() : QApplication::style();
-
-    const int iconSize = 48;
+    const int iconSize = 44;
     const QRect cardRect = opt.rect.adjusted(3, 3, -3, -3);
-    QRect iconbox = cardRect.adjusted(0, 10, 0, 0);
-    const int textMargin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, 0, opt.widget) + 5;
-    QRect textRect = cardRect;
-    textRect.adjust(textMargin, iconSize + 16, -textMargin, -6);
+    const QRect iconbox(cardRect.left() + 12, cardRect.top() + (cardRect.height() - iconSize) / 2, iconSize, iconSize);
+    const int textLeft = iconbox.right() + 12;
+    const int textWidth = qMax(40, cardRect.right() - textLeft - 10);
 
     drawSelectionRect(painter, opt, opt.rect);
 
@@ -227,40 +224,24 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
         mode = QIcon::Selected;
     QIcon::State state = opt.state & QStyle::State_Open ? QIcon::On : QIcon::Off;
 
-    // draw the icon
-    {
-        iconbox.setHeight(iconSize);
-        opt.icon.paint(painter, iconbox, Qt::AlignCenter, mode, state);
-    }
-    // Always keep readable foreground text over the tinted LeviHero rounded card
+    opt.icon.paint(painter, iconbox, Qt::AlignCenter, mode, state);
+
     QPalette::ColorGroup cg = opt.state & QStyle::State_Enabled ? QPalette::Normal : QPalette::Disabled;
     if (cg == QPalette::Normal && !(opt.state & QStyle::State_Active))
         cg = QPalette::Inactive;
+
+    painter->save();
+    QFont titleFont = opt.font;
+    titleFont.setBold(true);
+    painter->setFont(titleFont);
     painter->setPen(opt.palette.color(cg, QPalette::Text));
+    const QFontMetrics titleFm(titleFont);
+    const QString titleText = titleFm.elidedText(opt.text, Qt::ElideRight, textWidth);
+    const QRect titleRect(textLeft, cardRect.top() + 13, textWidth, titleFm.height() + 2);
+    painter->drawText(titleRect, Qt::AlignLeft | Qt::AlignVCenter, titleText);
+    painter->restore();
 
-    // draw the text
-    QTextOption textOption;
-    textOption.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-    textOption.setTextDirection(opt.direction);
-    textOption.setAlignment(QStyle::visualAlignment(opt.direction, opt.displayAlignment));
-    QTextLayout textLayout;
-    textLayout.setTextOption(textOption);
-    textLayout.setFont(opt.font);
-    textLayout.setText(opt.text);
-
-    qreal width, height;
-    viewItemTextLayout(textLayout, textRect.width(), height, width);
-
-    const int lineCount = textLayout.lineCount();
-
-    const QRect layoutRect = QStyle::alignedRect(opt.direction, opt.displayAlignment, QSize(textRect.width(), int(height)), textRect);
-    const QPointF position = layoutRect.topLeft();
-    for (int i = 0; i < lineCount; ++i) {
-        const QTextLine line = textLayout.lineAt(i);
-        line.draw(painter, position);
-    }
-
-    // Edition badge pill (BE for Bedrock, JE for Java) cleanly docked inside card top-left
+    // Edition badge pill (BE for Bedrock, JE for Java) + subtle subtitle under title
     auto instance = (BaseInstance*)index.data(InstanceList::InstancePointerRole).value<void*>();
     if (instance) {
         const bool isBedrock = dynamic_cast<BedrockInstance*>(instance) != nullptr;
@@ -272,12 +253,9 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
         painter->setFont(badgeFont);
         const QFontMetrics fm(badgeFont);
         const QString label = isBedrock ? QStringLiteral("BE") : QStringLiteral("JE");
-        const int padX = 5;
+        const int padX = 6;
         const int padY = 1;
-        const QRect badgeRect(cardRect.left() + 6,
-                              cardRect.top() + 6,
-                              fm.horizontalAdvance(label) + padX * 2,
-                              fm.height() + padY * 2);
+        const QRect badgeRect(textLeft, titleRect.bottom() + 4, fm.horizontalAdvance(label) + padX * 2, fm.height() + padY * 2);
         painter->setRenderHint(QPainter::Antialiasing, true);
         if (isBedrock) {
             painter->setPen(Qt::NoPen);
@@ -291,6 +269,17 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
             painter->setPen(QColor(56, 189, 248));
         }
         painter->drawText(badgeRect, Qt::AlignCenter, label);
+
+        QFont subFont = opt.font;
+        if (subFont.pointSize() > 0)
+            subFont.setPointSize(qMax(7, subFont.pointSize() - 1));
+        painter->setFont(subFont);
+        QColor subColor = opt.palette.color(cg, QPalette::Text);
+        subColor.setAlpha(155);
+        painter->setPen(subColor);
+        const QString subLabel = instance->isRunning() ? tr("Running") : (isBedrock ? tr("Bedrock") : tr("Java"));
+        const QRect subRect(badgeRect.right() + 6, badgeRect.top(), qMax(10, cardRect.right() - badgeRect.right() - 14), badgeRect.height());
+        painter->drawText(subRect, Qt::AlignLeft | Qt::AlignVCenter, subLabel);
         painter->restore();
         drawBadges(painter, opt, instance, mode, state);
     }
@@ -301,22 +290,9 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     painter->restore();
 }
 
-QSize ListViewDelegate::sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const
+QSize ListViewDelegate::sizeHint([[maybe_unused]] const QStyleOptionViewItem& option, [[maybe_unused]] const QModelIndex& index) const
 {
-    QStyleOptionViewItem opt = option;
-    initStyleOption(&opt, index);
-    opt.features |= QStyleOptionViewItem::WrapText;
-    opt.text = index.data().toString();
-    opt.textElideMode = Qt::ElideRight;
-    opt.displayAlignment = Qt::AlignTop | Qt::AlignHCenter;
-
-    QStyle* style = opt.widget ? opt.widget->style() : QApplication::style();
-    const int textMargin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, &option, opt.widget) + 5;
-    int height = 48 + textMargin * 2 + 18;
-    QSize szz = viewItemTextSize(&opt);
-    height += szz.height();
-    QSize sz(114, qMax(108, height));
-    return sz;
+    return QSize(224, 76);
 }
 
 class NoReturnTextEdit : public QTextEdit {
@@ -352,16 +328,14 @@ void ListViewDelegate::updateEditorGeometry(QWidget* editor,
                                             const QStyleOptionViewItem& option,
                                             [[maybe_unused]] const QModelIndex& index) const
 {
-    const int iconSize = 48;
-    QRect textRect = option.rect.adjusted(6, iconSize + 19, -6, -6);
-    editor->setGeometry(textRect);
+    editor->setGeometry(QRect(option.rect.left() + 68, option.rect.top() + 12, qMax(60, option.rect.width() - 78), 32));
 }
 
 void ListViewDelegate::setEditorData(QWidget* editor, const QModelIndex& index) const
 {
     auto text = index.data(Qt::EditRole).toString();
     QTextEdit* realEditor = qobject_cast<NoReturnTextEdit*>(editor);
-    realEditor->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+    realEditor->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     realEditor->append(text);
     realEditor->selectAll();
     realEditor->document()->clearUndoRedoStacks();
