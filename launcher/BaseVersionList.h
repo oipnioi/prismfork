@@ -51,6 +51,7 @@ class BaseVersionList : public QAbstractListModel {
         JavaNameRole,
         JavaMajorRole,
         CPUArchitectureRole,
+        StatusRole,
         SortRole
     };
     using RoleList = QList<int>;

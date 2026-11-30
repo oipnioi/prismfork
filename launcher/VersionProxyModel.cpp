@@ -114,6 +114,8 @@ QVariant VersionProxyModel::headerData(int section, Qt::Orientation orientation,
                 return tr("Branch");
             case Type:
                 return tr("Type");
+            case Status:
+                return tr("Status");
             case CPUArchitecture:
                 return tr("Architecture");
             case Path:
@@ -135,6 +137,8 @@ QVariant VersionProxyModel::headerData(int section, Qt::Orientation orientation,
                 return tr("The version's branch");
             case Type:
                 return tr("The version's type");
+            case Status:
+                return tr("The version's installation status");
             case CPUArchitecture:
                 return tr("CPU Architecture");
             case Path:
@@ -173,6 +177,8 @@ QVariant VersionProxyModel::data(const QModelIndex& index, int role) const
                     return sourceModel()->data(parentIndex, BaseVersionList::BranchRole);
                 case Type:
                     return sourceModel()->data(parentIndex, BaseVersionList::TypeRole);
+                case Status:
+                    return sourceModel()->data(parentIndex, BaseVersionList::StatusRole);
                 case CPUArchitecture:
                     return sourceModel()->data(parentIndex, BaseVersionList::CPUArchitectureRole);
                 case Path:
@@ -332,6 +338,9 @@ void VersionProxyModel::setSourceModel(QAbstractItemModel* replacingRaw)
     }
     if (roles.contains(BaseVersionList::TypeRole)) {
         m_columns.push_back(Type);
+    }
+    if (roles.contains(BaseVersionList::StatusRole)) {
+        m_columns.push_back(Status);
     }
     if (roles.contains(BaseVersionList::RecommendedRole)) {
         hasRecommended = true;

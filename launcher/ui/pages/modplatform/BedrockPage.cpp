@@ -6,11 +6,14 @@
 #include <QComboBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 
+#include "Application.h"
+#include "Filter.h"
 #include "bedrock/BedrockInstanceCreationTask.h"
 #include "ui/dialogs/NewInstanceDialog.h"
 #include "ui/widgets/VersionListView.h"
@@ -19,6 +22,10 @@
 BedrockPage::BedrockPage(NewInstanceDialog* dialog, QWidget* parent)
     : QWidget(parent), m_dialog(dialog), m_versions(this)
 {
+    m_versions.setIncludeOnlineCatalog(true);
+    m_versions.setNetwork(APPLICATION->network());
+    m_versions.setDataRoot(APPLICATION->dataRoot());
+
     auto* rootLayout = new QVBoxLayout(this);
 
     auto* headerLayout = new QHBoxLayout();
@@ -29,9 +36,44 @@ BedrockPage::BedrockPage(NewInstanceDialog* dialog, QWidget* parent)
     headerLayout->addWidget(m_refreshBtn);
     rootLayout->addLayout(headerLayout);
 
+    auto* filterLayout = new QHBoxLayout();
+    m_channelFilterLabel = new QLabel(this);
+    m_channelFilterCombo = new QComboBox(this);
+    m_channelFilterCombo->addItem(QString(), QString());
+    m_channelFilterCombo->addItem(QString(), QStringLiteral("Release"));
+    m_channelFilterCombo->addItem(QString(), QStringLiteral("Preview"));
+    m_channelFilterCombo->addItem(QString(), QStringLiteral("Beta"));
+
+    m_statusFilterLabel = new QLabel(this);
+    m_statusFilterCombo = new QComboBox(this);
+    m_statusFilterCombo->addItem(QString(), QString());
+    m_statusFilterCombo->addItem(QString(), QStringLiteral("installed"));
+    m_statusFilterCombo->addItem(QString(), QStringLiteral("not_installed"));
+
+    m_packageFilterLabel = new QLabel(this);
+    m_packageFilterCombo = new QComboBox(this);
+    m_packageFilterCombo->addItem(QString(), QString());
+    m_packageFilterCombo->addItem(QString(), QStringLiteral("(GDK)"));
+    m_packageFilterCombo->addItem(QString(), QStringLiteral("(UWP)"));
+
+    filterLayout->addWidget(m_channelFilterLabel);
+    filterLayout->addWidget(m_channelFilterCombo);
+    filterLayout->addSpacing(8);
+    filterLayout->addWidget(m_statusFilterLabel);
+    filterLayout->addWidget(m_statusFilterCombo);
+    filterLayout->addSpacing(8);
+    filterLayout->addWidget(m_packageFilterLabel);
+    filterLayout->addWidget(m_packageFilterCombo);
+    filterLayout->addStretch(1);
+    rootLayout->addLayout(filterLayout);
+
     m_versionList = new VersionSelectWidget(this);
     m_versionList->setEmptyMode(VersionListView::String);
     rootLayout->addWidget(m_versionList, 1);
+
+    m_selectionHintLabel = new QLabel(this);
+    m_selectionHintLabel->setWordWrap(true);
+    rootLayout->addWidget(m_selectionHintLabel);
 
     auto* formLayout = new QFormLayout();
     m_familyCombo = new QComboBox(this);
@@ -56,6 +98,9 @@ BedrockPage::BedrockPage(NewInstanceDialog* dialog, QWidget* parent)
 
     connect(m_versionList, &VersionSelectWidget::selectedVersionChanged, this, &BedrockPage::setSelectedVersion);
     connect(m_refreshBtn, &QPushButton::clicked, this, &BedrockPage::refresh);
+    connect(m_channelFilterCombo, &QComboBox::currentIndexChanged, this, &BedrockPage::applyFilters);
+    connect(m_statusFilterCombo, &QComboBox::currentIndexChanged, this, &BedrockPage::applyFilters);
+    connect(m_packageFilterCombo, &QComboBox::currentIndexChanged, this, &BedrockPage::applyFilters);
     connect(m_familyCombo, &QComboBox::editTextChanged, this, [this](const QString& text) {
         if (m_selectedVersion && text.trimmed().compare(m_selectedVersion->packageFamilyName, Qt::CaseInsensitive) != 0)
             m_selectedVersion.reset();
@@ -71,6 +116,16 @@ void BedrockPage::openedImpl()
 {
     if (!m_initialized) {
         m_versionList->initialize(&m_versions);
+        // Hide raw PackageFamilyName column and present Version | Type | Status | Path cleanly
+        if (auto* view = m_versionList->view()) {
+            view->setColumnHidden(2, true);
+            if (auto* header = view->header(); header && header->count() >= 5) {
+                header->moveSection(header->visualIndex(3), 1);
+                header->moveSection(header->visualIndex(4), 2);
+            }
+            m_versionList->setResizeOn(1);
+        }
+        applyFilters();
         m_initialized = true;
     }
     suggestCurrent();
@@ -78,13 +133,56 @@ void BedrockPage::openedImpl()
 
 void BedrockPage::retranslate()
 {
-    m_infoLabel->setText(tr("Create a Minecraft: Bedrock Edition instance from an installed Windows package or package family."));
+    m_infoLabel->setText(tr("Create a Minecraft: Bedrock Edition instance from an installed package or download a release/preview build."));
     m_refreshBtn->setText(tr("Refresh"));
-    m_versionList->setEmptyString(tr("No installed Minecraft Bedrock packages detected. You can still select or enter a Package Family below."));
+    m_channelFilterLabel->setText(tr("Channel:"));
+    m_channelFilterCombo->setItemText(0, tr("All"));
+    m_channelFilterCombo->setItemText(1, tr("Release"));
+    m_channelFilterCombo->setItemText(2, tr("Preview"));
+    m_channelFilterCombo->setItemText(3, tr("Beta"));
+    m_statusFilterLabel->setText(tr("Status:"));
+    m_statusFilterCombo->setItemText(0, tr("All"));
+    m_statusFilterCombo->setItemText(1, tr("Installed"));
+    m_statusFilterCombo->setItemText(2, tr("Not installed"));
+    m_packageFilterLabel->setText(tr("Package:"));
+    m_packageFilterCombo->setItemText(0, tr("All"));
+    m_packageFilterCombo->setItemText(1, tr("GDK"));
+    m_packageFilterCombo->setItemText(2, tr("UWP"));
+    m_versionList->setEmptyString(tr("No matching Minecraft Bedrock versions found. You can clear filters or enter a Package Family below."));
     m_familyLabel->setText(tr("Package Family:"));
     m_modeLabel->setText(tr("Launch Mode:"));
     m_uwpCheck->setText(tr("UWP (AppsFolder)"));
     m_gdkCheck->setText(tr("GDK"));
+    suggestCurrent();
+}
+
+void BedrockPage::applyFilters()
+{
+    const QString wantedChannel = m_channelFilterCombo->currentData().toString();
+    if (wantedChannel.isEmpty()) {
+        m_versionList->setFilter(BaseVersionList::TypeRole, [](const QString&) { return true; });
+    } else {
+        m_versionList->setFilter(BaseVersionList::TypeRole, Filters::equals(wantedChannel));
+    }
+
+    const QString wantedStatus = m_statusFilterCombo->currentData().toString();
+    const QString wantedPkg = m_packageFilterCombo->currentData().toString();
+    m_versionList->setFilter(BaseVersionList::StatusRole, [wantedStatus, wantedPkg](const QString& statusText) {
+        if (wantedStatus == QLatin1String("installed") &&
+            !statusText.startsWith(tr("Installed"), Qt::CaseInsensitive) &&
+            !statusText.startsWith(QLatin1String("Installed"), Qt::CaseInsensitive)) {
+            return false;
+        }
+        if (wantedStatus == QLatin1String("not_installed") &&
+            !statusText.startsWith(tr("Not installed"), Qt::CaseInsensitive) &&
+            !statusText.startsWith(QLatin1String("Not installed"), Qt::CaseInsensitive)) {
+            return false;
+        }
+        if (!wantedPkg.isEmpty() && !statusText.contains(wantedPkg, Qt::CaseInsensitive)) {
+            return false;
+        }
+        return true;
+    });
 }
 
 void BedrockPage::setSelectedVersion(BaseVersion::Ptr version)
@@ -114,22 +212,48 @@ void BedrockPage::suggestCurrent()
 
     const QString family = m_familyCombo->currentText().trimmed();
     if (family.isEmpty()) {
+        m_selectionHintLabel->clear();
         m_dialog->setSuggestedPack();
         return;
     }
 
     QString suggestedName;
     QString installPath;
+    BedrockVersionPtr toInstall;
     if (m_selectedVersion && family.compare(m_selectedVersion->packageFamilyName, Qt::CaseInsensitive) == 0) {
         suggestedName = QStringLiteral("Minecraft Bedrock %1").arg(m_selectedVersion->name());
         installPath = m_selectedVersion->installLocation;
+        if (!m_selectedVersion->isInstalled)
+            toInstall = m_selectedVersion;
     } else if (family.compare(BedrockVersionList::previewFamilyName(), Qt::CaseInsensitive) == 0) {
         suggestedName = tr("Minecraft Bedrock Preview");
     } else {
         suggestedName = tr("Minecraft Bedrock");
     }
 
-    m_dialog->setSuggestedPack(
-        suggestedName, new BedrockInstanceCreationTask(family, m_uwpCheck->isChecked(), m_gdkCheck->isChecked(), installPath));
+    if (toInstall) {
+        if (toInstall->isUWP) {
+            m_selectionHintLabel->setText(
+                tr("Selected %1 (%2, UWP) is not installed. Clicking OK will download and register it (requires Windows Developer Mode).")
+                    .arg(toInstall->name(), toInstall->channel));
+        } else {
+            m_selectionHintLabel->setText(
+                tr("Selected %1 (%2, GDK) is not installed. Clicking OK will download the .msixvc installer and install it via Windows AppX.")
+                    .arg(toInstall->name(), toInstall->channel));
+        }
+    } else if (!installPath.isEmpty()) {
+        m_selectionHintLabel->setText(tr("Using installed Bedrock folder: %1").arg(installPath));
+    } else {
+        m_selectionHintLabel->clear();
+    }
+
+    auto* task = new BedrockInstanceCreationTask(family, m_uwpCheck->isChecked(), m_gdkCheck->isChecked(), installPath);
+    if (toInstall) {
+        task->setPackageToInstall(toInstall);
+        task->setNetwork(APPLICATION->network());
+        task->setDataRoot(APPLICATION->dataRoot());
+    }
+
+    m_dialog->setSuggestedPack(suggestedName, task);
     m_dialog->setSuggestedIcon(QStringLiteral("bedrock"));
 }

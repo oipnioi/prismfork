@@ -200,6 +200,100 @@ class BedrockVersionListTest : public QObject {
         auto picked = BedrockVersionList::selectBestPackage(mixed, QStringLiteral("MICROSOFT.MINECRAFTUWP_8wekyb3d8bbwe"), QString(), false, true);
         QVERIFY(picked == valid);
     }
+
+    void test_parseGdkAndEmbeddedUwpCatalogs()
+    {
+        const QByteArray sampleGdk =
+            "{"
+            "\"file_version\":1,"
+            "\"releaseVersions\":["
+            "  {\"version\":\"Release 1.26.13.01\",\"urls\":[\"http://assets1.xboxlive.cn/test.msixvc\",\"https://assets1.xboxlive.com/test.msixvc\"],\"md5\":\"deadbeef\",\"timestamp\":1700},"
+            "  {\"version\":\"Release 1.26.0.0\",\"urls\":[\"ftp://invalid.example/bad.msixvc\"]}"
+            "],"
+            "\"previewVersions\":["
+            "  {\"version\":\"Preview 1.26.20.20\",\"urls\":[\"https://assets1.xboxlive.com/preview.msixvc\"]}"
+            "]"
+            "}";
+        const auto gdk = BedrockVersionList::parseGdkCatalogJson(sampleGdk);
+        QCOMPARE(gdk.size(), 2);
+        QCOMPARE(gdk[0]->version.toString(), QStringLiteral("1.26.13.01"));
+        QCOMPARE(gdk[0]->channel, QStringLiteral("Release"));
+        QCOMPARE(gdk[0]->packageFamilyName, BedrockVersionList::releaseFamilyName());
+        QVERIFY(gdk[0]->isGDK);
+        QVERIFY(!gdk[0]->isInstalled);
+        QCOMPARE(gdk[0]->downloadUrls.first(), QStringLiteral("https://assets1.xboxlive.com/test.msixvc"));
+        QCOMPARE(gdk[0]->md5, QStringLiteral("deadbeef"));
+        QCOMPARE(gdk[1]->version.toString(), QStringLiteral("1.26.20.20"));
+        QCOMPARE(gdk[1]->channel, QStringLiteral("Preview"));
+        QCOMPARE(gdk[1]->packageFamilyName, BedrockVersionList::previewFamilyName());
+
+        const auto uwp = BedrockVersionList::loadEmbeddedUwpCatalog();
+        QVERIFY(uwp.size() > 100);
+        bool sawRelease = false;
+        bool sawPreview = false;
+        bool sawBetaWithRetailFamily = false;
+        for (const auto& entry : uwp) {
+            QVERIFY(entry->isUWP);
+            QVERIFY(!entry->updateId.isEmpty());
+            if (entry->channel == QLatin1String("Release"))
+                sawRelease = true;
+            else if (entry->channel == QLatin1String("Preview")) {
+                QCOMPARE(entry->packageFamilyName, BedrockVersionList::previewFamilyName());
+                sawPreview = true;
+            } else if (entry->channel == QLatin1String("Beta")) {
+                QCOMPARE(entry->packageFamilyName, BedrockVersionList::releaseFamilyName());
+                sawBetaWithRetailFamily = true;
+            }
+        }
+        QVERIFY(sawRelease);
+        QVERIFY(sawPreview);
+        QVERIFY(sawBetaWithRetailFamily);
+    }
+
+    void test_mergeInstalledAndOnlineCatalogAndRoles()
+    {
+        auto installedGdk = std::make_shared<BedrockVersion>();
+        installedGdk->packageFamilyName = QStringLiteral("MICROSOFT.MINECRAFTUWP_8wekyb3d8bbwe");
+        installedGdk->channel = QStringLiteral("Release");
+        installedGdk->version = Version(QStringLiteral("1.26.1301.0"));
+        installedGdk->installLocation = QStringLiteral("C:/XboxGames/Minecraft/Content");
+        installedGdk->isGDK = true;
+        installedGdk->isInstalled = true;
+
+        auto onlineGdkInstalled = std::make_shared<BedrockVersion>();
+        onlineGdkInstalled->packageFamilyName = BedrockVersionList::releaseFamilyName();
+        onlineGdkInstalled->channel = QStringLiteral("Release");
+        onlineGdkInstalled->version = Version(QStringLiteral("1.26.13.01"));
+        onlineGdkInstalled->downloadUrls = { QStringLiteral("https://example.invalid/rel.msixvc") };
+        onlineGdkInstalled->isGDK = true;
+
+        auto onlinePreview = std::make_shared<BedrockVersion>();
+        onlinePreview->packageFamilyName = BedrockVersionList::previewFamilyName();
+        onlinePreview->channel = QStringLiteral("Preview");
+        onlinePreview->version = Version(QStringLiteral("1.26.20.20"));
+        onlinePreview->downloadUrls = { QStringLiteral("https://example.invalid/prev.msixvc") };
+        onlinePreview->isGDK = true;
+
+        BedrockVersionList list(nullptr, [installedGdk]() { return QList<BedrockVersionPtr>{ installedGdk }; });
+        list.setIncludeOnlineCatalog(
+            true, [onlineGdkInstalled, onlinePreview]() { return QList<BedrockVersionPtr>{ onlineGdkInstalled, onlinePreview }; });
+        QVERIFY(runLoadTask(list));
+        QVERIFY(list.count() > 100);
+
+        auto first = std::dynamic_pointer_cast<BedrockVersion>(list.at(0));
+        auto second = std::dynamic_pointer_cast<BedrockVersion>(list.at(1));
+        QVERIFY(first != nullptr && second != nullptr);
+        QCOMPARE(first->version.toString(), QStringLiteral("1.26.20.20"));
+        QVERIFY(!first->isInstalled);
+        QVERIFY(list.data(list.index(0, 0), BaseVersionList::StatusRole).toString().contains(QLatin1String("Not installed")));
+
+        QCOMPARE(second->version.toString(), QStringLiteral("1.26.13.01"));
+        QVERIFY(second->isInstalled);
+        QCOMPARE(second->installLocation, QStringLiteral("C:/XboxGames/Minecraft/Content"));
+        QVERIFY(list.data(list.index(1, 0), BaseVersionList::StatusRole).toString().contains(QLatin1String("Installed")));
+        QCOMPARE(list.getRecommended(), list.at(1));
+        QVERIFY(list.data(list.index(1, 0), BaseVersionList::RecommendedRole).toBool());
+    }
 };
 
 QTEST_GUILESS_MAIN(BedrockVersionListTest)

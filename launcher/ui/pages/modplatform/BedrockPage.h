@@ -32,6 +32,7 @@ class BedrockPage : public QWidget, public BasePage {
    private slots:
     void setSelectedVersion(BaseVersion::Ptr version);
     void refresh();
+    void applyFilters();
 
    private:
     void suggestCurrent();
@@ -42,6 +43,13 @@ class BedrockPage : public QWidget, public BasePage {
     bool m_initialized = false;
 
     QLabel* m_infoLabel = nullptr;
+    QLabel* m_channelFilterLabel = nullptr;
+    QComboBox* m_channelFilterCombo = nullptr;
+    QLabel* m_statusFilterLabel = nullptr;
+    QComboBox* m_statusFilterCombo = nullptr;
+    QLabel* m_packageFilterLabel = nullptr;
+    QComboBox* m_packageFilterCombo = nullptr;
+    QLabel* m_selectionHintLabel = nullptr;
     QLabel* m_familyLabel = nullptr;
     QLabel* m_modeLabel = nullptr;
     VersionSelectWidget* m_versionList = nullptr;

@@ -131,6 +131,45 @@ class BedrockIntegrationTest : public QObject {
         proxy.setEditionFilter(InstanceProxyModel::EditionFilter::All);
         QCOMPARE(proxy.rowCount(), 2);
     }
+
+    void test_uwpSoapAndBundleManifestParsing()
+    {
+        const QString updateId = QStringLiteral("8469f281-d1ed-4bb5-89cc-c9b6bf0a63fb");
+        const QByteArray soap = BedrockInstanceCreationTask::buildWindowsUpdateSoapRequest(
+            updateId, QDateTime::fromString(QStringLiteral("2026-01-01T00:00:00Z"), Qt::ISODate));
+        QVERIFY(soap.contains("GetExtendedUpdateInfo2"));
+        QVERIFY(soap.contains(updateId.toUtf8()));
+
+        const QByteArray digestRaw("01234567890123456789");
+        const QByteArray digestB64 = digestRaw.toBase64();
+        const QByteArray xmlResp =
+            "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\"><s:Body>"
+            "<GetExtendedUpdateInfo2Response><GetExtendedUpdateInfo2Result><FileLocations>"
+            "<FileLocation><Url>https://other.example.com/aux.eappx</Url><FileDigest>" +
+            digestB64 +
+            "</FileDigest></FileLocation>"
+            "<FileLocation><Url>http://tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/game.appx?P1=123</Url><FileDigest>" +
+            digestB64 +
+            "</FileDigest></FileLocation>"
+            "</FileLocations></GetExtendedUpdateInfo2Result></GetExtendedUpdateInfo2Response>"
+            "</s:Body></s:Envelope>";
+
+        const auto parsed = BedrockInstanceCreationTask::parseWindowsUpdateLocation(xmlResp);
+        QCOMPARE(parsed.url.host(), QStringLiteral("tlu.dl.delivery.mp.microsoft.com"));
+        QCOMPARE(parsed.digest, digestRaw);
+
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString manifestPath = QDir(tempDir.path()).filePath(QStringLiteral("AppxBundleManifest.xml"));
+        QVERIFY(writeTextFile(manifestPath,
+                              "<Bundle><Packages>"
+                              "<Package Type=\"application\" Architecture=\"arm64\" FileName=\"Minecraft_arm64.appx\"/>"
+                              "<Package Type=\"application\" Architecture=\"x64\" FileName=\"../escape.appx\"/>"
+                              "<Package Type=\"application\" Architecture=\"x64\" FileName=\"Minecraft_x64.appx\"/>"
+                              "<Package Type=\"resource\" Architecture=\"neutral\" FileName=\"Assets.appx\"/>"
+                              "</Packages></Bundle>"));
+        QCOMPARE(BedrockInstanceCreationTask::selectBundlePayloadAppx(manifestPath), QStringLiteral("Minecraft_x64.appx"));
+    }
 };
 
 QTEST_GUILESS_MAIN(BedrockIntegrationTest)

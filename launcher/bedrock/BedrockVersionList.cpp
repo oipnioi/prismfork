@@ -6,12 +6,25 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QRegularExpression>
+#include <QSaveFile>
 #include <QSet>
+#include <QStandardPaths>
 #include <QStorageInfo>
+#include <QTimer>
+#include <QUrl>
+#include <QUuid>
 #include <QXmlStreamReader>
 #include <algorithm>
+#include <array>
+#include <tuple>
+
+#include "FileSystem.h"
+#include "net/Download.h"
 
 #ifdef Q_OS_WIN
 #ifndef WIN32_LEAN_AND_MEAN
@@ -30,6 +43,15 @@
 #endif
 #endif
 
+static void ensureBedrockResourcesInitialized()
+{
+    static bool initialized = false;
+    if (!initialized) {
+        Q_INIT_RESOURCE(bedrock);
+        initialized = true;
+    }
+}
+
 namespace {
 
 inline constexpr auto kReleasePackageName = "Microsoft.MinecraftUWP";
@@ -38,6 +60,113 @@ inline constexpr auto kReleaseFamilyName = "Microsoft.MinecraftUWP_8wekyb3d8bbwe
 inline constexpr auto kPreviewFamilyName = "Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe";
 // shortcut: keep prompt's WindowsStore alias alongside LeviLauncher's Preview family name until confirmed unused
 inline constexpr auto kStoreFamilyAlias = "Microsoft.MinecraftWindowsStore_8wekyb3d8bbwe";
+
+// Source: LeviLauncher-1.1.0/internal/gdkversions/client.go
+constexpr std::array<const char*, 3> kGdkCatalogUrls = {
+    "https://raw.githubusercontent.com/LiteLDev/minecraft-windows-gdk-version-db/refs/heads/main/historical_versions.json",
+    "https://gh-proxy.org/https://raw.githubusercontent.com/LiteLDev/minecraft-windows-gdk-version-db/refs/heads/main/historical_versions.json",
+    "https://gh.bibk.top/https://raw.githubusercontent.com/LiteLDev/minecraft-windows-gdk-version-db/refs/heads/main/historical_versions.json",
+};
+inline constexpr int kGdkFetchTimeoutMs = 7000;
+
+struct NumericVersion {
+    int major = 0;
+    int minor = 0;
+    int patch = 0;
+    int rev = 0;
+    bool valid = false;
+};
+
+NumericVersion parseNumericVersion(const QString& raw, int unpackThreshold)
+{
+    const QStringList parts = raw.trimmed().split(QLatin1Char('.'), Qt::SkipEmptyParts);
+    if (parts.size() < 3 || parts.size() > 4)
+        return {};
+
+    bool ok0 = false, ok1 = false, ok2 = false, ok3 = true;
+    const int major = parts[0].toInt(&ok0);
+    const int minor = parts[1].toInt(&ok1);
+    int patch = parts[2].toInt(&ok2);
+    int rev = (parts.size() == 4) ? parts[3].toInt(&ok3) : 0;
+    if (!ok0 || !ok1 || !ok2 || !ok3 || major < 0 || minor < 0 || patch < 0 || rev < 0)
+        return {};
+
+    // Windows AppX/MSIXVC packages encode <patch>.<rev> into the 3rd component (e.g. 1.26.1301.0 -> 1.26.13.01).
+    if (unpackThreshold >= 0 && rev == 0 && patch >= unpackThreshold) {
+        rev = patch % 100;
+        patch = patch / 100;
+    }
+    return { major, minor, patch, rev, true };
+}
+
+QString formatCanonicalTuple(const NumericVersion& v)
+{
+    return QStringLiteral("%1.%2.%3.%4").arg(v.major).arg(v.minor).arg(v.patch).arg(v.rev);
+}
+
+QString stripChannelPrefix(QString raw)
+{
+    raw = raw.trimmed();
+    static const QRegularExpression kPrefixRe(QStringLiteral("^(?:Release|Preview|Beta)\\s+"), QRegularExpression::CaseInsensitiveOption);
+    raw.remove(kPrefixRe);
+    return raw.trimmed();
+}
+
+int channelSortRank(const QString& channel)
+{
+    if (channel.compare(QLatin1String("Release"), Qt::CaseInsensitive) == 0)
+        return 0;
+    if (channel.compare(QLatin1String("Preview"), Qt::CaseInsensitive) == 0)
+        return 1;
+    if (channel.compare(QLatin1String("Beta"), Qt::CaseInsensitive) == 0)
+        return 2;
+    return 3;
+}
+
+QStringList normalizeDownloadUrls(const QJsonValue& urlsVal, const QJsonValue& singleUrlVal)
+{
+    QStringList raw;
+    if (urlsVal.isArray()) {
+        for (const QJsonValue& item : urlsVal.toArray())
+            raw.append(item.toString());
+    }
+    if (singleUrlVal.isString())
+        raw.append(singleUrlVal.toString());
+
+    QStringList globalUrls;
+    QStringList cnUrls;
+    QSet<QString> seen;
+    for (QString candidate : raw) {
+        candidate = candidate.trimmed();
+        if (candidate.startsWith(QLatin1Char('`')) && candidate.endsWith(QLatin1Char('`')) && candidate.size() >= 2)
+            candidate = candidate.mid(1, candidate.size() - 2).trimmed();
+        if (candidate.isEmpty())
+            continue;
+        const QUrl parsed(candidate, QUrl::StrictMode);
+        if (!parsed.isValid() || parsed.host().isEmpty() ||
+            (parsed.scheme() != QLatin1String("http") && parsed.scheme() != QLatin1String("https")))
+            continue;
+        if (seen.contains(candidate))
+            continue;
+        seen.insert(candidate);
+        if (parsed.host().endsWith(QLatin1String(".cn"), Qt::CaseInsensitive))
+            cnUrls.append(candidate);
+        else
+            globalUrls.append(candidate);
+    }
+    globalUrls.append(cnUrls);
+    return globalUrls;
+}
+
+QString gdkCacheFilePath(const QString& dataRoot)
+{
+    QString base = dataRoot.trimmed();
+    if (base.isEmpty())
+        base = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    if (base.isEmpty())
+        return {};
+    return QDir(base).filePath(QStringLiteral("bedrock/gdk_historical_versions.json"));
+}
 
 #if defined(Q_OS_WIN) && __has_include(<winrt/Windows.Management.Deployment.h>)
 QString toQString(const winrt::hstring& value)
@@ -173,7 +302,7 @@ bool parseIdentityXmlFile(const QString& filePath, bool isGdkConfig, ParsedManif
     return true;
 }
 
-QStringList collectLocalCandidateDirs()
+QStringList collectLocalCandidateDirs(const QStringList& extraRoots)
 {
     QStringList candidates;
     auto addSubdirs = [&candidates](const QString& parentDir) {
@@ -186,6 +315,15 @@ QStringList collectLocalCandidateDirs()
             candidates.append(sub.filePath());
         }
     };
+
+    for (const QString& root : extraRoots) {
+        addSubdirs(root);
+    }
+
+    const QString appLocal = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (!appLocal.isEmpty()) {
+        addSubdirs(QDir(appLocal).filePath(QStringLiteral("bedrock/versions")));
+    }
 
     // Microsoft Store / Xbox App GDK installs (<Drive>:\XboxGames\<Game>\Content)
     for (const QStorageInfo& vol : QStorageInfo::mountedVolumes()) {
@@ -269,6 +407,22 @@ BedrockVersionList::BedrockVersionList(QObject* parent, ScannerFn scanner)
     : BaseVersionList(parent), m_scanner(std::move(scanner))
 {}
 
+void BedrockVersionList::setIncludeOnlineCatalog(bool include, CatalogFetcherFn catalogFetcher)
+{
+    m_includeOnlineCatalog = include;
+    m_catalogFetcher = std::move(catalogFetcher);
+}
+
+void BedrockVersionList::setNetwork(QNetworkAccessManager* network)
+{
+    m_network = network;
+}
+
+void BedrockVersionList::setDataRoot(const QString& dataRoot)
+{
+    m_dataRoot = dataRoot.trimmed();
+}
+
 bool BedrockVersionList::isSupportedPackageFamily(const QString& familyName)
 {
     return familyName.compare(QLatin1String(kReleaseFamilyName), Qt::CaseInsensitive) == 0 ||
@@ -347,9 +501,201 @@ BedrockVersionPtr BedrockVersionList::inspectInstallDirectory(const QString& raw
     entry->channel = channelForFamily(family);
     entry->version = Version(meta.version);
     entry->installLocation = dir;
+    entry->isInstalled = true;
     entry->isGDK = isGdk;
     entry->isUWP = isUwp;
     return entry;
+}
+
+QString BedrockVersionList::canonicalVersionKey(const QString& version, const QString& channel)
+{
+    const NumericVersion num = parseNumericVersion(stripChannelPrefix(version), 1000);
+    const QString verKey = num.valid ? formatCanonicalTuple(num) : stripChannelPrefix(version).toLower();
+    return QStringLiteral("%1:%2").arg(channel.trimmed().toLower(), verKey);
+}
+
+QList<BedrockVersionPtr> BedrockVersionList::parseGdkCatalogJson(const QByteArray& json)
+{
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(json, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject())
+        return {};
+
+    const QJsonObject root = doc.object();
+    QList<BedrockVersionPtr> result;
+
+    auto parseChannel = [&result](const QJsonArray& arr, const QString& channel, const QString& family) {
+        for (const QJsonValue& val : arr) {
+            if (!val.isObject())
+                continue;
+            const QJsonObject obj = val.toObject();
+            const QString verStr = stripChannelPrefix(obj.value(QStringLiteral("version")).toString());
+            if (verStr.isEmpty())
+                continue;
+            const QStringList urls = normalizeDownloadUrls(obj.value(QStringLiteral("urls")), obj.value(QStringLiteral("url")));
+            if (urls.isEmpty())
+                continue;
+
+            auto entry = std::make_shared<BedrockVersion>();
+            entry->version = Version(verStr);
+            entry->channel = channel;
+            entry->packageFamilyName = family;
+            entry->downloadUrls = urls;
+            entry->md5 = obj.value(QStringLiteral("md5")).toString().trimmed().toLower();
+            entry->timestamp = obj.value(QStringLiteral("timestamp")).toInteger();
+            entry->isGDK = true;
+            entry->isUWP = false;
+            entry->isInstalled = false;
+            result.append(std::move(entry));
+        }
+    };
+
+    parseChannel(root.value(QStringLiteral("releaseVersions")).toArray(), QStringLiteral("Release"), releaseFamilyName());
+    parseChannel(root.value(QStringLiteral("previewVersions")).toArray(), QStringLiteral("Preview"), previewFamilyName());
+    return result;
+}
+
+QList<BedrockVersionPtr> BedrockVersionList::parseUwpCatalogJson(const QByteArray& json)
+{
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(json, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isArray())
+        return {};
+
+    static const QRegularExpression kVersionRe(QStringLiteral("^\\d{1,5}(?:\\.\\d{1,5}){2,3}$"));
+    const QJsonArray rows = doc.array();
+    QList<BedrockVersionPtr> result;
+    result.reserve(rows.size());
+    QSet<QString> seen;
+
+    for (const QJsonValue& rowVal : rows) {
+        const QJsonArray row = rowVal.toArray();
+        if (row.size() != 3 || !row[0].isString() || !row[1].isString() || !row[2].isDouble())
+            continue;
+
+        const QString verStr = row[0].toString().trimmed();
+        const QString rawId = row[1].toString().trimmed();
+        const int kind = row[2].toInt(-1);
+        const QUuid uuid = QUuid::fromString(rawId);
+        if (!kVersionRe.match(verStr).hasMatch() || uuid.isNull() || kind < 0 || kind > 2)
+            continue;
+
+        QString channel = QStringLiteral("Release");
+        if (kind == 1)
+            channel = QStringLiteral("Beta");
+        else if (kind == 2)
+            channel = QStringLiteral("Preview");
+
+        const QString dedupKey = channel.toLower() + QLatin1Char(':') + verStr;
+        if (seen.contains(dedupKey))
+            continue;
+        seen.insert(dedupKey);
+
+        auto entry = std::make_shared<BedrockVersion>();
+        entry->version = Version(verStr);
+        entry->channel = channel;
+        // Beta preserves the retail package family identity, matching LeviLauncher uwpdownload/catalog.go
+        entry->packageFamilyName = (kind == 2) ? previewFamilyName() : releaseFamilyName();
+        entry->updateId = uuid.toString(QUuid::WithoutBraces).toLower();
+        entry->isUWP = true;
+        entry->isGDK = false;
+        entry->isInstalled = false;
+        result.append(std::move(entry));
+    }
+
+    return result;
+}
+
+QList<BedrockVersionPtr> BedrockVersionList::loadEmbeddedUwpCatalog()
+{
+    ensureBedrockResourcesInitialized();
+    QFile file(QStringLiteral(":/bedrock/uwp_versions.json"));
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return parseUwpCatalogJson(file.readAll());
+}
+
+QList<BedrockVersionPtr> BedrockVersionList::mergeInstalledAndCatalog(const QList<BedrockVersionPtr>& installed,
+                                                                      const QList<BedrockVersionPtr>& catalog)
+{
+    QList<BedrockVersionPtr> merged;
+    merged.reserve(catalog.size() + installed.size());
+
+    QHash<QString, int> byKeyAndType;
+    QHash<QString, int> byKeyAnyType;
+    for (const auto& cat : catalog) {
+        if (!cat || !isSupportedPackageFamily(cat->packageFamilyName))
+            continue;
+        auto copy = std::make_shared<BedrockVersion>(*cat);
+        if (copy->channel.isEmpty())
+            copy->channel = channelForFamily(copy->packageFamilyName);
+
+        const int idx = merged.size();
+        merged.append(copy);
+
+        const QString baseKey = canonicalVersionKey(copy->version.toString(), copy->channel);
+        const QString platform = copy->isGDK ? QStringLiteral(":gdk") : QStringLiteral(":uwp");
+        if (!byKeyAndType.contains(baseKey + platform))
+            byKeyAndType.insert(baseKey + platform, idx);
+        if (!byKeyAnyType.contains(baseKey))
+            byKeyAnyType.insert(baseKey, idx);
+    }
+
+    QSet<int> matchedCatalogIndices;
+    for (const auto& inst : installed) {
+        if (!inst || !isSupportedPackageFamily(inst->packageFamilyName))
+            continue;
+
+        auto instCopy = std::make_shared<BedrockVersion>(*inst);
+        instCopy->isInstalled = true;
+        if (instCopy->channel.isEmpty())
+            instCopy->channel = channelForFamily(instCopy->packageFamilyName);
+
+        QStringList lookupKeys = { canonicalVersionKey(instCopy->version.toString(), instCopy->channel) };
+        const NumericVersion relaxed = parseNumericVersion(instCopy->version.toString(), 100);
+        if (relaxed.valid) {
+            const QString relaxedKey = QStringLiteral("%1:%2").arg(instCopy->channel.toLower(), formatCanonicalTuple(relaxed));
+            if (!lookupKeys.contains(relaxedKey))
+                lookupKeys.append(relaxedKey);
+        }
+        if (instCopy->channel.compare(QLatin1String("Release"), Qt::CaseInsensitive) == 0) {
+            const QString numPart = canonicalVersionKey(instCopy->version.toString(), QStringLiteral("Beta"));
+            lookupKeys.append(numPart);
+        }
+
+        const QString platform = instCopy->isGDK ? QStringLiteral(":gdk") : (instCopy->isUWP ? QStringLiteral(":uwp") : QString());
+        int matchIdx = -1;
+        for (const QString& key : lookupKeys) {
+            if (!platform.isEmpty() && byKeyAndType.contains(key + platform)) {
+                matchIdx = byKeyAndType.value(key + platform);
+                break;
+            }
+            if (byKeyAnyType.contains(key)) {
+                matchIdx = byKeyAnyType.value(key);
+                break;
+            }
+        }
+
+        if (matchIdx >= 0 && !matchedCatalogIndices.contains(matchIdx)) {
+            matchedCatalogIndices.insert(matchIdx);
+            const auto& cat = merged[matchIdx];
+            cat->isInstalled = true;
+            cat->installLocation = instCopy->installLocation;
+            cat->packageFullName = instCopy->packageFullName;
+            cat->isRegistered = instCopy->isRegistered;
+            cat->isDevelopmentMode = instCopy->isDevelopmentMode;
+            if (instCopy->isGDK) {
+                cat->isGDK = true;
+                cat->isUWP = false;
+            } else if (instCopy->isUWP) {
+                cat->isUWP = true;
+            }
+        } else {
+            merged.append(std::move(instCopy));
+        }
+    }
+
+    return merged;
 }
 
 BedrockVersionPtr BedrockVersionList::selectBestPackage(const QList<BedrockVersionPtr>& candidates,
@@ -395,7 +741,7 @@ BedrockVersionPtr BedrockVersionList::selectBestPackage(const QList<BedrockVersi
     return best;
 }
 
-QList<BedrockVersionPtr> BedrockVersionList::scanInstalledPackages()
+QList<BedrockVersionPtr> BedrockVersionList::scanInstalledPackages(const QStringList& extraRoots)
 {
     QList<BedrockVersionPtr> packages;
     QSet<QString> seenPaths;
@@ -453,6 +799,7 @@ QList<BedrockVersionPtr> BedrockVersionList::scanInstalledPackages()
             entry->channel = channelForFamily(familyName);
             entry->isDevelopmentMode = devMode;
             entry->installLocation = QDir::cleanPath(installLocation);
+            entry->isInstalled = true;
             entry->isRegistered = true;
 
             const auto ver = id.Version();
@@ -477,7 +824,7 @@ QList<BedrockVersionPtr> BedrockVersionList::scanInstalledPackages()
         winrt::uninit_apartment();
 #endif
 
-    for (const QString& candidateDir : collectLocalCandidateDirs()) {
+    for (const QString& candidateDir : collectLocalCandidateDirs(extraRoots)) {
         const QString key = canonicalPathKey(candidateDir);
         if (key.isEmpty() || seenPaths.contains(key))
             continue;
@@ -495,9 +842,13 @@ Task::Ptr BedrockVersionList::getLoadTask(bool forceReload)
     if (m_status == Status::InProgress && m_load_task && !forceReload) {
         return m_load_task;
     }
+    if (m_load_task && m_load_task->isRunning()) {
+        m_load_task->abort();
+    }
 
     m_status = Status::InProgress;
-    auto task = makeShared<BedrockListLoadTask>(this, m_scanner);
+    auto task = makeShared<BedrockListLoadTask>(
+        this, m_scanner, m_includeOnlineCatalog, m_catalogFetcher, m_network, m_dataRoot);
     m_load_task = task;
 
     auto* rawTask = task.get();
@@ -526,6 +877,13 @@ int BedrockVersionList::count() const
     return m_vlist.count();
 }
 
+BaseVersion::Ptr BedrockVersionList::getRecommended() const
+{
+    if (m_recommendedRow >= 0 && m_recommendedRow < count())
+        return at(m_recommendedRow);
+    return BaseVersionList::getRecommended();
+}
+
 void BedrockVersionList::sortVersions()
 {
     beginResetModel();
@@ -534,10 +892,45 @@ void BedrockVersionList::sortVersions()
         auto b = std::dynamic_pointer_cast<BedrockVersion>(rhs);
         if (!a || !b)
             return static_cast<bool>(a);
-        if (a->version != b->version)
+
+        const NumericVersion na = parseNumericVersion(stripChannelPrefix(a->version.toString()), 1000);
+        const NumericVersion nb = parseNumericVersion(stripChannelPrefix(b->version.toString()), 1000);
+        if (na.valid && nb.valid) {
+            const auto ta = std::tie(na.major, na.minor, na.patch, na.rev);
+            const auto tb = std::tie(nb.major, nb.minor, nb.patch, nb.rev);
+            if (ta != tb)
+                return ta > tb;
+        } else if (a->version != b->version) {
             return a->version > b->version;
-        return a->packageFullName < b->packageFullName;
+        }
+
+        if (a->isInstalled != b->isInstalled)
+            return a->isInstalled;
+        const int ca = channelSortRank(a->channel);
+        const int cb = channelSortRank(b->channel);
+        if (ca != cb)
+            return ca < cb;
+        if (a->isGDK != b->isGDK)
+            return a->isGDK;
+        return a->descriptor() < b->descriptor();
     });
+
+    m_recommendedRow = m_vlist.isEmpty() ? -1 : 0;
+    int firstInstalled = -1;
+    for (int i = 0; i < m_vlist.size(); ++i) {
+        auto v = std::dynamic_pointer_cast<BedrockVersion>(m_vlist.at(i));
+        if (v && v->isInstalled) {
+            if (firstInstalled < 0)
+                firstInstalled = i;
+            if (v->channel.compare(QLatin1String("Release"), Qt::CaseInsensitive) == 0) {
+                firstInstalled = i;
+                break;
+            }
+        }
+    }
+    if (firstInstalled >= 0)
+        m_recommendedRow = firstInstalled;
+
     endResetModel();
 }
 
@@ -561,12 +954,16 @@ QVariant BedrockVersionList::data(const QModelIndex& index, int role) const
             return version->name();
         case TypeRole:
             return version->typeString();
+        case StatusRole: {
+            const QString mode = version->isGDK ? QStringLiteral("GDK") : QStringLiteral("UWP");
+            return version->isInstalled ? tr("Installed (%1)").arg(mode) : tr("Not installed (%1)").arg(mode);
+        }
         case BranchRole:
             return version->packageFamilyName;
         case PathRole:
             return version->installLocation;
         case RecommendedRole:
-            return index.row() == 0;
+            return index.row() == m_recommendedRow;
         case LatestRole:
             return index.row() == 0;
         default:
@@ -576,7 +973,7 @@ QVariant BedrockVersionList::data(const QModelIndex& index, int role) const
 
 BaseVersionList::RoleList BedrockVersionList::providesRoles() const
 {
-    return { VersionPointerRole, VersionIdRole, VersionRole, TypeRole, BranchRole, PathRole, RecommendedRole, LatestRole };
+    return { VersionPointerRole, VersionIdRole, VersionRole, TypeRole, StatusRole, BranchRole, PathRole, RecommendedRole, LatestRole };
 }
 
 void BedrockVersionList::updateListData(QList<BaseVersion::Ptr> versions)
@@ -587,29 +984,160 @@ void BedrockVersionList::updateListData(QList<BaseVersion::Ptr> versions)
     m_load_task.reset();
 }
 
-BedrockListLoadTask::BedrockListLoadTask(BedrockVersionList* list, BedrockVersionList::ScannerFn scanner)
-    : Task(), m_list(list), m_scanner(std::move(scanner))
+BedrockListLoadTask::BedrockListLoadTask(BedrockVersionList* list,
+                                         BedrockVersionList::ScannerFn scanner,
+                                         bool includeOnlineCatalog,
+                                         BedrockVersionList::CatalogFetcherFn catalogFetcher,
+                                         QNetworkAccessManager* network,
+                                         QString dataRoot)
+    : Task()
+    , m_list(list)
+    , m_scanner(std::move(scanner))
+    , m_includeOnlineCatalog(includeOnlineCatalog)
+    , m_catalogFetcher(std::move(catalogFetcher))
+    , m_network(network)
+    , m_dataRoot(std::move(dataRoot))
 {}
+
+BedrockListLoadTask::~BedrockListLoadTask()
+{
+    if (m_activeDownload) {
+        disconnect(m_activeDownload.get(), nullptr, this, nullptr);
+        m_activeDownload->abort();
+        m_activeDownload.reset();
+    }
+}
+
+bool BedrockListLoadTask::abort()
+{
+    emitAborted();
+    if (m_activeDownload) {
+        m_activeDownload->abort();
+    }
+    return true;
+}
 
 void BedrockListLoadTask::executeTask()
 {
     setStatus(tr("Scanning installed Minecraft Bedrock packages..."));
 
-    const QList<BedrockVersionPtr> scanned = m_scanner ? m_scanner() : BedrockVersionList::scanInstalledPackages();
-    QList<BaseVersion::Ptr> filtered;
-    filtered.reserve(scanned.size());
-
-    for (const auto& pkg : scanned) {
-        if (!pkg || !BedrockVersionList::isSupportedPackageFamily(pkg->packageFamilyName))
-            continue;
-        if (pkg->channel.isEmpty())
-            pkg->channel = BedrockVersionList::channelForFamily(pkg->packageFamilyName);
-        filtered.append(std::static_pointer_cast<BaseVersion>(pkg));
+    QStringList extraRoots;
+    if (!m_dataRoot.isEmpty()) {
+        extraRoots.append(QDir(m_dataRoot).filePath(QStringLiteral("bedrock/versions")));
     }
 
-    if (m_list) {
-        m_list->updateListData(std::move(filtered));
+    m_installed = m_scanner ? m_scanner() : BedrockVersionList::scanInstalledPackages(extraRoots);
+
+    if (!m_includeOnlineCatalog) {
+        QList<BaseVersion::Ptr> filtered;
+        filtered.reserve(m_installed.size());
+        for (const auto& pkg : m_installed) {
+            if (!pkg || !BedrockVersionList::isSupportedPackageFamily(pkg->packageFamilyName))
+                continue;
+            if (pkg->channel.isEmpty())
+                pkg->channel = BedrockVersionList::channelForFamily(pkg->packageFamilyName);
+            filtered.append(std::static_pointer_cast<BaseVersion>(pkg));
+        }
+        if (m_list)
+            m_list->updateListData(std::move(filtered));
+        emitSucceeded();
+        return;
     }
 
+    m_uwpCatalog = BedrockVersionList::loadEmbeddedUwpCatalog();
+    if (m_catalogFetcher) {
+        QList<BedrockVersionPtr> customCatalog = m_catalogFetcher();
+        customCatalog.append(m_uwpCatalog);
+        finalizeWithCatalog(std::move(customCatalog));
+        return;
+    }
+
+    setStatus(tr("Fetching online Minecraft Bedrock version catalog..."));
+    setProgress(25, 100);
+    tryNextGdkMirror(0);
+}
+
+void BedrockListLoadTask::tryNextGdkMirror(int index)
+{
+    if (getState() == State::AbortedByUser)
+        return;
+
+    if (index >= static_cast<int>(kGdkCatalogUrls.size())) {
+        QList<BedrockVersionPtr> fallbackCatalog;
+        const QString cachePath = gdkCacheFilePath(m_dataRoot);
+        if (!cachePath.isEmpty()) {
+            QFile cacheFile(cachePath);
+            if (cacheFile.open(QIODevice::ReadOnly))
+                fallbackCatalog = BedrockVersionList::parseGdkCatalogJson(cacheFile.readAll());
+        }
+        fallbackCatalog.append(m_uwpCatalog);
+        finalizeWithCatalog(std::move(fallbackCatalog));
+        return;
+    }
+
+    if (!m_network) {
+        if (!m_ownedNetwork)
+            m_ownedNetwork = new QNetworkAccessManager(this);
+        m_network = m_ownedNetwork;
+    }
+
+    const QUrl url(QString::fromLatin1(kGdkCatalogUrls[index]));
+    auto [req, buf] = Net::Download::makeByteArray(url);
+    req->setNetwork(m_network);
+    m_activeDownload = req;
+    m_downloadBuffer = buf;
+
+    auto* timeout = new QTimer(req.get());
+    timeout->setSingleShot(true);
+    connect(timeout, &QTimer::timeout, req.get(), [reqPtr = req.get()]() { reqPtr->abort(); });
+    timeout->start(kGdkFetchTimeoutMs);
+
+    connect(req.get(), &Task::finished, this, [this, index, rawReq = req.get(), timeout]() {
+        timeout->stop();
+        if (getState() == State::AbortedByUser)
+            return;
+
+        QList<BedrockVersionPtr> gdkVersions;
+        if (rawReq->wasSuccessful() && m_downloadBuffer && !m_downloadBuffer->isEmpty()) {
+            gdkVersions = BedrockVersionList::parseGdkCatalogJson(*m_downloadBuffer);
+            if (!gdkVersions.isEmpty()) {
+                const QString cachePath = gdkCacheFilePath(m_dataRoot);
+                if (!cachePath.isEmpty() && FS::ensureFilePathExists(cachePath)) {
+                    QSaveFile out(cachePath);
+                    if (out.open(QIODevice::WriteOnly)) {
+                        out.write(*m_downloadBuffer);
+                        out.commit();
+                    }
+                }
+            }
+        }
+
+        m_activeDownload.reset();
+        m_downloadBuffer = nullptr;
+
+        if (!gdkVersions.isEmpty()) {
+            gdkVersions.append(m_uwpCatalog);
+            finalizeWithCatalog(std::move(gdkVersions));
+            return;
+        }
+        tryNextGdkMirror(index + 1);
+    });
+
+    req->start();
+}
+
+void BedrockListLoadTask::finalizeWithCatalog(QList<BedrockVersionPtr> catalogEntries)
+{
+    setProgress(90, 100);
+    const QList<BedrockVersionPtr> merged = BedrockVersionList::mergeInstalledAndCatalog(m_installed, catalogEntries);
+    QList<BaseVersion::Ptr> out;
+    out.reserve(merged.size());
+    for (const auto& item : merged)
+        out.append(std::static_pointer_cast<BaseVersion>(item));
+
+    if (m_list)
+        m_list->updateListData(std::move(out));
+
+    setProgress(100, 100);
     emitSucceeded();
 }

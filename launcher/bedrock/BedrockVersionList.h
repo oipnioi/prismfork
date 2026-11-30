@@ -4,7 +4,9 @@
 
 #include <QList>
 #include <QObject>
+#include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <functional>
 #include <memory>
 
@@ -12,7 +14,10 @@
 #include "BaseVersionList.h"
 #include "QObjectPtr.h"
 #include "Version.h"
+#include "net/Download.h"
 #include "tasks/Task.h"
+
+class QNetworkAccessManager;
 
 struct BedrockVersion : public BaseVersion {
     QString descriptor() const override
@@ -21,7 +26,8 @@ struct BedrockVersion : public BaseVersion {
             return packageFullName;
         if (!installLocation.isEmpty())
             return QStringLiteral("%1:%2:%3").arg(packageFamilyName, version.toString(), installLocation);
-        return QStringLiteral("%1:%2").arg(packageFamilyName, version.toString());
+        return QStringLiteral("%1:%2:%3:%4")
+            .arg(packageFamilyName, isGDK ? QStringLiteral("gdk") : QStringLiteral("uwp"), channel, version.toString());
     }
 
     QString name() const override { return version.toString(); }
@@ -32,6 +38,11 @@ struct BedrockVersion : public BaseVersion {
     QString packageFullName;
     QString installLocation;
     QString channel;
+    QStringList downloadUrls;
+    QString md5;
+    QString updateId;
+    qint64 timestamp = 0;
+    bool isInstalled = false;
     bool isDevelopmentMode = false;
     bool isGDK = false;
     bool isUWP = false;
@@ -47,14 +58,20 @@ class BedrockVersionList : public BaseVersionList {
 
    public:
     using ScannerFn = std::function<QList<BedrockVersionPtr>()>;
+    using CatalogFetcherFn = std::function<QList<BedrockVersionPtr>()>;
 
     explicit BedrockVersionList(QObject* parent = nullptr, ScannerFn scanner = {});
+
+    void setIncludeOnlineCatalog(bool include, CatalogFetcherFn catalogFetcher = {});
+    void setNetwork(QNetworkAccessManager* network);
+    void setDataRoot(const QString& dataRoot);
 
     Task::Ptr getLoadTask(bool forceReload = false) override;
     bool isLoaded() override;
     const BaseVersion::Ptr at(int i) const override;
     int count() const override;
     void sortVersions() override;
+    BaseVersion::Ptr getRecommended() const override;
 
     QVariant data(const QModelIndex& index, int role) const override;
     RoleList providesRoles() const override;
@@ -71,7 +88,14 @@ class BedrockVersionList : public BaseVersionList {
                                                const QString& preferredInstallLocation = {},
                                                bool preferGDK = false,
                                                bool preferUWP = false);
-    static QList<BedrockVersionPtr> scanInstalledPackages();
+    static QList<BedrockVersionPtr> scanInstalledPackages(const QStringList& extraRoots = {});
+
+    static QString canonicalVersionKey(const QString& version, const QString& channel);
+    static QList<BedrockVersionPtr> parseGdkCatalogJson(const QByteArray& json);
+    static QList<BedrockVersionPtr> parseUwpCatalogJson(const QByteArray& json);
+    static QList<BedrockVersionPtr> loadEmbeddedUwpCatalog();
+    static QList<BedrockVersionPtr> mergeInstalledAndCatalog(const QList<BedrockVersionPtr>& installed,
+                                                             const QList<BedrockVersionPtr>& catalog);
 
    public slots:
     void updateListData(QList<BaseVersion::Ptr> versions) override;
@@ -82,20 +106,46 @@ class BedrockVersionList : public BaseVersionList {
     Status m_status = Status::NotDone;
     shared_qobject_ptr<BedrockListLoadTask> m_load_task;
     QList<BaseVersion::Ptr> m_vlist;
+    int m_recommendedRow = -1;
     ScannerFn m_scanner;
+    CatalogFetcherFn m_catalogFetcher;
+    bool m_includeOnlineCatalog = false;
+    QNetworkAccessManager* m_network = nullptr;
+    QString m_dataRoot;
 };
 
 class BedrockListLoadTask : public Task {
     Q_OBJECT
 
    public:
-    explicit BedrockListLoadTask(BedrockVersionList* list, BedrockVersionList::ScannerFn scanner = {});
-    ~BedrockListLoadTask() override = default;
+    explicit BedrockListLoadTask(BedrockVersionList* list,
+                                 BedrockVersionList::ScannerFn scanner = {},
+                                 bool includeOnlineCatalog = false,
+                                 BedrockVersionList::CatalogFetcherFn catalogFetcher = {},
+                                 QNetworkAccessManager* network = nullptr,
+                                 QString dataRoot = {});
+    ~BedrockListLoadTask() override;
+
+    bool canAbort() const override { return true; }
+    bool abort() override;
 
    protected:
     void executeTask() override;
 
    private:
-    BedrockVersionList* m_list = nullptr;
+    void tryNextGdkMirror(int index);
+    void finalizeWithCatalog(QList<BedrockVersionPtr> catalogEntries);
+
+    QPointer<BedrockVersionList> m_list;
     BedrockVersionList::ScannerFn m_scanner;
+    bool m_includeOnlineCatalog = false;
+    BedrockVersionList::CatalogFetcherFn m_catalogFetcher;
+    QNetworkAccessManager* m_network = nullptr;
+    QNetworkAccessManager* m_ownedNetwork = nullptr;
+    QString m_dataRoot;
+
+    QList<BedrockVersionPtr> m_installed;
+    QList<BedrockVersionPtr> m_uwpCatalog;
+    Net::Download::Ptr m_activeDownload;
+    QByteArray* m_downloadBuffer = nullptr;
 };
