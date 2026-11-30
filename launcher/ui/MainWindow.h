@@ -63,7 +63,11 @@ class InstanceTask;
 class LabeledToolButton;
 class QFrame;
 class QLineEdit;
+class QStackedWidget;
 class QTabBar;
+class QVBoxLayout;
+class PageContainer;
+class NewInstanceDialog;
 
 namespace Ui {
 class MainWindow;
@@ -230,6 +234,9 @@ class MainWindow : public QMainWindow {
     void updateStatusCenter();
     void setInstanceActionsEnabled(bool enabled);
     void updateHeroCard();
+    void switchMainTab(int tabIndex);
+    void openDownloadTab(const QString& url = QString(), const QMap<QString, QString>& extra_info = {});
+    void ensureSettingsTab();
 
     void runModalTask(Task* task);
     void instanceFromInstanceTask(InstanceTask* task);
@@ -240,6 +247,16 @@ class MainWindow : public QMainWindow {
     InstanceView* view = nullptr;
     InstanceProxyModel* proxymodel = nullptr;
     QWidget* m_navRail = nullptr;
+    QToolButton* m_navInstancesBtn = nullptr;
+    QToolButton* m_navDownloadBtn = nullptr;
+    QToolButton* m_navSettingsBtn = nullptr;
+    QToolButton* m_navAccountsBtn = nullptr;
+    QStackedWidget* m_mainStack = nullptr;
+    QWidget* m_downloadTab = nullptr;
+    QVBoxLayout* m_downloadLayout = nullptr;
+    NewInstanceDialog* m_embeddedNewInst = nullptr;
+    QWidget* m_settingsTab = nullptr;
+    PageContainer* m_settingsContainer = nullptr;
     QFrame* m_heroCard = nullptr;
     QLabel* m_heroIconLabel = nullptr;
     QLabel* m_heroTitleLabel = nullptr;

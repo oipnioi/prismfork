@@ -13,11 +13,28 @@
 SetupWizard::SetupWizard(QWidget* parent) : QWizard(parent)
 {
     setObjectName(QStringLiteral("SetupWizard"));
-    resize(620, 660);
-    setMinimumSize(300, 400);
-    // make it ugly everywhere to avoid variability in theming
-    setWizardStyle(QWizard::ClassicStyle);
+    setWindowIcon(APPLICATION->logo());
+    resize(660, 640);
+    setMinimumSize(420, 460);
+    setWizardStyle(QWizard::ModernStyle);
     setOptions(QWizard::NoCancelButton | QWizard::IndependentPages | QWizard::HaveCustomButton1);
+    setStyleSheet(QStringLiteral(
+        "QWizard#SetupWizard, QWizard#SetupWizard QWidget { background-color: #0B0B0F; color: #FAFAFA; }\n"
+        "QWizard#SetupWizard QLabel { background: transparent; color: #FAFAFA; }\n"
+        "QWizard#SetupWizard QLineEdit, QWizard#SetupWizard QComboBox, QWizard#SetupWizard QListView, QWizard#SetupWizard QTreeView {\n"
+        "  background-color: #14141A; color: #FAFAFA; border: 1px solid #262632; border-radius: 8px; padding: 5px 8px;\n"
+        "}\n"
+        "QWizard#SetupWizard QListView::item:selected, QWizard#SetupWizard QTreeView::item:selected {\n"
+        "  background-color: rgba(16, 185, 129, 0.20); color: #34D399;\n"
+        "}\n"
+        "QWizard#SetupWizard QPushButton {\n"
+        "  background-color: #181822; color: #FAFAFA; border: 1px solid #2A2A38; border-radius: 8px; padding: 6px 14px; font-weight: 600;\n"
+        "}\n"
+        "QWizard#SetupWizard QPushButton:hover { background-color: #21212E; border-color: #3A3A4E; }\n"
+        "QWizard#SetupWizard QPushButton:default {\n"
+        "  background-color: #10B981; color: #022C22; border-color: #10B981; font-weight: 700;\n"
+        "}\n"
+        "QWizard#SetupWizard QPushButton:default:hover { background-color: #34D399; border-color: #34D399; }\n"));
 
     retranslate();
 

@@ -70,7 +70,9 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QProgressDialog>
+#include <QPushButton>
 #include <QShortcut>
+#include <QStackedWidget>
 #include <QStatusBar>
 #include <QStyle>
 #include <QTabBar>
@@ -115,9 +117,12 @@
 #include "ui/instanceview/InstanceDelegate.h"
 #include "ui/instanceview/InstanceProxyModel.h"
 #include "ui/instanceview/InstanceView.h"
+#include "ui/pages/BasePage.h"
+#include "ui/pages/BasePageProvider.h"
 #include "ui/themes/ITheme.h"
 #include "ui/themes/ThemeManager.h"
 #include "ui/widgets/LabeledToolButton.h"
+#include "ui/widgets/PageContainer.h"
 
 #include "minecraft/PackProfile.h"
 #include "minecraft/VersionFile.h"
@@ -177,23 +182,37 @@ QIcon makePfIcon(PfIcon kind, const QColor& color = QColor(156, 163, 175))
 
     switch (kind) {
         case PfIcon::BrandLogo: {
-            QPainterPath outer;
-            outer.moveTo(9, 1.5);
-            outer.lineTo(16.5, 14.5);
-            outer.lineTo(1.5, 14.5);
-            outer.closeSubpath();
-            p.setPen(QPen(QColor(16, 185, 129), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            p.setBrush(QColor(16, 185, 129, 46));
-            p.drawPath(outer);
+            p.setPen(QPen(QColor(39, 39, 52), 1.2));
+            p.setBrush(QColor(16, 16, 22));
+            p.drawRoundedRect(QRectF(1.2, 1.2, 15.6, 15.6), 4.0, 4.0);
 
-            QPainterPath inner;
-            inner.moveTo(9, 6.0);
-            inner.lineTo(12.8, 12.8);
-            inner.lineTo(5.2, 12.8);
-            inner.closeSubpath();
+            QPainterPath leftWing;
+            leftWing.moveTo(8.7, 3.0);
+            leftWing.lineTo(3.6, 13.5);
+            leftWing.lineTo(7.9, 11.8);
+            leftWing.lineTo(7.9, 6.4);
+            leftWing.closeSubpath();
             p.setPen(Qt::NoPen);
+            p.setBrush(QColor(56, 189, 248));
+            p.drawPath(leftWing);
+
+            QPainterPath rightWing;
+            rightWing.moveTo(9.3, 3.0);
+            rightWing.lineTo(14.4, 13.5);
+            rightWing.lineTo(10.1, 11.8);
+            rightWing.lineTo(10.1, 6.4);
+            rightWing.closeSubpath();
             p.setBrush(QColor(16, 185, 129));
-            p.drawPath(inner);
+            p.drawPath(rightWing);
+
+            QPainterPath core;
+            core.moveTo(9.0, 7.6);
+            core.lineTo(11.0, 12.6);
+            core.lineTo(9.0, 11.5);
+            core.lineTo(7.0, 12.6);
+            core.closeSubpath();
+            p.setBrush(QColor(250, 250, 250));
+            p.drawPath(core);
             break;
         }
         case PfIcon::Library: {
@@ -635,15 +654,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
             return btn;
         };
 
-        auto* navInstancesBtn = makeRailButton(makePfIcon(PfIcon::Library, QColor(52, 211, 153)), tr("Instances"), true);
-        connect(navInstancesBtn, &QToolButton::clicked, this, [this] {
+        m_navInstancesBtn = makeRailButton(makePfIcon(PfIcon::Library, QColor(52, 211, 153)), tr("Instances"), true);
+        connect(m_navInstancesBtn, &QToolButton::clicked, this, [this] {
+            switchMainTab(0);
             if (view)
                 view->setFocus();
         });
 
         ui->actionAddInstance->setIcon(makePfIcon(PfIcon::Add));
-        auto* navAddBtn = makeRailButton(ui->actionAddInstance->icon(), tr("Add Instance"));
-        navAddBtn->setDefaultAction(ui->actionAddInstance);
+        m_navDownloadBtn = makeRailButton(ui->actionAddInstance->icon(), tr("Download / Add Instance"));
+        m_navDownloadBtn->setDefaultAction(ui->actionAddInstance);
 
         ui->actionFoldersButton->setIcon(makePfIcon(PfIcon::Folder));
         auto* navFoldersBtn = makeRailButton(ui->actionFoldersButton->icon(), tr("Folders"));
@@ -651,8 +671,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         navFoldersBtn->setPopupMode(QToolButton::InstantPopup);
 
         ui->actionSettings->setIcon(makePfIcon(PfIcon::Settings));
-        auto* navSettingsBtn = makeRailButton(ui->actionSettings->icon(), tr("Settings"));
-        navSettingsBtn->setDefaultAction(ui->actionSettings);
+        m_navSettingsBtn = makeRailButton(ui->actionSettings->icon(), tr("Settings"));
+        m_navSettingsBtn->setDefaultAction(ui->actionSettings);
 
         railLayout->addStretch(1);
 
@@ -665,9 +685,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         auto* navUpdateBtn = makeRailButton(ui->actionCheckUpdate->icon(), tr("Check for Updates"));
         navUpdateBtn->setDefaultAction(ui->actionCheckUpdate);
 
-        auto* navAccountsBtn = makeRailButton(makePfIcon(PfIcon::Account, QColor(52, 211, 153)), tr("Accounts"));
-        navAccountsBtn->setDefaultAction(ui->actionAccountsButton);
-        navAccountsBtn->setPopupMode(QToolButton::InstantPopup);
+        m_navAccountsBtn = makeRailButton(makePfIcon(PfIcon::Account, QColor(52, 211, 153)), tr("Accounts"));
+        connect(m_navAccountsBtn, &QToolButton::clicked, this, &MainWindow::on_actionManageAccounts_triggered);
 
         auto* viewContainer = new QWidget(this);
         auto* viewLayout = new QVBoxLayout(viewContainer);
@@ -783,8 +802,21 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         viewLayout->addWidget(m_heroCard);
         viewLayout->addLayout(filterRow);
         viewLayout->addWidget(view, 1);
+
+        m_mainStack = new QStackedWidget(this);
+        m_mainStack->addWidget(viewContainer);
+
+        m_downloadTab = new QWidget(m_mainStack);
+        m_downloadLayout = new QVBoxLayout(m_downloadTab);
+        m_downloadLayout->setContentsMargins(12, 12, 12, 12);
+        m_downloadLayout->setSpacing(0);
+        m_mainStack->addWidget(m_downloadTab);
+
+        m_settingsTab = new QWidget(m_mainStack);
+        m_mainStack->addWidget(m_settingsTab);
+
         ui->horizontalLayout->addWidget(m_navRail);
-        ui->horizontalLayout->addWidget(viewContainer, 1);
+        ui->horizontalLayout->addWidget(m_mainStack, 1);
         updateHeroCard();
     }
     // Legacy cat action hidden in PrismFork clean layout
@@ -1423,36 +1455,106 @@ void MainWindow::on_actionCopyInstance_triggered()
     runModalTask(task.get());
 }
 
-void MainWindow::addInstance(const QString& url, const QMap<QString, QString>& extra_info)
+void MainWindow::switchMainTab(int tabIndex)
 {
-    QString groupName;
-    do {
-        QObject* obj = sender();
-        if (!obj)
-            break;
-        QAction* action = qobject_cast<QAction*>(obj);
-        if (!action)
-            break;
-        auto map = action->data().toMap();
-        if (!map.contains("group"))
-            break;
-        groupName = map["group"].toString();
-    } while (0);
+    if (!m_mainStack)
+        return;
+    m_mainStack->setCurrentIndex(tabIndex);
+    ui->instanceToolBar->setVisible(tabIndex == 0);
 
-    if (groupName.isEmpty()) {
-        groupName = APPLICATION->settings()->get("LastUsedGroupForNewInstance").toString();
-    }
+    const bool inAccounts = (tabIndex == 2 && m_settingsContainer && m_settingsContainer->selectedPage() &&
+                             m_settingsContainer->selectedPage()->id() == QLatin1String("accounts"));
+    auto setRailActive = [](QToolButton* btn, bool active) {
+        if (!btn)
+            return;
+        btn->setProperty("active", active);
+        repolishWidget(btn);
+    };
+    setRailActive(m_navInstancesBtn, tabIndex == 0);
+    setRailActive(m_navDownloadBtn, tabIndex == 1);
+    setRailActive(m_navSettingsBtn, tabIndex == 2 && !inAccounts);
+    setRailActive(m_navAccountsBtn, inAccounts);
+}
 
-    NewInstanceDialog newInstDlg(groupName, url, extra_info, this);
-    if (!newInstDlg.exec())
+void MainWindow::ensureSettingsTab()
+{
+    if (m_settingsContainer || !m_settingsTab || !APPLICATION->globalSettingsProvider())
+        return;
+    auto* settingsLayout = new QVBoxLayout(m_settingsTab);
+    settingsLayout->setContentsMargins(12, 12, 12, 12);
+    settingsLayout->setSpacing(10);
+
+    m_settingsContainer = new PageContainer(APPLICATION->globalSettingsProvider(), QStringLiteral("launcher"), m_settingsTab);
+    connect(m_settingsContainer, &PageContainer::selectedPageChanged, this, [this](BasePage*, BasePage*) {
+        if (m_mainStack && m_mainStack->currentIndex() == 2)
+            switchMainTab(2);
+    });
+    settingsLayout->addWidget(m_settingsContainer, 1);
+
+    auto* footerRow = new QHBoxLayout();
+    footerRow->setContentsMargins(0, 4, 0, 0);
+    footerRow->setSpacing(8);
+    footerRow->addStretch(1);
+
+    auto* backBtn = new QPushButton(tr("Back to Instances"), m_settingsTab);
+    connect(backBtn, &QPushButton::clicked, this, [this] { switchMainTab(0); });
+    footerRow->addWidget(backBtn);
+
+    auto* applyBtn = new QPushButton(tr("Apply Settings"), m_settingsTab);
+    applyBtn->setObjectName(QStringLiteral("pfPrimaryBtn"));
+    connect(applyBtn, &QPushButton::clicked, this, [this] {
+        if (m_settingsContainer && m_settingsContainer->prepareToClose()) {
+            emit APPLICATION->globalSettingsApplied();
+            switchMainTab(0);
+        }
+    });
+    footerRow->addWidget(applyBtn);
+
+    settingsLayout->addLayout(footerRow);
+}
+
+void MainWindow::openDownloadTab(const QString& url, const QMap<QString, QString>& extra_info)
+{
+    if (!m_downloadTab || !m_downloadLayout)
         return;
 
-    APPLICATION->settings()->set("LastUsedGroupForNewInstance", newInstDlg.instGroup());
-
-    InstanceTask* creationTask = newInstDlg.extractTask();
-    if (creationTask) {
-        instanceFromInstanceTask(creationTask);
+    QString groupName;
+    if (auto* action = qobject_cast<QAction*>(sender())) {
+        auto map = action->data().toMap();
+        if (map.contains("group"))
+            groupName = map["group"].toString();
     }
+    if (groupName.isEmpty())
+        groupName = APPLICATION->settings()->get("LastUsedGroupForNewInstance").toString();
+
+    if (m_embeddedNewInst) {
+        m_downloadLayout->removeWidget(m_embeddedNewInst);
+        m_embeddedNewInst->deleteLater();
+        m_embeddedNewInst = nullptr;
+    }
+
+    m_embeddedNewInst = new NewInstanceDialog(groupName, url, extra_info, m_downloadTab);
+    m_embeddedNewInst->setWindowFlags(Qt::Widget);
+    m_downloadLayout->addWidget(m_embeddedNewInst);
+    m_embeddedNewInst->show();
+
+    connect(m_embeddedNewInst, &QDialog::accepted, this, [this] {
+        if (!m_embeddedNewInst)
+            return;
+        APPLICATION->settings()->set("LastUsedGroupForNewInstance", m_embeddedNewInst->instGroup());
+        InstanceTask* creationTask = m_embeddedNewInst->extractTask();
+        switchMainTab(0);
+        if (creationTask)
+            instanceFromInstanceTask(creationTask);
+    });
+    connect(m_embeddedNewInst, &QDialog::rejected, this, [this] { switchMainTab(0); });
+
+    switchMainTab(1);
+}
+
+void MainWindow::addInstance(const QString& url, const QMap<QString, QString>& extra_info)
+{
+    openDownloadTab(url, extra_info);
 }
 
 void MainWindow::on_actionAddInstance_triggered()
@@ -1911,7 +2013,10 @@ void MainWindow::checkForUpdates()
 
 void MainWindow::on_actionSettings_triggered()
 {
-    APPLICATION->ShowGlobalSettings(this, "global-settings");
+    ensureSettingsTab();
+    if (m_settingsContainer)
+        m_settingsContainer->selectPage(QStringLiteral("launcher"));
+    switchMainTab(2);
 }
 
 void MainWindow::globalSettingsClosed()
@@ -1947,7 +2052,10 @@ void MainWindow::on_actionEditInstance_triggered()
 
 void MainWindow::on_actionManageAccounts_triggered()
 {
-    APPLICATION->ShowGlobalSettings(this, "accounts");
+    ensureSettingsTab();
+    if (m_settingsContainer)
+        m_settingsContainer->selectPage(QStringLiteral("accounts"));
+    switchMainTab(2);
 }
 
 void MainWindow::on_actionReportBug_triggered()

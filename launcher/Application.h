@@ -195,6 +195,7 @@ class Application : public QApplication {
     bool updatesAreAllowed();
 
     void ShowGlobalSettings(class QWidget* parent, QString open_page = QString());
+    GenericPageProvider* globalSettingsProvider() const { return m_globalSettingsProvider.get(); }
 
     bool updaterEnabled();
     QString updaterBinaryName();
