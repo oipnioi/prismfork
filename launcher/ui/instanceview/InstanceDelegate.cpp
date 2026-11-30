@@ -74,13 +74,31 @@ ListViewDelegate::ListViewDelegate(QObject* parent) : QStyledItemDelegate(parent
 
 void drawSelectionRect(QPainter* painter, const QStyleOptionViewItem& option, const QRect& rect)
 {
-    if ((option.state & QStyle::State_Selected))
-        painter->fillRect(rect, option.palette.brush(QPalette::Highlight));
-    else {
-        QColor backgroundColor = option.palette.color(QPalette::Window);
-        backgroundColor.setAlpha(160);
-        painter->fillRect(rect, QBrush(backgroundColor));
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+
+    const QRect cardRect = rect.adjusted(3, 3, -3, -3);
+    const bool selected = (option.state & QStyle::State_Selected);
+    const bool hovered = (option.state & QStyle::State_MouseOver);
+
+    QColor bg = option.palette.color(QPalette::Base);
+    bg.setAlpha(215);
+    QColor border = option.palette.color(QPalette::WindowText);
+    border.setAlpha(hovered ? 75 : 26);
+
+    if (selected) {
+        bg = option.palette.color(QPalette::AlternateBase);
+        bg.setAlpha(245);
+        border = option.palette.color(QPalette::Highlight);
+    } else if (hovered) {
+        bg = option.palette.color(QPalette::AlternateBase);
+        bg.setAlpha(230);
     }
+
+    painter->setBrush(bg);
+    painter->setPen(QPen(border, selected ? 1.5 : 1.0));
+    painter->drawRoundedRect(cardRect, 12, 12);
+    painter->restore();
 }
 
 void drawFocusRect(QPainter* painter, const QStyleOptionViewItem& option, const QRect& rect)
@@ -192,77 +210,14 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
 
     QStyle* style = opt.widget ? opt.widget->style() : QApplication::style();
 
-    // const int iconSize =  style->pixelMetric(QStyle::PM_IconViewIconSize);
     const int iconSize = 48;
-    QRect iconbox = opt.rect;
-    const int textMargin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, 0, opt.widget) + 1;
-    QRect textRect = opt.rect;
-    QRect textHighlightRect = textRect;
-    // clip the decoration on top, remove width padding
-    textRect.adjust(textMargin, iconSize + textMargin + 5, -textMargin, 0);
+    const QRect cardRect = opt.rect.adjusted(3, 3, -3, -3);
+    QRect iconbox = cardRect.adjusted(0, 10, 0, 0);
+    const int textMargin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, 0, opt.widget) + 5;
+    QRect textRect = cardRect;
+    textRect.adjust(textMargin, iconSize + 16, -textMargin, -6);
 
-    textHighlightRect.adjust(0, iconSize + 5, 0, 0);
-
-    // draw background
-    {
-        // FIXME: unused
-        // QSize textSize = viewItemTextSize ( &opt );
-        drawSelectionRect(painter, opt, textHighlightRect);
-        /*
-        QPalette::ColorGroup cg;
-        QStyleOptionViewItem opt2(opt);
-
-        if ((opt.widget && opt.widget->isEnabled()) || (opt.state & QStyle::State_Enabled))
-        {
-            if (!(opt.state & QStyle::State_Active))
-                cg = QPalette::Inactive;
-            else
-                cg = QPalette::Normal;
-        }
-        else
-        {
-            cg = QPalette::Disabled;
-        }
-        */
-        /*
-        opt2.palette.setCurrentColorGroup(cg);
-
-        // fill in background, if any
-
-
-        if (opt.backgroundBrush.style() != Qt::NoBrush)
-        {
-            QPointF oldBO = painter->brushOrigin();
-            painter->setBrushOrigin(opt.rect.topLeft());
-            painter->fillRect(opt.rect, opt.backgroundBrush);
-            painter->setBrushOrigin(oldBO);
-        }
-
-        drawSelectionRect(painter, opt2, textHighlightRect);
-        */
-
-        /*
-        if (opt.showDecorationSelected)
-        {
-            drawSelectionRect(painter, opt2, opt.rect);
-            drawFocusRect(painter, opt2, opt.rect);
-            // painter->fillRect ( opt.rect, opt.palette.brush ( cg, QPalette::Highlight ) );
-        }
-        else
-        {
-
-            // if ( opt.state & QStyle::State_Selected )
-            {
-                // QRect textRect = subElementRect ( QStyle::SE_ItemViewItemText,  opt,
-                // opt.widget );
-                // painter->fillRect ( textHighlightRect, opt.palette.brush ( cg,
-                // QPalette::Highlight ) );
-                drawSelectionRect(painter, opt2, textHighlightRect);
-                drawFocusRect(painter, opt2, textHighlightRect);
-            }
-        }
-        */
-    }
+    drawSelectionRect(painter, opt, opt.rect);
 
     // icon mode and state, also used for badges
     QIcon::Mode mode = QIcon::Normal;
@@ -277,15 +232,11 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
         iconbox.setHeight(iconSize);
         opt.icon.paint(painter, iconbox, Qt::AlignCenter, mode, state);
     }
-    // set the text colors
+    // Always keep readable foreground text over the tinted LeviHero rounded card
     QPalette::ColorGroup cg = opt.state & QStyle::State_Enabled ? QPalette::Normal : QPalette::Disabled;
     if (cg == QPalette::Normal && !(opt.state & QStyle::State_Active))
         cg = QPalette::Inactive;
-    if (opt.state & QStyle::State_Selected) {
-        painter->setPen(opt.palette.color(cg, QPalette::HighlightedText));
-    } else {
-        painter->setPen(opt.palette.color(cg, QPalette::Text));
-    }
+    painter->setPen(opt.palette.color(cg, QPalette::Text));
 
     // draw the text
     QTextOption textOption;
@@ -309,32 +260,38 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
         line.draw(painter, position);
     }
 
-    // FIXME: this really has no business of being here. Make generic.
+    // Edition badge pill (BE for Bedrock, JE for Java) cleanly docked inside card top-left
     auto instance = (BaseInstance*)index.data(InstanceList::InstancePointerRole).value<void*>();
     if (instance) {
-        if (dynamic_cast<BedrockInstance*>(instance) != nullptr) {
-            painter->save();
-            QFont badgeFont = opt.font;
-            badgeFont.setBold(true);
-            if (badgeFont.pointSize() > 0)
-                badgeFont.setPointSize(qMax(6, badgeFont.pointSize() - 2));
-            painter->setFont(badgeFont);
-            const QFontMetrics fm(badgeFont);
-            const QString label = QStringLiteral("BE");
-            const int padX = 4;
-            const int padY = 1;
-            const QRect badgeRect(opt.rect.left() + 4,
-                                  opt.rect.top() + 4,
-                                  fm.horizontalAdvance(label) + padX * 2,
-                                  fm.height() + padY * 2);
-            painter->setRenderHint(QPainter::Antialiasing, true);
+        const bool isBedrock = dynamic_cast<BedrockInstance*>(instance) != nullptr;
+        painter->save();
+        QFont badgeFont = opt.font;
+        badgeFont.setBold(true);
+        if (badgeFont.pointSize() > 0)
+            badgeFont.setPointSize(qMax(6, badgeFont.pointSize() - 2));
+        painter->setFont(badgeFont);
+        const QFontMetrics fm(badgeFont);
+        const QString label = isBedrock ? QStringLiteral("BE") : QStringLiteral("JE");
+        const int padX = 5;
+        const int padY = 1;
+        const QRect badgeRect(cardRect.left() + 6,
+                              cardRect.top() + 6,
+                              fm.horizontalAdvance(label) + padX * 2,
+                              fm.height() + padY * 2);
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        if (isBedrock) {
             painter->setPen(Qt::NoPen);
-            painter->setBrush(opt.palette.highlight());
-            painter->drawRoundedRect(badgeRect, 3, 3);
-            painter->setPen(opt.palette.highlightedText().color());
-            painter->drawText(badgeRect, Qt::AlignCenter, label);
-            painter->restore();
+            painter->setBrush(QColor(16, 185, 129, 220));
+            painter->drawRoundedRect(badgeRect, 5, 5);
+            painter->setPen(QColor(2, 44, 34));
+        } else {
+            painter->setPen(QPen(QColor(56, 189, 248, 110), 1.0));
+            painter->setBrush(QColor(56, 189, 248, 42));
+            painter->drawRoundedRect(badgeRect, 5, 5);
+            painter->setPen(QColor(56, 189, 248));
         }
+        painter->drawText(badgeRect, Qt::AlignCenter, label);
+        painter->restore();
         drawBadges(painter, opt, instance, mode, state);
     }
 
@@ -354,12 +311,11 @@ QSize ListViewDelegate::sizeHint(const QStyleOptionViewItem& option, const QMode
     opt.displayAlignment = Qt::AlignTop | Qt::AlignHCenter;
 
     QStyle* style = opt.widget ? opt.widget->style() : QApplication::style();
-    const int textMargin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, &option, opt.widget) + 1;
-    int height = 48 + textMargin * 2 + 5;  // TODO: turn constants into variables
+    const int textMargin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, &option, opt.widget) + 5;
+    int height = 48 + textMargin * 2 + 18;
     QSize szz = viewItemTextSize(&opt);
     height += szz.height();
-    // FIXME: maybe the icon items could scale and keep proportions?
-    QSize sz(100, height);
+    QSize sz(114, qMax(108, height));
     return sz;
 }
 
@@ -397,9 +353,7 @@ void ListViewDelegate::updateEditorGeometry(QWidget* editor,
                                             [[maybe_unused]] const QModelIndex& index) const
 {
     const int iconSize = 48;
-    QRect textRect = option.rect;
-    // QStyle *style = option.widget ? option.widget->style() : QApplication::style();
-    textRect.adjust(0, iconSize + 5, 0, 0);
+    QRect textRect = option.rect.adjusted(6, iconSize + 19, -6, -6);
     editor->setGeometry(textRect);
 }
 

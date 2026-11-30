@@ -34,6 +34,7 @@
  *      limitations under the License.
  */
 
+#include "BuildConfig.h"
 #include "NewInstanceDialog.h"
 #include "Application.h"
 #include "ui/pages/modplatform/ModpackProviderBasePage.h"
@@ -75,6 +76,7 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
     : QDialog(parent), ui(new Ui::NewInstanceDialog)
 {
     ui->setupUi(this);
+    setWindowTitle(dialogTitle());
 
     setWindowIcon(QIcon::fromTheme("new"));
 
@@ -110,6 +112,7 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
     // Bonk Qt over its stupid head and make sure it understands which button is the default one...
     // See: https://stackoverflow.com/questions/24556831/qbuttonbox-set-default-button
     auto OkButton = m_buttons->button(QDialogButtonBox::Ok);
+    OkButton->setObjectName(QStringLiteral("pfPrimaryBtn"));
     OkButton->setDefault(true);
     OkButton->setAutoDefault(true);
     OkButton->setText(tr("OK"));
@@ -191,7 +194,7 @@ QList<BasePage*> NewInstanceDialog::getPages()
 
 QString NewInstanceDialog::dialogTitle()
 {
-    return tr("New Instance");
+    return tr("New Instance - %1").arg(BuildConfig.LAUNCHER_DISPLAYNAME);
 }
 
 NewInstanceDialog::~NewInstanceDialog()

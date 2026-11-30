@@ -130,6 +130,20 @@ class BedrockIntegrationTest : public QObject {
 
         proxy.setEditionFilter(InstanceProxyModel::EditionFilter::All);
         QCOMPARE(proxy.rowCount(), 2);
+
+        proxy.setSearchFilter(QStringLiteral("bedrock"));
+        QCOMPARE(proxy.searchFilter(), QStringLiteral("bedrock"));
+        QCOMPARE(proxy.rowCount(), 1);
+        auto* searchMatched = static_cast<BaseInstance*>(proxy.index(0, 0).data(InstanceList::InstancePointerRole).value<void*>());
+        QCOMPARE(searchMatched->name(), QStringLiteral("Bedrock Preview"));
+
+        // Search combined with a different edition filter excludes non-matching editions.
+        proxy.setEditionFilter(InstanceProxyModel::EditionFilter::Java);
+        QCOMPARE(proxy.rowCount(), 0);
+
+        proxy.setEditionFilter(InstanceProxyModel::EditionFilter::All);
+        proxy.setSearchFilter(QString());
+        QCOMPARE(proxy.rowCount(), 2);
     }
 
     void test_uwpSoapAndBundleManifestParsing()

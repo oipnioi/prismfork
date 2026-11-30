@@ -40,9 +40,18 @@ void InstanceProxyModel::setEditionFilter(EditionFilter filter)
     invalidateFilter();
 }
 
+void InstanceProxyModel::setSearchFilter(const QString& search)
+{
+    const QString trimmed = search.trimmed();
+    if (m_searchFilter == trimmed)
+        return;
+    m_searchFilter = trimmed;
+    invalidateFilter();
+}
+
 bool InstanceProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const
 {
-    if (m_editionFilter == EditionFilter::All)
+    if (m_editionFilter == EditionFilter::All && m_searchFilter.isEmpty())
         return true;
 
     if (!sourceModel())
@@ -53,8 +62,16 @@ bool InstanceProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex& sour
     if (!instance)
         return true;
 
-    const bool isBedrock = dynamic_cast<BedrockInstance*>(instance) != nullptr;
-    return m_editionFilter == EditionFilter::Bedrock ? isBedrock : !isBedrock;
+    if (m_editionFilter != EditionFilter::All) {
+        const bool isBedrock = dynamic_cast<BedrockInstance*>(instance) != nullptr;
+        if (m_editionFilter == EditionFilter::Bedrock ? !isBedrock : isBedrock)
+            return false;
+    }
+
+    if (!m_searchFilter.isEmpty() && !instance->name().contains(m_searchFilter, Qt::CaseInsensitive))
+        return false;
+
+    return true;
 }
 
 QVariant InstanceProxyModel::data(const QModelIndex& index, int role) const

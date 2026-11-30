@@ -61,6 +61,8 @@ class InstanceView;
 class KonamiCode;
 class InstanceTask;
 class LabeledToolButton;
+class QFrame;
+class QLineEdit;
 class QTabBar;
 
 namespace Ui {
@@ -227,6 +229,7 @@ class MainWindow : public QMainWindow {
     void setSelectedInstanceById(const QString& id);
     void updateStatusCenter();
     void setInstanceActionsEnabled(bool enabled);
+    void updateHeroCard();
 
     void runModalTask(Task* task);
     void instanceFromInstanceTask(InstanceTask* task);
@@ -236,7 +239,19 @@ class MainWindow : public QMainWindow {
     // these are managed by Qt's memory management model!
     InstanceView* view = nullptr;
     InstanceProxyModel* proxymodel = nullptr;
+    QWidget* m_navRail = nullptr;
+    QFrame* m_heroCard = nullptr;
+    QLabel* m_heroIconLabel = nullptr;
+    QLabel* m_heroTitleLabel = nullptr;
+    QLabel* m_heroMetaLabel = nullptr;
+    QLabel* m_heroEditionChip = nullptr;
+    QLabel* m_heroStatusChip = nullptr;
+    QToolButton* m_heroLaunchBtn = nullptr;
     QTabBar* m_editionTabs = nullptr;
+    QLineEdit* m_instanceSearchEdit = nullptr;
+    QLabel* m_brandTitle = nullptr;
+    QLabel* m_brandBadge = nullptr;
+    QLabel* m_rightSectionLabel = nullptr;
     QToolButton* newsLabel = nullptr;
     QLabel* m_statusLeft = nullptr;
     QLabel* m_statusCenter = nullptr;

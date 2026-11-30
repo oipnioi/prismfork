@@ -44,37 +44,38 @@ QString DarkTheme::id()
 
 QString DarkTheme::name()
 {
-    return QObject::tr("Dark");
+    return QObject::tr("Dark (PrismFork)");
 }
 
 QPalette DarkTheme::colorScheme()
 {
+    // LeviLauncher Hero dark obsidian palette with Emerald #10B981 brand accent
     QPalette darkPalette;
-    darkPalette.setColor(QPalette::Window, QColor(49, 49, 49));
-    darkPalette.setColor(QPalette::WindowText, Qt::white);
-    darkPalette.setColor(QPalette::Base, QColor(34, 34, 34));
-    darkPalette.setColor(QPalette::AlternateBase, QColor(42, 42, 42));
-    darkPalette.setColor(QPalette::ToolTipBase, Qt::white);
-    darkPalette.setColor(QPalette::ToolTipText, Qt::white);
-    darkPalette.setColor(QPalette::Text, Qt::white);
-    darkPalette.setColor(QPalette::Button, QColor(48, 48, 48));
-    darkPalette.setColor(QPalette::ButtonText, Qt::white);
-    darkPalette.setColor(QPalette::BrightText, Qt::red);
-    darkPalette.setColor(QPalette::Link, QColor(47, 163, 198));
-    darkPalette.setColor(QPalette::Highlight, QColor(150, 219, 89));
-    darkPalette.setColor(QPalette::HighlightedText, Qt::black);
-    darkPalette.setColor(QPalette::PlaceholderText, Qt::darkGray);
+    darkPalette.setColor(QPalette::Window, QColor(11, 11, 15));
+    darkPalette.setColor(QPalette::WindowText, QColor(250, 250, 250));
+    darkPalette.setColor(QPalette::Base, QColor(17, 17, 22));
+    darkPalette.setColor(QPalette::AlternateBase, QColor(22, 22, 30));
+    darkPalette.setColor(QPalette::ToolTipBase, QColor(24, 24, 34));
+    darkPalette.setColor(QPalette::ToolTipText, QColor(250, 250, 250));
+    darkPalette.setColor(QPalette::Text, QColor(250, 250, 250));
+    darkPalette.setColor(QPalette::Button, QColor(22, 22, 30));
+    darkPalette.setColor(QPalette::ButtonText, QColor(244, 244, 245));
+    darkPalette.setColor(QPalette::BrightText, QColor(248, 113, 113));
+    darkPalette.setColor(QPalette::Link, QColor(56, 189, 248));
+    darkPalette.setColor(QPalette::Highlight, QColor(16, 185, 129));
+    darkPalette.setColor(QPalette::HighlightedText, QColor(2, 44, 34));
+    darkPalette.setColor(QPalette::PlaceholderText, QColor(113, 113, 122));
     return fadeInactive(darkPalette, fadeAmount(), fadeColor());
 }
 
 double DarkTheme::fadeAmount()
 {
-    return 0.5;
+    return 0.45;
 }
 
 QColor DarkTheme::fadeColor()
 {
-    return QColor(49, 49, 49);
+    return QColor(17, 17, 22);
 }
 
 bool DarkTheme::hasStyleSheet()
@@ -84,7 +85,66 @@ bool DarkTheme::hasStyleSheet()
 
 QString DarkTheme::appStyleSheet()
 {
-    return "QToolTip { color: #ffffff; background-color: #2a82da; border: 1px solid white; }";
+    return QStringLiteral(
+        "QMainWindow, QDialog { background-color: #0B0B0F; color: #FAFAFA; }\n"
+        "QToolTip { color: #FAFAFA; background-color: #181822; border: 1px solid #2E2E3B; border-radius: 6px; padding: 5px 8px; }\n"
+        "QMenuBar { background-color: #111116; color: #E4E4E7; border-bottom: 1px solid #22222B; }\n"
+        "QMenuBar::item:selected, QMenu::item:selected { background-color: rgba(16, 185, 129, 0.22); color: #FAFAFA; border-radius: 6px; }\n"
+        "QMenu { background-color: #14141A; color: #FAFAFA; border: 1px solid #272734; border-radius: 8px; padding: 4px; }\n"
+        "QMenu::item { padding: 6px 22px 6px 10px; border-radius: 6px; }\n"
+        "QMenu::separator { height: 1px; background: #24242F; margin: 4px 8px; }\n"
+        "QToolBar#mainToolBar { background-color: #111116; border: none; border-bottom: 1px solid #22222B; spacing: 4px; padding: 5px 10px; }\n"
+        "QToolBar#mainToolBar QToolButton { background-color: transparent; color: #E4E4E7; border: 1px solid transparent; border-radius: 8px; padding: 5px 10px; }\n"
+        "QToolBar#mainToolBar QToolButton:hover { background-color: #1C1C26; border-color: #2E2E3B; }\n"
+        "QToolBar#mainToolBar QToolButton:pressed, QToolBar#mainToolBar QToolButton:checked { background-color: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.42); color: #34D399; }\n"
+        "QLabel#pfBrandTitle { color: #FAFAFA; font-weight: 700; font-size: 13px; padding-right: 4px; }\n"
+        "QLabel#pfBrandBadge { background-color: rgba(16, 185, 129, 0.14); color: #34D399; border: 1px solid rgba(16, 185, 129, 0.30); border-radius: 9px; padding: 2px 8px; font-size: 10px; font-weight: 700; }\n"
+        "QWidget#pfNavRail { background-color: #0F0F14; border-right: 1px solid #22222B; }\n"
+        "QWidget#pfNavRail QToolButton { background-color: transparent; color: #9CA3AF; border: 1px solid transparent; border-radius: 12px; padding: 6px; }\n"
+        "QWidget#pfNavRail QToolButton:hover { background-color: #181822; color: #FAFAFA; }\n"
+        "QWidget#pfNavRail QToolButton[active=\"true\"] { background-color: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.36); border-left: 3px solid #10B981; color: #34D399; }\n"
+        "QFrame#pfHeroCard { background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #14141C, stop:0.65 #161A22, stop:1 #11221D); border: 1px solid #272734; border-radius: 14px; }\n"
+        "QLabel#pfHeroTitle { color: #FAFAFA; font-size: 18px; font-weight: 800; }\n"
+        "QLabel#pfHeroMeta { color: #A1A1AA; font-size: 12px; }\n"
+        "QLabel#pfHeroEditionChip[edition=\"java\"] { background-color: rgba(56, 189, 248, 0.15); color: #38BDF8; border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 9px; padding: 2px 9px; font-size: 10px; font-weight: 700; }\n"
+        "QLabel#pfHeroEditionChip[edition=\"bedrock\"] { background-color: rgba(16, 185, 129, 0.16); color: #34D399; border: 1px solid rgba(16, 185, 129, 0.36); border-radius: 9px; padding: 2px 9px; font-size: 10px; font-weight: 700; }\n"
+        "QLabel#pfHeroEditionChip[edition=\"none\"] { background-color: rgba(161, 161, 170, 0.14); color: #A1A1AA; border: 1px solid #2A2A36; border-radius: 9px; padding: 2px 9px; font-size: 10px; font-weight: 700; }\n"
+        "QLabel#pfHeroStatusChip { background-color: rgba(16, 185, 129, 0.12); color: #34D399; border: 1px solid rgba(16, 185, 129, 0.28); border-radius: 9px; padding: 2px 9px; font-size: 10px; font-weight: 600; }\n"
+        "QLabel#pfHeroStatusChip[running=\"true\"] { background-color: rgba(245, 158, 11, 0.16); color: #FBBF24; border-color: rgba(245, 158, 11, 0.36); }\n"
+        "QToolButton#pfHeroLaunchBtn { background-color: #10B981; color: #022C22; border: none; border-radius: 12px; padding: 10px 22px; font-weight: 800; font-size: 13px; }\n"
+        "QToolButton#pfHeroLaunchBtn:hover { background-color: #34D399; }\n"
+        "QToolButton#pfHeroLaunchBtn:pressed { background-color: #059669; }\n"
+        "QToolButton#pfHeroLaunchBtn[running=\"true\"] { background-color: #EF4444; color: #FFFFFF; }\n"
+        "QToolButton#pfHeroLaunchBtn[running=\"true\"]:hover { background-color: #F87171; }\n"
+        "QToolButton#pfHeroLaunchBtn:disabled { background-color: #1E1E28; color: #71717A; }\n"
+        "QTabBar#pfEditionTabs { background: transparent; }\n"
+        "QTabBar#pfEditionTabs::tab { background-color: #14141A; color: #A1A1AA; border: 1px solid #24242E; border-radius: 10px; padding: 6px 14px; margin-right: 6px; font-weight: 600; }\n"
+        "QTabBar#pfEditionTabs::tab:hover { background-color: #1C1C26; color: #FAFAFA; }\n"
+        "QTabBar#pfEditionTabs::tab:selected { background-color: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.45); color: #34D399; }\n"
+        "QToolBar#instanceToolBar { background-color: #111116; border: none; border-left: 1px solid #22222B; spacing: 5px; padding: 10px 8px; }\n"
+        "QToolBar#instanceToolBar QToolButton { background-color: #16161D; color: #E4E4E7; border: 1px solid #24242F; border-radius: 8px; padding: 6px 10px; text-align: left; }\n"
+        "QToolBar#instanceToolBar QToolButton:hover { background-color: #1E1E28; border-color: #363646; }\n"
+        "QToolBar#instanceToolBar QToolButton:disabled { background-color: #121218; color: #52525B; border-color: #1C1C24; }\n"
+        "QToolBar#instanceToolBar QToolButton[danger=\"true\"]:enabled { color: #F87171; border-color: rgba(239, 68, 68, 0.28); }\n"
+        "QToolBar#instanceToolBar QToolButton[danger=\"true\"]:enabled:hover { background-color: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.5); }\n"
+        "QToolBar#instanceToolBar QLabel#pfRightSectionLabel { color: #71717A; font-size: 10px; font-weight: 700; padding: 4px 4px 2px 4px; }\n"
+        "QLineEdit, QComboBox, QSpinBox, QAbstractSpinBox { background-color: #14141A; color: #FAFAFA; border: 1px solid #262632; border-radius: 8px; padding: 5px 9px; selection-background-color: #10B981; selection-color: #022C22; }\n"
+        "QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: #10B981; }\n"
+        "QComboBox::drop-down { border: none; width: 20px; }\n"
+        "QPushButton { background-color: #181822; color: #FAFAFA; border: 1px solid #2A2A38; border-radius: 8px; padding: 6px 14px; font-weight: 600; }\n"
+        "QPushButton:hover { background-color: #21212E; border-color: #3A3A4E; }\n"
+        "QPushButton:default, QPushButton#pfPrimaryBtn { background-color: #10B981; color: #022C22; border-color: #10B981; font-weight: 700; }\n"
+        "QPushButton:default:hover, QPushButton#pfPrimaryBtn:hover { background-color: #34D399; border-color: #34D399; }\n"
+        "QPushButton:default:disabled, QPushButton#pfPrimaryBtn:disabled { background-color: #1E1E28; color: #71717A; border-color: #262632; }\n"
+        "QTreeView, QTableView, QListView#pageList { background-color: #111116; alternate-background-color: #15151C; border: 1px solid #24242E; border-radius: 10px; outline: none; selection-background-color: rgba(16, 185, 129, 0.22); selection-color: #FAFAFA; }\n"
+        "QTreeView::item, QListView#pageList::item { padding: 5px 8px; border-radius: 6px; }\n"
+        "QTreeView::item:selected, QListView#pageList::item:selected { background-color: rgba(16, 185, 129, 0.22); color: #34D399; }\n"
+        "QHeaderView::section { background-color: #16161E; color: #9CA3AF; border: none; border-bottom: 1px solid #24242E; padding: 6px 8px; font-weight: 600; }\n"
+        "QToolBar#newsToolBar, QStatusBar { background-color: #0E0E13; color: #9CA3AF; border-top: 1px solid #202029; }\n"
+        "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }\n"
+        "QScrollBar::handle:vertical { background: #2C2C3A; border-radius: 4px; min-height: 24px; }\n"
+        "QScrollBar::handle:vertical:hover { background: #3F3F52; }\n"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; height: 0px; }\n");
 }
 
 QString DarkTheme::tooltip()

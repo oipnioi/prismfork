@@ -165,6 +165,7 @@ void PageContainer::createUI()
 {
     m_pageStack = new QStackedLayout;
     m_pageList = new PageView;
+    m_pageList->setObjectName(QStringLiteral("pageList"));
     m_header = new QLabel();
 
     QFont headerLabelFont = m_header->font();
@@ -189,7 +190,8 @@ void PageContainer::createUI()
     m_layout->addWidget(m_pageList, 0, 0, 3, 1);
     m_layout->addLayout(m_pageStack, 1, 1, 1, 1);
     m_layout->setColumnStretch(1, 4);
-    m_layout->setContentsMargins(0, 0, 0, 0);
+    m_layout->setContentsMargins(8, 8, 8, 8);
+    m_layout->setHorizontalSpacing(10);
     setLayout(m_layout);
 }
 

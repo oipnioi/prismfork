@@ -33,6 +33,9 @@ class InstanceProxyModel : public QSortFilterProxyModel {
     EditionFilter editionFilter() const { return m_editionFilter; }
     void setEditionFilter(EditionFilter filter);
 
+    const QString& searchFilter() const { return m_searchFilter; }
+    void setSearchFilter(const QString& search);
+
    protected:
     QVariant data(const QModelIndex& index, int role) const override;
     bool filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const override;
@@ -42,4 +45,5 @@ class InstanceProxyModel : public QSortFilterProxyModel {
    private:
     QCollator m_naturalSort;
     EditionFilter m_editionFilter = EditionFilter::All;
+    QString m_searchFilter;
 };
