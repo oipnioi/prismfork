@@ -1,114 +1,92 @@
-<p align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="/program_info/org.prismlauncher.PrismLauncher.logo-darkmode.svg">
-  <source media="(prefers-color-scheme: light)" srcset="/program_info/org.prismlauncher.PrismLauncher.logo.svg">
-  <img alt="Prism Launcher" src="/program_info/org.prismlauncher.PrismLauncher.logo.svg" width="40%">
-</picture>
-</p>
+<div align="center">
+
+# PrismFork
+
+**Unified Minecraft Java & Bedrock Launcher** *(Fork of [PrismLauncher](https://github.com/PrismLauncher/PrismLauncher))*
+
+[![Build (Windows-MSVC)](https://github.com/oipnioi/prismfork/actions/workflows/build.yml/badge.svg)](https://github.com/oipnioi/prismfork/actions/workflows/build.yml)
+![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?style=flat-square)
+![Qt](https://img.shields.io/badge/Qt-6.10%2B-41CD52?style=flat-square)
+![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)
+
+[English](#english) · [Tiếng Việt](#tiếng-việt)
+
+</div>
+
+---
+
+## Preview / Screenshots
 
 <p align="center">
-  Prism Launcher is a custom launcher for Minecraft that allows you to easily manage multiple installations of Minecraft at once.<br />
-  <br />This is a <b>fork</b> of the MultiMC Launcher and is <b>not</b> endorsed by it.
+  <img src="docs/images/prismfork-preview.svg" alt="PrismFork Unified UI Preview" width="100%" />
 </p>
 
-## Installation
+---
 
-<a href="https://repology.org/project/prismlauncher/versions">
-    <img src="https://repology.org/badge/vertical-allrepos/prismlauncher.svg" alt="Packaging status" align="right">
-</a>
+## English
 
-- All downloads and instructions for Prism Launcher can be found on our [Website](https://prismlauncher.org/download).
-- Last build status can be found in the [GitHub Actions](https://github.com/PrismLauncher/PrismLauncher/actions) tab (this also includes the pull requests status).
+**PrismFork** is a fork of PrismLauncher redesigned with a dark obsidian + emerald UI (`#0B0B0F` / `#10B981`), bringing **Minecraft: Java Edition** and **Minecraft: Bedrock Edition** together in a single launcher.
 
-### Development Builds
+### Key Features
 
-Please understand that these builds are not intended for most users. There may be bugs, and other instabilities. You have been warned.
+| Area | Capabilities |
+| :--- | :--- |
+| **Unified Editions** | Manage and launch both **Java Edition** and **Bedrock Edition** (GDK & UWP) from one library with `All / Java / Bedrock` filters and instant search. |
+| **Bedrock Version Catalog** | Fetch online **Release** and **Preview** Bedrock catalogs, filter by channel/status/package type, and download/install GDK (`.msixvc`) or UWP (`.appx`) packages. |
+| **Separated Accounts** | Independent **Java OAuth (MSA)** account management and **Windows Xbox WAM** integration for Bedrock without mixing credentials. |
+| **Modern Hero UI** | Left navigation rail, Hero Spotlight launch card, horizontal instance tiles with `JE` / `BE` badges, and a compact right-side `INSTANCE ACTIONS` dock. |
 
-There are development builds available through:
+### Quick Start
 
-- [GitHub Actions](https://github.com/PrismLauncher/PrismLauncher/actions) (includes builds from pull requests opened by contributors)
-- [nightly.link](https://prismlauncher.org/nightly) (this will always point only to the latest version of develop)
+1. Download the latest `Setup`, `Portable`, or `Release` archive from [GitHub Actions](https://github.com/oipnioi/prismfork/actions).
+2. Launch `prismlauncher.exe` (window title **PrismFork**).
+3. Click **+ Create / Download** to add a Java instance or pick a Bedrock Release/Preview version.
+4. Select an instance and click **Launch** in the Hero Card.
 
-These have debug information in the binaries, so their file sizes are relatively larger.
+### Build (Windows MSVC + CMake)
 
-Prebuilt Development builds are provided for **Linux**, **Windows** and **macOS**.
+**Prerequisites:** Visual Studio 2022 (MSVC), CMake, Ninja, Qt 6 (`6.10+`), and `vcpkg`.
 
-On Linux, we also offer our own [Flatpak nightly repository](https://github.com/PrismLauncher/flatpak). Most software centers are able to install it by opening [this link](https://flatpak.prismlauncher.org/prismlauncher-nightly.flatpakref).
+```powershell
+cmake -S . -B build -G Ninja `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
 
-## Community & Support
+cmake --build build --config Release
+ctest --test-dir build --output-on-failure -C Release
+```
 
-Feel free to create a GitHub issue if you find a bug or want to suggest a new feature. We have multiple community spaces where other community members can help you:
+---
 
-- **Our Discord server:**
+## Tiếng Việt
 
-[![Prism Launcher Discord server](https://discordapp.com/api/guilds/1031648380885147709/widget.png?style=banner3)](https://prismlauncher.org/discord)
+**PrismFork** là bản fork của PrismLauncher với giao diện tối hiện đại (`#0B0B0F` / `#10B981`), hợp nhất **Minecraft: Java Edition** và **Minecraft: Bedrock Edition** trong cùng một launcher.
 
-- **Our Matrix space:**
+### Tính năng chính
 
-[![Prism Launcher Space](https://img.shields.io/matrix/prismlauncher:matrix.org?style=for-the-badge&label=Matrix%20Space&logo=matrix&color=purple)](https://prismlauncher.org/matrix)
+| Nhóm tính năng | Mô tả |
+| :--- | :--- |
+| **Hỗ trợ đa phiên bản** | Quản lý và khởi chạy cả **Java Edition** lẫn **Bedrock Edition** (GDK & UWP) với bộ lọc `All / Java / Bedrock` và tìm kiếm nhanh. |
+| **Kho phiên bản Bedrock** | Tải danh sách phiên bản Bedrock **Release** & **Preview** online, lọc theo nhánh/trạng thái/gói cài đặt, hỗ trợ tải và cài đặt gói GDK (`.msixvc`) hoặc UWP (`.appx`). |
+| **Tài khoản tách biệt** | Quản lý riêng **Java OAuth (MSA)** và **Xbox WAM** trên Windows cho Bedrock, không xung đột phiên đăng nhập. |
+| **Giao diện Hero hiện đại** | Thanh điều hướng bên trái, Hero Spotlight Card, thẻ instance kèm nhãn `JE` / `BE` và dock `INSTANCE ACTIONS` gọn bên phải. |
 
-- **Our Subreddit:**
+### Sử dụng nhanh
 
-[![r/PrismLauncher](https://img.shields.io/reddit/subreddit-subscribers/prismlauncher?style=for-the-badge&logo=reddit)](https://prismlauncher.org/reddit)
+1. Tải bản `Setup`, `Portable` hoặc `Release` mới nhất từ [GitHub Actions](https://github.com/oipnioi/prismfork/actions).
+2. Mở `prismlauncher.exe` (tiêu đề **PrismFork**).
+3. Bấm **+ Create / Download** để tạo instance Java hoặc chọn tải phiên bản Bedrock Release/Preview.
+4. Chọn instance và bấm **Launch** trên Hero Card.
 
-## Translations
+### Hướng dẫn Build (Windows MSVC + CMake)
 
-The translation effort for Prism Launcher is hosted on [Weblate](https://hosted.weblate.org/projects/prismlauncher/launcher/) and information about translating Prism Launcher is available at <https://github.com/PrismLauncher/Translations>.
+**Yêu cầu:** Visual Studio 2022 (MSVC), CMake, Ninja, Qt 6 (`6.10+`) và `vcpkg`.
 
-## Building
+```powershell
+cmake -S . -B build -G Ninja `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
 
-If you want to build Prism Launcher yourself, check the [build instructions](https://prismlauncher.org/wiki/development/build-instructions).
-
-## Sponsors & Partners
-
-We thank all the wonderful backers over at Open Collective! Support Prism Launcher by [becoming a backer](https://opencollective.com/prismlauncher).
-
-[![OpenCollective Backers](https://opencollective.com/prismlauncher/backers.svg?width=890&limit=1000)](https://opencollective.com/prismlauncher#backers)
-
-Thanks to JetBrains for providing us a few licenses for all their products, as part of their [Open Source program](https://www.jetbrains.com/opensource/).
-
-<a href="https://jb.gg/OpenSource">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://www.jetbrains.com/company/brand/img/logo_jb_dos_4.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://resources.jetbrains.com/storage/products/company/brand/logos/jetbrains.svg">
-  <img alt="JetBrains logo" src="https://resources.jetbrains.com/storage/products/company/brand/logos/jetbrains.svg" width="40%">
-</picture>
-</a>
-
-Thanks to Weblate for hosting our translation efforts.
-
-<a href="https://hosted.weblate.org/engage/prismlauncher/">
-<img src="https://hosted.weblate.org/widgets/prismlauncher/-/open-graph.png" alt="Translation status" width="300" />
-</a>
-
-Thanks to Netlify for providing us their excellent web services, as part of their [Open Source program](https://www.netlify.com/open-source/).
-
-<a href="https://www.netlify.com"> <img src="https://www.netlify.com/v3/img/components/netlify-color-accent.svg" alt="Deploys by Netlify" /> </a>
-
-Thanks to the awesome people over at [MacStadium](https://www.macstadium.com/), for providing M1-Macs for development purposes!
-
-<a href="https://www.macstadium.com"><img src="https://uploads-ssl.webflow.com/5ac3c046c82724970fc60918/5c019d917bba312af7553b49_MacStadium-developerlogo.png" alt="Powered by MacStadium" width="300"></a>
-
-## Forking/Redistributing/Custom builds policy
-
-You are free to fork, redistribute and provide custom builds as long as you follow the terms of the [license](LICENSE) (this is a legal responsibility), and if you made code changes rather than just packaging a custom build, please do the following as a basic courtesy:
-
-- Make it clear that your fork is not Prism Launcher and is not endorsed by or affiliated with the Prism Launcher project (<https://prismlauncher.org>).
-- Go through [CMakeLists.txt](CMakeLists.txt) and change Prism Launcher's API keys to your own or set them to empty strings (`""`) to disable them (this way the program will still compile but the functionality requiring those keys will be disabled).
-
-If you have any questions or want any clarification on the above conditions please make an issue and ask us.
-
-If you are just building Prism Launcher for your distribution, please make sure to set the `Launcher_BUILD_PLATFORM` to a slug representing your distribution. Examples are `archlinux`, `fedora` and `nixpkgs`.
-
-Note that if you build this software without removing the provided API keys in [CMakeLists.txt](CMakeLists.txt) you are accepting the following terms and conditions:
-
-- [Microsoft Identity Platform Terms of Use](https://docs.microsoft.com/en-us/legal/microsoft-identity-platform/terms-of-use)
-- [CurseForge 3rd Party API Terms and Conditions](https://support.curseforge.com/en/support/solutions/articles/9000207405-curse-forge-3rd-party-api-terms-and-conditions)
-
-If you do not agree with these terms and conditions, then remove the associated API keys from the [CMakeLists.txt](CMakeLists.txt) file by setting them to an empty string (`""`).
-
-## License [![https://github.com/PrismLauncher/PrismLauncher/blob/develop/LICENSE](https://img.shields.io/github/license/PrismLauncher/PrismLauncher?label=License&logo=gnu&color=C4282D)](LICENSE)
-
-All launcher code is available under the GPL-3.0-only license.
-
-The logo and related assets are under the CC BY-SA 4.0 license.
+cmake --build build --config Release
+ctest --test-dir build --output-on-failure -C Release
+```

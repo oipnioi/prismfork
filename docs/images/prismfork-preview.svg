@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">
+  <rect width="960" height="540" rx="14" fill="#0B0B0F" stroke="#24242E" stroke-width="2"/>
+  <!-- Top Bar -->
+  <rect x="1" y="1" width="958" height="44" rx="13" fill="#111116"/>
+  <line x1="1" y1="45" x2="959" y2="45" stroke="#22222B" stroke-width="1"/>
+  <polygon points="24,13 33,30 15,30" fill="#10B981" fill-opacity="0.2" stroke="#10B981" stroke-width="1.8" stroke-linejoin="round"/>
+  <polygon points="24,18 28,27 20,27" fill="#10B981"/>
+  <text x="44" y="27" fill="#FAFAFA" font-family="Segoe UI, sans-serif" font-size="14" font-weight="700">PrismFork</text>
+  <rect x="122" y="13" width="106" height="20" rx="10" fill="#10B981" fill-opacity="0.14" stroke="#10B981" stroke-opacity="0.35"/>
+  <text x="175" y="27" text-anchor="middle" fill="#34D399" font-family="Segoe UI, sans-serif" font-size="10" font-weight="700">UNIFIED EDITION</text>
+  <rect x="705" y="11" width="136" height="24" rx="12" fill="#1C1C24" stroke="#2E2E3B"/>
+  <text x="773" y="27" text-anchor="middle" fill="#FAFAFA" font-family="Segoe UI, sans-serif" font-size="11" font-weight="600">+ Create / Download</text>
+  <rect x="850" y="11" width="92" height="24" rx="12" fill="#181820" stroke="#2A2A35"/>
+  <text x="896" y="27" text-anchor="middle" fill="#D4D4D8" font-family="Segoe UI, sans-serif" font-size="11">Account</text>
+
+  <!-- Left Rail -->
+  <rect x="1" y="46" width="56" height="493" fill="#0F0F14"/>
+  <line x1="57" y1="46" x2="57" y2="539" stroke="#22222B" stroke-width="1"/>
+  <rect x="1" y="62" width="3" height="28" rx="1.5" fill="#10B981"/>
+  <rect x="9" y="58" width="40" height="40" rx="12" fill="#10B981" fill-opacity="0.16" stroke="#10B981" stroke-opacity="0.36"/>
+  <rect x="20" y="69" width="7" height="7" rx="1.5" fill="none" stroke="#34D399" stroke-width="1.8"/>
+  <rect x="30" y="69" width="7" height="7" rx="1.5" fill="none" stroke="#34D399" stroke-width="1.8"/>
+  <rect x="20" y="79" width="7" height="7" rx="1.5" fill="none" stroke="#34D399" stroke-width="1.8"/>
+  <rect x="30" y="79" width="7" height="7" rx="1.5" fill="none" stroke="#34D399" stroke-width="1.8"/>
+  <line x1="29" y1="117" x2="29" y2="129" stroke="#9CA3AF" stroke-width="2" stroke-linecap="round"/>
+  <line x1="23" y1="123" x2="35" y2="123" stroke="#9CA3AF" stroke-width="2" stroke-linecap="round"/>
+  <rect x="20" y="156" width="18" height="13" rx="2" fill="none" stroke="#9CA3AF" stroke-width="1.8"/>
+  <circle cx="29" cy="202" r="6" fill="none" stroke="#9CA3AF" stroke-width="1.8"/>
+
+  <!-- Hero Spotlight Card -->
+  <defs>
+    <linearGradient id="heroGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#14141C"/>
+      <stop offset="65%" stop-color="#161A22"/>
+      <stop offset="100%" stop-color="#11221D"/>
+    </linearGradient>
+  </defs>
+  <rect x="75" y="62" width="656" height="114" rx="16" fill="url(#heroGrad)" stroke="#262634"/>
+  <rect x="96" y="90" width="56" height="56" rx="12" fill="#1E293B" stroke="#334155"/>
+  <rect x="108" y="102" width="32" height="32" rx="6" fill="#10B981" fill-opacity="0.85"/>
+  <rect x="168" y="80" width="112" height="19" rx="9.5" fill="#10B981" fill-opacity="0.16" stroke="#10B981" stroke-opacity="0.36"/>
+  <text x="224" y="93" text-anchor="middle" fill="#34D399" font-family="Segoe UI, sans-serif" font-size="10" font-weight="700">BEDROCK EDITION</text>
+  <rect x="286" y="80" width="52" height="19" rx="9.5" fill="#10B981" fill-opacity="0.12" stroke="#10B981" stroke-opacity="0.28"/>
+  <text x="312" y="93" text-anchor="middle" fill="#34D399" font-family="Segoe UI, sans-serif" font-size="10" font-weight="600">Ready</text>
+  <text x="168" y="124" fill="#FAFAFA" font-family="Segoe UI, sans-serif" font-size="20" font-weight="800">Minecraft Bedrock 1.26.1301.0</text>
+  <text x="168" y="145" fill="#A1A1AA" font-family="Segoe UI, sans-serif" font-size="12">GDK / UWP · Ready to launch</text>
+  <rect x="596" y="98" width="114" height="42" rx="14" fill="#10B981"/>
+  <polygon points="622,112 634,119 622,126" fill="#022C22"/>
+  <text x="664" y="124" text-anchor="middle" fill="#022C22" font-family="Segoe UI, sans-serif" font-size="13" font-weight="800">Launch</text>
+
+  <!-- Filter Row -->
+  <rect x="75" y="190" width="104" height="30" rx="10" fill="#10B981" fill-opacity="0.16" stroke="#10B981" stroke-opacity="0.38"/>
+  <text x="127" y="209" text-anchor="middle" fill="#34D399" font-family="Segoe UI, sans-serif" font-size="11" font-weight="600">All Instances</text>
+  <rect x="186" y="190" width="96" height="30" rx="10" fill="#14141A" stroke="#24242E"/>
+  <text x="234" y="209" text-anchor="middle" fill="#A1A1AA" font-family="Segoe UI, sans-serif" font-size="11" font-weight="600">Java Edition</text>
+  <rect x="289" y="190" width="108" height="30" rx="10" fill="#14141A" stroke="#24242E"/>
+  <text x="343" y="209" text-anchor="middle" fill="#A1A1AA" font-family="Segoe UI, sans-serif" font-size="11" font-weight="600">Bedrock Edition</text>
+  <rect x="541" y="190" width="190" height="30" rx="8" fill="#14141A" stroke="#262632"/>
+  <text x="554" y="209" fill="#71717A" font-family="Segoe UI, sans-serif" font-size="11">Search instances...</text>
+
+  <!-- Instance Cards -->
+  <rect x="75" y="234" width="210" height="72" rx="14" fill="#1C1C26" stroke="#10B981" stroke-width="1.5"/>
+  <rect x="89" y="248" width="44" height="44" rx="10" fill="#10B981" fill-opacity="0.22"/>
+  <text x="145" y="266" fill="#FAFAFA" font-family="Segoe UI, sans-serif" font-size="12" font-weight="700">Bedrock 1.26</text>
+  <rect x="145" y="274" width="24" height="16" rx="5" fill="#10B981"/>
+  <text x="157" y="286" text-anchor="middle" fill="#022C22" font-family="Segoe UI, sans-serif" font-size="9" font-weight="700">BE</text>
+  <text x="176" y="286" fill="#A1A1AA" font-family="Segoe UI, sans-serif" font-size="10">Bedrock</text>
+
+  <rect x="298" y="234" width="210" height="72" rx="14" fill="#14141A" stroke="#23232D"/>
+  <rect x="312" y="248" width="44" height="44" rx="10" fill="#38BDF8" fill-opacity="0.2"/>
+  <text x="368" y="266" fill="#FAFAFA" font-family="Segoe UI, sans-serif" font-size="12" font-weight="700">Fabric 1.21.4</text>
+  <rect x="368" y="274" width="24" height="16" rx="5" fill="#38BDF8" fill-opacity="0.2" stroke="#38BDF8" stroke-opacity="0.45"/>
+  <text x="380" y="286" text-anchor="middle" fill="#38BDF8" font-family="Segoe UI, sans-serif" font-size="9" font-weight="700">JE</text>
+  <text x="399" y="286" fill="#A1A1AA" font-family="Segoe UI, sans-serif" font-size="10">Java</text>
+
+  <rect x="521" y="234" width="210" height="72" rx="14" fill="#14141A" stroke="#23232D"/>
+  <rect x="535" y="248" width="44" height="44" rx="10" fill="#10B981" fill-opacity="0.16"/>
+  <text x="591" y="266" fill="#FAFAFA" font-family="Segoe UI, sans-serif" font-size="12" font-weight="700">Bedrock Preview</text>
+  <rect x="591" y="274" width="24" height="16" rx="5" fill="#10B981"/>
+  <text x="603" y="286" text-anchor="middle" fill="#022C22" font-family="Segoe UI, sans-serif" font-size="9" font-weight="700">BE</text>
+  <text x="622" y="286" fill="#A1A1AA" font-family="Segoe UI, sans-serif" font-size="10">Bedrock</text>
+
+  <!-- Right Dock -->
+  <rect x="747" y="46" width="212" height="493" fill="#111116"/>
+  <line x1="747" y1="46" x2="747" y2="539" stroke="#22222B" stroke-width="1"/>
+  <rect x="759" y="60" width="188" height="48" rx="10" fill="#16161D" stroke="#24242F"/>
+  <rect x="767" y="68" width="32" height="32" rx="8" fill="#10B981" fill-opacity="0.25"/>
+  <text x="807" y="81" fill="#FAFAFA" font-family="Segoe UI, sans-serif" font-size="11" font-weight="700">Bedrock 1.26</text>
+  <text x="807" y="96" fill="#34D399" font-family="Segoe UI, sans-serif" font-size="10" font-weight="600">BEDROCK</text>
+  <text x="762" y="128" fill="#71717A" font-family="Segoe UI, sans-serif" font-size="10" font-weight="700">INSTANCE ACTIONS</text>
+  <rect x="759" y="138" width="188" height="30" rx="8" fill="#16161D" stroke="#24242F"/>
+  <text x="774" y="157" fill="#E4E4E7" font-family="Segoe UI, sans-serif" font-size="11">Edit</text>
+  <rect x="759" y="174" width="188" height="30" rx="8" fill="#16161D" stroke="#24242F"/>
+  <text x="774" y="193" fill="#E4E4E7" font-family="Segoe UI, sans-serif" font-size="11">Change Group</text>
+  <rect x="759" y="210" width="188" height="30" rx="8" fill="#16161D" stroke="#24242F"/>
+  <text x="774" y="229" fill="#E4E4E7" font-family="Segoe UI, sans-serif" font-size="11">Folder</text>
+  <rect x="759" y="246" width="188" height="30" rx="8" fill="#16161D" stroke="#24242F"/>
+  <text x="774" y="265" fill="#E4E4E7" font-family="Segoe UI, sans-serif" font-size="11">Export</text>
+  <rect x="759" y="282" width="188" height="30" rx="8" fill="#16161D" stroke="#24242F"/>
+  <text x="774" y="301" fill="#E4E4E7" font-family="Segoe UI, sans-serif" font-size="11">Copy</text>
+  <rect x="759" y="318" width="188" height="30" rx="8" fill="#16161D" stroke="#24242F"/>
+  <text x="774" y="337" fill="#E4E4E7" font-family="Segoe UI, sans-serif" font-size="11">Delete</text>
+  <line x1="759" y1="504" x2="947" y2="504" stroke="#22222B" stroke-width="1"/>
+  <text x="762" y="523" fill="#71717A" font-family="Segoe UI, sans-serif" font-size="11">Playtime</text>
+  <text x="944" y="523" text-anchor="end" fill="#FAFAFA" font-family="Segoe UI, sans-serif" font-size="11" font-weight="600">14h 22m</text>
+</svg>
