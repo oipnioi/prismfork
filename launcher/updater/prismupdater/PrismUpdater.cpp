@@ -976,8 +976,8 @@ void PrismUpdaterApp::backupAppDir()
             file_list.append({
                 "jars",
                 "prismlauncher.exe",
-                "prismlauncher_filelink.exe",
-                "prismlauncher_updater.exe",
+                "prismfork_filelink.exe",
+                "prismfork_updater.exe",
                 "qtlogging.ini",
                 "imageformats",
                 "iconengines",
