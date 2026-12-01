@@ -13,9 +13,6 @@
   <property name="windowTitle">
    <string>Network error</string>
   </property>
-  <property name="windowIcon">
-   <iconset theme="QIcon::ThemeIcon::DialogWarning"/>
-  </property>
   <layout class="QVBoxLayout" name="verticalLayout">
    <item>
     <widget class="QLabel" name="failLabel">

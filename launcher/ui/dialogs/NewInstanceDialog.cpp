@@ -78,8 +78,6 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
     ui->setupUi(this);
     setWindowTitle(dialogTitle());
 
-    setWindowIcon(QIcon::fromTheme("new"));
-
     InstIconKey = "default";
     ui->iconButton->setIcon(APPLICATION->icons()->getIcon(InstIconKey));
 

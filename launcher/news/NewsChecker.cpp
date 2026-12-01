@@ -49,23 +49,11 @@ NewsChecker::NewsChecker(QNetworkAccessManager* network, const QString& feedUrl)
 
 void NewsChecker::reloadNews()
 {
-    // Start a netjob to download the RSS feed and call rssDownloadFinished() when it's done.
-    if (isLoadingNews()) {
-        qDebug() << "Ignored request to reload news. Currently reloading already.";
-        return;
-    }
-
-    m_entry = APPLICATION->metacache()->resolveEntry("feed", "feed.xml");
-
-    qDebug() << "Reloading news.";
-
-    NetJob::Ptr job{ new NetJob("News RSS Feed", m_network) };
-    job->addNetAction(Net::Download::makeCached(m_feedUrl, m_entry));
-    job->setAskRetry(false);
-    connect(job.get(), &NetJob::succeeded, this, &NewsChecker::rssDownloadFinished);
-    connect(job.get(), &NetJob::failed, this, &NewsChecker::rssDownloadFailed);
-    m_newsNetJob.reset(job);
-    job->start();
+    // Prism Launcher RSS news is disabled in PrismFork.
+    m_newsNetJob.reset();
+    m_newsEntries.clear();
+    m_lastLoadError.clear();
+    succeed();
 }
 
 void NewsChecker::rssDownloadFinished()

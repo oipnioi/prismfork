@@ -61,8 +61,6 @@ ResourceDownloadDialog::ResourceDownloadDialog(QWidget* parent, ResourceFolderMo
 
     resize(static_cast<int>(std::max(0.5 * parent->width(), 400.0)), static_cast<int>(std::max(0.75 * parent->height(), 400.0)));
 
-    setWindowIcon(QIcon::fromTheme("new"));
-
 // small margins look ugly on macOS on modal windows
 #ifndef Q_OS_MACOS
     m_buttons.setContentsMargins(0, 0, 6, 6);

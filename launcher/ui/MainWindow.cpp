@@ -530,7 +530,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         ui->actionDISCORD->setVisible(!BuildConfig.DISCORD_URL.isEmpty());
         ui->actionREDDIT->setVisible(!BuildConfig.SUBREDDIT_URL.isEmpty());
 
-        ui->actionCheckUpdate->setVisible(APPLICATION->updaterEnabled());
+        ui->actionCheckUpdate->setVisible(false);
+        ui->actionCheckUpdate->setEnabled(false);
 
 #ifndef Q_OS_MAC
         ui->actionAddToPATH->setVisible(false);
@@ -680,10 +681,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         auto* navHelpBtn = makeRailButton(ui->actionHelpButton->icon(), tr("Help"));
         navHelpBtn->setDefaultAction(ui->actionHelpButton);
         navHelpBtn->setPopupMode(QToolButton::InstantPopup);
-
-        ui->actionCheckUpdate->setIcon(makePfIcon(PfIcon::Update));
-        auto* navUpdateBtn = makeRailButton(ui->actionCheckUpdate->icon(), tr("Check for Updates"));
-        navUpdateBtn->setDefaultAction(ui->actionCheckUpdate);
 
         m_navAccountsBtn = makeRailButton(makePfIcon(PfIcon::Account, QColor(52, 211, 153)), tr("Accounts"));
         connect(m_navAccountsBtn, &QToolButton::clicked, this, &MainWindow::on_actionManageAccounts_triggered);

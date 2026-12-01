@@ -300,6 +300,7 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
     setApplicationDisplayName(QString("%1 %2").arg(BuildConfig.LAUNCHER_DISPLAYNAME, BuildConfig.printableVersionString()));
     setApplicationVersion(BuildConfig.printableVersionString() + "\n" + BuildConfig.GIT_COMMIT);
     setDesktopFileName(BuildConfig.LAUNCHER_APPID);
+    setWindowIcon(logo());
     m_startTime = QDateTime::currentDateTime();
 
     // Don't quit on hiding the last window
@@ -1279,11 +1280,7 @@ bool Application::createSetupWizard()
 
 bool Application::updaterEnabled()
 {
-#if defined(Q_OS_MAC)
-    return BuildConfig.UPDATER_ENABLED;
-#else
-    return BuildConfig.UPDATER_ENABLED && QFileInfo(FS::PathCombine(m_rootPath, updaterBinaryName())).isFile();
-#endif
+    return false;
 }
 
 QString Application::updaterBinaryName()
@@ -2000,13 +1997,7 @@ bool Application::handleDataMigration(const QString& currentData,
 
 void Application::triggerUpdateCheck()
 {
-    if (m_updater) {
-        qDebug() << "Checking for updates.";
-        m_updater->setBetaAllowed(false);  // There are no other channels than stable
-        m_updater->checkForUpdates();
-    } else {
-        qDebug() << "Updater not available.";
-    }
+    // Updater disabled in PrismFork so Prism Launcher updates are never shown.
 }
 
 QUrl Application::normalizeImportUrl(const QString& url)
