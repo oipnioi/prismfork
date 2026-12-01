@@ -612,9 +612,9 @@ void BedrockLaunch::executeTask()
         failWithLog(tr("UWP Bedrock packages are only supported on Windows; select a GDK Bedrock build for macOS."));
         return;
     }
-    const bool useDirectGdkLaunch = !m_activator;
+    const bool useDirectGdkLaunch = (matchedPkg->isGDK && !matchedPkg->isRegistered) || !m_activator;
 #elif defined(Q_OS_LINUX)
-    const bool useDirectGdkLaunch = !m_activator;
+    const bool useDirectGdkLaunch = (matchedPkg->isGDK && !matchedPkg->isRegistered) || !m_activator;
 #else
     const bool useDirectGdkLaunch = matchedPkg->isGDK && !matchedPkg->isRegistered;
 #endif
