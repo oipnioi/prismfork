@@ -53,7 +53,7 @@ jobs:
             artifact-name: Linux
             cmake-preset: linux
             qt-version: 6.10.2
-          - os: macos-14
+          - os: macos-latest
             artifact-name: macOS
             cmake-preset: macos
             macosx-deployment-target: '13.0'
