@@ -116,7 +116,10 @@ void BedrockProcessWatch::executeTask()
         }
     }
 #else
-    attachToPid(initialPid);
+    if (!attachToPid(initialPid)) {
+        failWithLog(tr("No running Bedrock process PID available to monitor."));
+        return;
+    }
 #endif
 
     if (m_watchedPid > 0) {

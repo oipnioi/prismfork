@@ -608,13 +608,13 @@ void BedrockLaunch::executeTask()
     // Matches LeviLauncher versionlaunch: unregistered GDK instances run Minecraft.Windows.exe directly;
     // registered Store/UWP packages activate via Windows AppModel (IApplicationActivationManager).
 #ifdef Q_OS_MACOS
-    if (matchedPkg->isUWP && !matchedPkg->isGDK && !m_directLauncher) {
+    if (matchedPkg->isUWP && !matchedPkg->isGDK && !m_activator && !m_directLauncher) {
         failWithLog(tr("UWP Bedrock packages are only supported on Windows; select a GDK Bedrock build for macOS."));
         return;
     }
-    const bool useDirectGdkLaunch = true;
+    const bool useDirectGdkLaunch = !m_activator;
 #elif defined(Q_OS_LINUX)
-    const bool useDirectGdkLaunch = true;
+    const bool useDirectGdkLaunch = !m_activator;
 #else
     const bool useDirectGdkLaunch = matchedPkg->isGDK && !matchedPkg->isRegistered;
 #endif
