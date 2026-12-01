@@ -39,7 +39,7 @@
 ### Quick Start
 
 1. Download the latest `Setup`, `Portable`, or `Release` archive from [GitHub Actions](https://github.com/oipnioi/prismfork/actions).
-2. Launch `prismlauncher.exe` (window title **PrismFork**).
+2. Launch `prismfork.exe` (window title **PrismFork**).
 3. Click **+ Create / Download** to add a Java instance or pick a Bedrock Release/Preview version.
 4. Select an instance and click **Launch** in the Hero Card.
 
@@ -74,7 +74,7 @@ ctest --test-dir build --output-on-failure -C Release
 ### Sử dụng nhanh
 
 1. Tải bản `Setup`, `Portable` hoặc `Release` mới nhất từ [GitHub Actions](https://github.com/oipnioi/prismfork/actions).
-2. Mở `prismlauncher.exe` (tiêu đề **PrismFork**).
+2. Mở `prismfork.exe` (tiêu đề **PrismFork**).
 3. Bấm **+ Create / Download** để tạo instance Java hoặc chọn tải phiên bản Bedrock Release/Preview.
 4. Chọn instance và bấm **Launch** trên Hero Card.
 
