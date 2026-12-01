@@ -38,6 +38,7 @@
 
 namespace {
 
+#ifdef Q_OS_WIN
 QString canonicalWinPath(QString path)
 {
     path = path.trimmed();
@@ -51,7 +52,6 @@ QString canonicalWinPath(QString path)
     return path.toLower();
 }
 
-#ifdef Q_OS_WIN
 QString formatHResultMessage(HRESULT hr)
 {
     wchar_t* msgBuf = nullptr;
