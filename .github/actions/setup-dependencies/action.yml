@@ -60,7 +60,7 @@ runs:
         variant: sccache
         max-size: 1G
         create-symlink: ${{ runner.os != 'Windows' }}
-        key: ${{ runner.os }}-${{ runner.arch }}-${{ inputs.artifact-name }}-${{ inputs.build-type }}-sccache
+        key: ${{ runner.os }}-${{ runner.arch }}-${{ inputs.artifact-name }}-${{ inputs.build-type }}-sccache-v2
 
     - name: Enable compiler cache
       if: ${{ runner.os != 'Windows' || inputs.msystem == '' || inputs.build-type == 'Debug' }}

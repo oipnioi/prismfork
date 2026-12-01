@@ -5,6 +5,12 @@ runs:
   using: composite
 
   steps:
+    - name: Setup JDK 17 for Java helper JARs
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '17'
+
     - name: Install host dependencies
       shell: bash
       run: |
