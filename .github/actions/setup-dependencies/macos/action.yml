@@ -45,3 +45,11 @@ runs:
       shell: bash
       run: |
         echo "VCPKG_ROOT=$VCPKG_INSTALLATION_ROOT" >> "$GITHUB_ENV"
+
+    - name: Cache vcpkg binary archives (macOS)
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/vcpkg/archives
+        key: macos-vcpkg-${{ runner.arch }}-${{ hashFiles('vcpkg.json') }}
+        restore-keys: |
+          macos-vcpkg-${{ runner.arch }}-

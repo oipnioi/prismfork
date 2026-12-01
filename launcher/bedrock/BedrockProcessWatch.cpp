@@ -16,6 +16,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#elif defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
+#include <cerrno>
+#include <signal.h>
+#include <sys/wait.h>
 #endif
 
 namespace {
@@ -81,6 +85,12 @@ bool BedrockProcessWatch::attachToPid(qint64 pid)
     m_processHandle = static_cast<void*>(handle);
     m_watchedPid = pid;
     return true;
+#elif defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
+    if (pid <= 0)
+        return false;
+    m_watchedPid = pid;
+    m_attachedToGameProcess = true;
+    return true;
 #else
     Q_UNUSED(pid);
     return false;
@@ -89,7 +99,7 @@ bool BedrockProcessWatch::attachToPid(qint64 pid)
 
 void BedrockProcessWatch::executeTask()
 {
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
     if (!m_parent || !m_parent->baseInstance()) {
         failWithLog(tr("No Bedrock instance available for process monitoring."));
         return;
@@ -98,14 +108,18 @@ void BedrockProcessWatch::executeTask()
     m_installLocation = m_bedrockTask ? m_bedrockTask->installLocation() : QString();
     const qint64 initialPid = m_parent->pid();
 
+#ifdef Q_OS_WIN
     if (!attachToPid(initialPid)) {
         const QList<qint64> running = BedrockLaunch::findRunningGamePids(m_installLocation);
         if (!running.isEmpty() && attachToPid(running.first())) {
             m_parent->setPid(m_watchedPid);
         }
     }
+#else
+    attachToPid(initialPid);
+#endif
 
-    if (m_processHandle) {
+    if (m_watchedPid > 0) {
         setStatus(tr("Monitoring Minecraft Bedrock (PID %1)...").arg(m_watchedPid));
         emit logLine(QStringLiteral("Monitoring Minecraft Bedrock process (PID: %1).\n").arg(m_watchedPid), MessageLevel::Launcher);
     } else {
@@ -115,7 +129,7 @@ void BedrockProcessWatch::executeTask()
     m_startupElapsed.start();
     m_pollTimer.start();
 #else
-    failWithLog(tr("Bedrock process monitoring is only supported on Windows."));
+    failWithLog(tr("Bedrock process monitoring is not supported on this platform."));
 #endif
 }
 
@@ -179,6 +193,23 @@ void BedrockProcessWatch::onPollTimer()
             inst->setMinecraftRunning(false);
         failWithLog(tr("Timed out waiting for Minecraft Bedrock process."));
     }
+#elif defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
+    if (m_watchedPid <= 0) {
+        m_pollTimer.stop();
+        finishGame(0);
+        return;
+    }
+    int status = 0;
+    const pid_t res = ::waitpid(static_cast<pid_t>(m_watchedPid), &status, WNOHANG);
+    if (res == 0)
+        return;
+    if (res < 0 && ::kill(static_cast<pid_t>(m_watchedPid), 0) == 0)
+        return;
+
+    m_pollTimer.stop();
+    const quint32 code = (res > 0 && WIFEXITED(status)) ? static_cast<quint32>(WEXITSTATUS(status)) : 0;
+    closeHandle();
+    finishGame(code);
 #endif
 }
 
@@ -217,6 +248,9 @@ bool BedrockProcessWatch::abort()
             ::CloseHandle(termHandle);
         }
     }
+#elif defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
+    if (m_watchedPid > 0)
+        ::kill(static_cast<pid_t>(m_watchedPid), SIGTERM);
 #endif
 
     closeHandle();

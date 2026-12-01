@@ -325,6 +325,15 @@ QStringList collectLocalCandidateDirs(const QStringList& extraRoots)
         addSubdirs(QDir(appLocal).filePath(QStringLiteral("bedrock/versions")));
     }
 
+#ifdef Q_OS_MACOS
+    const QString macAppSupport = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    if (!macAppSupport.isEmpty()) {
+        addSubdirs(QDir(macAppSupport).filePath(QStringLiteral("LeviLauncher/versions")));
+        addSubdirs(QDir(macAppSupport).filePath(QStringLiteral("LeviLauncher/minecraft/versions")));
+    }
+#endif
+
+#ifdef Q_OS_WIN
     // Microsoft Store / Xbox App GDK installs (<Drive>:\XboxGames\<Game>\Content)
     for (const QStorageInfo& vol : QStorageInfo::mountedVolumes()) {
         if (!vol.isValid() || !vol.isReady())
@@ -339,6 +348,7 @@ QStringList collectLocalCandidateDirs(const QStringList& extraRoots)
             candidates.append(gameDir.filePath());
         }
     }
+#endif
 
     // LeviLauncher instance roots (current LocalAppData layout + config base_root + legacy AppData layout)
     const QString localAppData = qEnvironmentVariable("LOCALAPPDATA");
@@ -833,6 +843,34 @@ QList<BedrockVersionPtr> BedrockVersionList::scanInstalledPackages(const QString
             packages.append(std::move(entry));
         }
     }
+
+#ifdef Q_OS_LINUX
+    if (packages.isEmpty()) {
+        QString linuxRunner = QStandardPaths::findExecutable(QStringLiteral("mcpelauncher-client"));
+        if (linuxRunner.isEmpty() && !QStandardPaths::findExecutable(QStringLiteral("flatpak")).isEmpty()) {
+            const QString homeDir = QDir::homePath();
+            if (QFileInfo::exists(homeDir + QStringLiteral("/.var/app/io.mrarm.mcpelauncher")) ||
+                QFileInfo::exists(QStringLiteral("/var/lib/flatpak/app/io.mrarm.mcpelauncher"))) {
+                linuxRunner = QStringLiteral("flatpak:io.mrarm.mcpelauncher");
+            } else if (QFileInfo::exists(homeDir + QStringLiteral("/.var/app/com.mojang.Minecraft")) ||
+                       QFileInfo::exists(QStringLiteral("/var/lib/flatpak/app/com.mojang.Minecraft"))) {
+                linuxRunner = QStringLiteral("flatpak:com.mojang.Minecraft");
+            }
+        }
+        if (!linuxRunner.isEmpty()) {
+            auto entry = std::make_shared<BedrockVersion>();
+            entry->version = Version(QStringLiteral("1.0.0"));
+            entry->channel = QStringLiteral("Release");
+            entry->packageFamilyName = releaseFamilyName();
+            entry->installLocation = linuxRunner;
+            entry->isGDK = true;
+            entry->isUWP = false;
+            entry->isRegistered = false;
+            entry->isInstalled = true;
+            packages.append(std::move(entry));
+        }
+    }
+#endif
 
     return packages;
 }

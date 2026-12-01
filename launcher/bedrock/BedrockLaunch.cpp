@@ -6,6 +6,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
+#include <QProcessEnvironment>
+#include <QStandardPaths>
 #include <QXmlStreamReader>
 #include <memory>
 #include <thread>
@@ -144,6 +146,62 @@ QString queryAumidViaWinRT(const QString& packageFamilyName)
     Q_UNUSED(packageFamilyName);
     return {};
 #endif
+}
+#endif
+
+#ifdef Q_OS_MACOS
+// Discovers Wine/MetalSharp/CrossOver runtimes on macOS matching LeviLauncher internal/gameruntime/discovery_unix.go.
+QString findMacOsWineRuntime(QString* prefixOut)
+{
+    auto isExec = [](const QString& path) {
+        const QFileInfo fi(path);
+        return fi.exists() && fi.isFile() && fi.isExecutable();
+    };
+
+    const QString home = QDir::homePath();
+    const QString defaultPrefix = QDir(home).filePath(QStringLiteral(".wine"));
+    if (prefixOut)
+        *prefixOut = defaultPrefix;
+
+    const QString appSupport = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    const QStringList appRoots{
+        QDir(appSupport).filePath(QStringLiteral("LeviLauncher/runtime")),
+        QStringLiteral("/Applications"),
+        QDir(home).filePath(QStringLiteral("Applications")),
+    };
+    const QStringList innerLayouts{
+        QStringLiteral("Contents/SharedSupport/wine/bin/wine"),
+        QStringLiteral("Contents/SharedSupport/CrossOver/bin/wine"),
+        QStringLiteral("Contents/Resources/wine/bin/wine"),
+    };
+
+    for (const QString& root : appRoots) {
+        const QDir dir(root);
+        if (!dir.exists())
+            continue;
+        for (const QFileInfo& app : dir.entryInfoList(QStringList{ QStringLiteral("*.app") }, QDir::Dirs | QDir::NoDotAndDotDot)) {
+            for (const QString& rel : innerLayouts) {
+                const QString candidate = QDir(app.filePath()).filePath(rel);
+                if (isExec(candidate)) {
+                    if (rel.contains(QLatin1String("CrossOver")) && prefixOut) {
+                        const QDir bottlesDir(QDir(home).filePath(QStringLiteral("Library/Application Support/CrossOver/Bottles")));
+                        const QFileInfoList bottles = bottlesDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+                        if (!bottles.isEmpty())
+                            *prefixOut = bottles.first().filePath();
+                    }
+                    return candidate;
+                }
+            }
+        }
+    }
+
+    for (const QString& candidate : { QStringLiteral("/opt/homebrew/bin/wine"), QStringLiteral("/usr/local/bin/wine"),
+                                      QStringLiteral("/usr/bin/wine"), QStandardPaths::findExecutable(QStringLiteral("wine")),
+                                      QStandardPaths::findExecutable(QStringLiteral("wine64")) }) {
+        if (!candidate.isEmpty() && isExec(candidate))
+            return candidate;
+    }
+    return {};
 }
 #endif
 
@@ -364,6 +422,66 @@ void BedrockLaunch::failWithLog(const QString& reason)
 
 bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString& workingDir, qint64* pidOut, QString* errorOut)
 {
+#ifdef Q_OS_MACOS
+    if (exePath.trimmed().isEmpty() || !QFileInfo::exists(exePath)) {
+        if (errorOut)
+            *errorOut = QObject::tr("Minecraft Bedrock executable not found: %1").arg(exePath);
+        return false;
+    }
+
+    QString winePrefix;
+    const QString wineExe = findMacOsWineRuntime(&winePrefix);
+    if (wineExe.isEmpty()) {
+        if (errorOut) {
+            *errorOut = QObject::tr("No Wine runtime found on macOS. Install Wine (Homebrew), CrossOver, Whisky, or LeviLauncher MetalSharp runtime.");
+        }
+        return false;
+    }
+
+    QDir().mkpath(winePrefix);
+    QProcess proc;
+    proc.setProgram(wineExe);
+    proc.setArguments({ exePath });
+    proc.setWorkingDirectory(workingDir);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("WINEPREFIX"), winePrefix);
+    env.insert(QStringLiteral("LEVI_WINE_INPUT_FIX"), QStringLiteral("1"));
+    proc.setProcessEnvironment(env);
+
+    qint64 pid = 0;
+    if (!proc.startDetached(&pid)) {
+        if (errorOut)
+            *errorOut = QObject::tr("Failed to launch Bedrock via Wine (%1).").arg(wineExe);
+        return false;
+    }
+    if (pidOut)
+        *pidOut = pid;
+    return true;
+#elif defined(Q_OS_LINUX)
+    qint64 pid = 0;
+    if (exePath.startsWith(QLatin1String("flatpak:"))) {
+        const QString appId = exePath.mid(8);
+        if (!QProcess::startDetached(QStringLiteral("flatpak"), { QStringLiteral("run"), appId }, workingDir, &pid)) {
+            if (errorOut)
+                *errorOut = QObject::tr("Failed to launch Flatpak Bedrock runner (%1).").arg(appId);
+            return false;
+        }
+    } else if (!exePath.trimmed().isEmpty() && QFileInfo::exists(exePath)) {
+        if (!QProcess::startDetached(exePath, {}, workingDir, &pid)) {
+            if (errorOut)
+                *errorOut = QObject::tr("Failed to start Linux Bedrock runner: %1").arg(exePath);
+            return false;
+        }
+    } else {
+        if (errorOut) {
+            *errorOut = QObject::tr("Minecraft Bedrock on Linux requires mcpelauncher-client or Flatpak (io.mrarm.mcpelauncher).");
+        }
+        return false;
+    }
+    if (pidOut)
+        *pidOut = pid;
+    return true;
+#else
     if (exePath.trimmed().isEmpty() || !QFileInfo::exists(exePath)) {
         if (errorOut)
             *errorOut = QObject::tr("Minecraft Bedrock executable not found: %1").arg(QDir::toNativeSeparators(exePath));
@@ -380,6 +498,7 @@ bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString
     if (pidOut)
         *pidOut = pid;
     return true;
+#endif
 }
 
 void BedrockLaunch::finishActivation(bool ok, qint64 pid, const QString& error, const QString& installLocation)
@@ -488,13 +607,34 @@ void BedrockLaunch::executeTask()
 
     // Matches LeviLauncher versionlaunch: unregistered GDK instances run Minecraft.Windows.exe directly;
     // registered Store/UWP packages activate via Windows AppModel (IApplicationActivationManager).
+#ifdef Q_OS_MACOS
+    if (matchedPkg->isUWP && !matchedPkg->isGDK && !m_directLauncher) {
+        failWithLog(tr("UWP Bedrock packages are only supported on Windows; select a GDK Bedrock build for macOS."));
+        return;
+    }
+    const bool useDirectGdkLaunch = true;
+#elif defined(Q_OS_LINUX)
+    const bool useDirectGdkLaunch = true;
+#else
     const bool useDirectGdkLaunch = matchedPkg->isGDK && !matchedPkg->isRegistered;
+#endif
     if (useDirectGdkLaunch) {
+#ifdef Q_OS_LINUX
+        const QString exePath =
+            (installLoc.startsWith(QLatin1String("flatpak:")) || QFileInfo(installLoc).fileName() == QLatin1String("mcpelauncher-client"))
+                ? installLoc
+                : BedrockVersionList::findExecutableInDir(installLoc);
+        if (exePath.isEmpty()) {
+            failWithLog(tr("Minecraft Bedrock on Linux requires mcpelauncher-client or Flatpak (io.mrarm.mcpelauncher)."));
+            return;
+        }
+#else
         const QString exePath = BedrockVersionList::findExecutableInDir(installLoc);
         if (exePath.isEmpty()) {
             failWithLog(tr("Minecraft Bedrock executable not found in: %1").arg(QDir::toNativeSeparators(installLoc)));
             return;
         }
+#endif
         emit logLine(QStringLiteral("Launching Minecraft Bedrock GDK (%1)...\n").arg(QDir::toNativeSeparators(exePath)),
                      MessageLevel::Launcher);
         qint64 pid = 0;
