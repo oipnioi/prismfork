@@ -1,6 +1,6 @@
 <div align="center">
 
-# PrismFork
+# PrismFork (vibecode btw)
 
 **Unified Minecraft Java & Bedrock Launcher** *(Fork of [PrismLauncher](https://github.com/PrismLauncher/PrismLauncher))*
 
