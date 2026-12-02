@@ -44,6 +44,8 @@
 #include <QDebug>
 #include <QDir>
 #include <QDirIterator>
+#include <QDirListing>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
@@ -51,6 +53,7 @@
 #include <QTextStream>
 #include <QUrl>
 #include <QtNetwork>
+#include <algorithm>
 #include <system_error>
 
 #include "DesktopServices.h"
@@ -319,11 +322,7 @@ bool copy::operator()(const QString& offset, bool dryRun)
     using copy_opts = fs::copy_options;
     m_copied = 0;  // reset counter
     m_failedPaths.clear();
-
-// NOTE always deep copy on windows. the alternatives are too messy.
-#if defined Q_OS_WIN32
-    m_followSymlinks = true;
-#endif
+    m_symlinksToCopy.clear();
 
     auto src = PathCombine(m_src.absolutePath(), offset);
     auto dst = PathCombine(m_dst.absolutePath(), offset);
@@ -340,17 +339,44 @@ bool copy::operator()(const QString& offset, bool dryRun)
         opt |= copy_opts::overwrite_existing;
 
     // Function that'll do the actual copying
-    auto copy_file = [this, dryRun, src, dst, opt, &err](QString src_path, QString relative_dst_path) {
+    auto copy_file = [this, dryRun, src, dst, opt, &err](const QString& src_path, const QString& relative_dst_path) {
         if (m_matcher && (m_matcher(relative_dst_path) != m_whitelist))
             return;
 
         auto dst_path = PathCombine(dst, relative_dst_path);
         if (!dryRun) {
-            ensureFilePathExists(dst_path);
+            auto srcStdPath = StringUtils::toStdString(src_path);
+            bool isSymlink = false;
+#ifdef Q_OS_WIN32
+            if (!m_followSymlinks && fs::is_symlink(srcStdPath, err) && !err) {
+                isSymlink = true;
+                auto symlinkTarget = QString::fromStdWString(fs::read_symlink(srcStdPath, err).wstring());
+                if (!err) {
+                    m_symlinksToCopy.append({ symlinkTarget, dst_path });
+                }
+            }
+            err.clear();
+#endif
+
+            if (fs::is_directory(srcStdPath) && !isSymlink && !fs::is_symlink(srcStdPath)) {
+                ensureFolderPathExists(dst_path);
+            } else {
+                ensureFilePathExists(dst_path);
+            }
 #ifdef Q_OS_WIN32
             copyFolderAttributes(src, dst, relative_dst_path);
 #endif
-            fs::copy(StringUtils::toStdString(src_path), StringUtils::toStdString(dst_path), opt, err);
+
+            // Directories are iterated only when copying empty/symlinked dirs; regular dirs are created above
+            bool skip = fs::is_directory(srcStdPath) && !fs::is_symlink(srcStdPath);
+#ifdef Q_OS_WIN32
+            if (isSymlink) {
+                skip = true;
+            }
+#endif
+            if (!skip) {
+                fs::copy(srcStdPath, StringUtils::toStdString(dst_path), opt, err);
+            }
         }
         if (err) {
             qWarning() << "Failed to copy files:" << QString::fromStdString(err.message());
@@ -368,10 +394,14 @@ bool copy::operator()(const QString& offset, bool dryRun)
     // blacklisted paths, so we iterate over the source directory, and if there's no blacklist
     // match, we copy the file.
     QDir src_dir(src);
-    QDirIterator source_it(src, QDir::Filter::Files | QDir::Filter::Hidden, QDirIterator::Subdirectories);
+    auto filters =
+        QDirListing::IteratorFlag::ResolveSymlinks | QDirListing::IteratorFlag::IncludeHidden | QDirListing::IteratorFlag::Recursive;
+    if (!m_copyDirectories) {
+        filters |= QDirListing::IteratorFlag::FilesOnly;
+    }
 
-    while (source_it.hasNext()) {
-        auto src_path = source_it.next();
+    for (const auto& entry : QDirListing(src, filters)) {
+        auto src_path = entry.absoluteFilePath();
         auto relative_path = src_dir.relativeFilePath(src_path);
 
         copy_file(src_path, relative_path);
@@ -381,7 +411,22 @@ bool copy::operator()(const QString& offset, bool dryRun)
     if (!fs::is_directory(StringUtils::toStdString(src)))
         copy_file(src, "");
 
-    return err.value() == 0;
+    bool thereWereErrors = false;
+#ifdef Q_OS_WIN32
+    if (!m_symlinksToCopy.empty()) {
+        FS::create_link folderLink(m_symlinksToCopy);
+        folderLink.linkRecursively(false);
+
+        if (!folderLink()) {
+            qDebug() << "EXPECTED: Link failure, Windows requires permissions for symlinks";
+            qDebug() << "attempting to run symlinking with privilege";
+
+            thereWereErrors = !folderLink.runPrivilegedAndWait();
+        }
+    }
+#endif
+
+    return err.value() == 0 && !thereWereErrors;
 }
 
 /// qDebug print support for the LinkPair struct
@@ -515,14 +560,13 @@ void create_link::runPrivileged(const QString& offset)
     m_linked = 0;  // reset counter
     m_path_results.clear();
     m_links_to_make.clear();
-
-    bool gotResults = false;
+    m_gotPrivilegedResults = false;
 
     make_link_list(offset);
 
     QString serverName = BuildConfig.LAUNCHER_APP_BINARY_NAME + "_filelink_server" + StringUtils::getRandomAlphaNumeric();
 
-    connect(&m_linkServer, &QLocalServer::newConnection, this, [this, &gotResults]() {
+    connect(&m_linkServer, &QLocalServer::newConnection, this, [this]() {
         qDebug() << "Client connected, sending out pairs";
         // construct block of data to send
         QByteArray block;
@@ -545,7 +589,7 @@ void create_link::runPrivileged(const QString& offset)
         QLocalSocket* clientConnection = m_linkServer.nextPendingConnection();
         connect(clientConnection, &QLocalSocket::disconnected, clientConnection, &QLocalSocket::deleteLater);
 
-        connect(clientConnection, &QLocalSocket::readyRead, this, [&, clientConnection]() {
+        connect(clientConnection, &QLocalSocket::readyRead, this, [this, clientConnection]() {
             QDataStream in;
             quint32 blockSize = 0;
             in.setDevice(clientConnection);
@@ -587,7 +631,7 @@ void create_link::runPrivileged(const QString& offset)
                 }
                 m_path_results.append(result);
             }
-            gotResults = true;
+            m_gotPrivilegedResults = true;
             qDebug() << "results received, closing connection";
             clientConnection->close();
         });
@@ -600,14 +644,39 @@ void create_link::runPrivileged(const QString& offset)
     qDebug() << "Listening on pipe" << serverName;
     if (!m_linkServer.listen(serverName)) {
         qDebug() << "Unable to start local pipe server on" << serverName << ":" << m_linkServer.errorString();
+        QMetaObject::invokeMethod(this, [this]() { emit finishedPrivileged(false); }, Qt::QueuedConnection);
         return;
     }
 
     ExternalLinkFileProcess* linkFileProcess = new ExternalLinkFileProcess(serverName, m_useHardLinks, this);
-    connect(linkFileProcess, &ExternalLinkFileProcess::processExited, this, [this, &gotResults]() { emit finishedPrivileged(gotResults); });
+    connect(linkFileProcess, &ExternalLinkFileProcess::processExited, this, [this]() { emit finishedPrivileged(m_gotPrivilegedResults); });
     connect(linkFileProcess, &ExternalLinkFileProcess::finished, linkFileProcess, &QObject::deleteLater);
 
     linkFileProcess->start();
+}
+
+bool create_link::runPrivilegedAndWait(const QString& offset)
+{
+    QEventLoop loop;
+    bool gotResults = false;
+
+    connect(this, &create_link::finishedPrivileged, &loop, [&gotResults, &loop](bool results) {
+        if (!results) {
+            qDebug() << "Privileged run exited without results!";
+        }
+        gotResults = results;
+        loop.quit();
+    });
+    runPrivileged(offset);
+
+    loop.exec();  // wait for the finished signal
+
+    bool thereWereErrors =
+        std::any_of(m_path_results.cbegin(), m_path_results.cend(), [](const LinkResult& result) { return result.err_value != 0; });
+    if (thereWereErrors) {
+        qDebug() << "errors encountered while trying to link files";
+    }
+    return gotResults && !thereWereErrors;
 }
 
 void ExternalLinkFileProcess::runLinkFile()
@@ -887,7 +956,7 @@ QString RemoveInvalidPathChars(QString string, QChar replaceWith)
     return removeChars(std::move(string), replaceWith);
 }
 
-QString DirNameFromString(QString string, QString inDir)
+QString DirNameFromString(const QString& string, const QStringList& inDirs)
 {
     int num = 0;
     QString baseName = RemoveInvalidFilenameChars(string, '-');
@@ -903,7 +972,7 @@ QString DirNameFromString(QString string, QString inDir)
         if (num > 9000)
             return "";
         num++;
-    } while (QFileInfo(PathCombine(inDir, dirName)).exists());
+    } while (std::any_of(inDirs.cbegin(), inDirs.cend(), [&dirName](const QString& dir) { return QFileInfo(PathCombine(dir, dirName)).exists(); }));
     return dirName;
 }
 

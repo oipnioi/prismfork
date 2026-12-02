@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "FlameAPI.h"
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include "BuildConfig.h"
@@ -221,12 +222,19 @@ QList<ModPlatform::Category> FlameAPI::loadModCategories(const QByteArray& respo
 std::optional<ModPlatform::IndexedVersion> FlameAPI::getLatestVersion(QList<ModPlatform::IndexedVersion> versions,
                                                                       QList<ModPlatform::ModLoaderType> instanceLoaders,
                                                                       ModPlatform::ModLoaderTypes modLoaders,
-                                                                      bool checkLoaders)
+                                                                      bool checkLoaders,
+                                                                      std::vector<ModPlatform::IndexedVersionType> releaseTypes)
 {
     static const auto noLoader = ModPlatform::ModLoaderType(0);
+    auto matchesReleaseType = [&releaseTypes](const ModPlatform::IndexedVersion& v) {
+        return releaseTypes.empty() || std::find(releaseTypes.cbegin(), releaseTypes.cend(), v.version_type) != releaseTypes.cend();
+    };
     if (!checkLoaders) {
         std::optional<ModPlatform::IndexedVersion> ver;
         for (auto file_tmp : versions) {
+            if (!matchesReleaseType(file_tmp)) {
+                continue;
+            }
             if (!ver.has_value() || file_tmp.date > ver->date) {
                 ver = file_tmp;
             }
@@ -245,6 +253,9 @@ std::optional<ModPlatform::IndexedVersion> FlameAPI::getLatestVersion(QList<ModP
         }
     };
     for (auto file_tmp : versions) {
+        if (!matchesReleaseType(file_tmp)) {
+            continue;
+        }
         auto loaders = ModPlatform::modLoaderTypesToList(file_tmp.loaders);
         if (loaders.isEmpty()) {
             checkVersion(file_tmp, noLoader);

@@ -80,6 +80,7 @@ enum class SortType {
     RELEASE_TYPE,
     REQUIRES,
     REQUIRED_BY,
+    FILENAME,
 };
 
 enum class EnableAction { ENABLE, DISABLE, TOGGLE };
@@ -121,7 +122,9 @@ class Resource : public QObject {
     auto metadata() -> std::shared_ptr<Metadata::ModStruct> { return m_metadata; }
     auto metadata() const -> std::shared_ptr<const Metadata::ModStruct> { return m_metadata; }
     auto provider() const -> QString;
+    virtual auto version() const -> QString;
     virtual auto homepage() const -> QString;
+    bool lockUpdate() const;
 
     void setStatus(ResourceStatus status) { m_status = status; }
     void setMetadata(std::shared_ptr<Metadata::ModStruct>&& metadata);

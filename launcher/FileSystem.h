@@ -116,6 +116,11 @@ class copy : public QObject {
         m_followSymlinks = follow;
         return *this;
     }
+    copy& copyDirectories(const bool copyDirectories)
+    {
+        m_copyDirectories = copyDirectories;
+        return *this;
+    }
     copy& matcher(Filter filter)
     {
         m_matcher = std::move(filter);
@@ -147,13 +152,15 @@ class copy : public QObject {
     bool operator()(const QString& offset, bool dryRun = false);
 
    private:
+    bool m_copyDirectories = false;
     bool m_followSymlinks = true;
+    QList<LinkPair> m_symlinksToCopy;
     Filter m_matcher = nullptr;
     bool m_whitelist = false;
     bool m_overwrite = false;
     QDir m_src;
     QDir m_dst;
-    qsizetype m_copied;
+    qsizetype m_copied = 0;
     QStringList m_failedPaths;
 };
 
@@ -246,6 +253,8 @@ class create_link : public QObject {
     void runPrivileged() { runPrivileged(QString()); }
     void runPrivileged(const QString& offset);
 
+    bool runPrivilegedAndWait(const QString& offset = QString());
+
     QList<LinkResult> getResults() { return m_path_results; }
 
    signals:
@@ -275,6 +284,7 @@ class create_link : public QObject {
     int m_linked;
     bool m_debug = false;
     std::error_code m_os_err;
+    bool m_gotPrivilegedResults = false;
 
     QLocalServer m_linkServer;
 };
@@ -355,7 +365,11 @@ QString RemoveInvalidFilenameChars(QString string, QChar replaceWith = '-');
 
 QString RemoveInvalidPathChars(QString string, QChar replaceWith = '-');
 
-QString DirNameFromString(QString string, QString inDir = ".");
+QString DirNameFromString(const QString& string, const QStringList& inDirs = { "." });
+inline QString DirNameFromString(const QString& string, const QString& inDir)
+{
+    return DirNameFromString(string, QStringList{ inDir });
+}
 
 /// Checks if the a given Path contains "!"
 bool checkProblemticPathJava(QDir folder);

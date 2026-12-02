@@ -43,8 +43,15 @@ class InstanceTask : public Task, public InstanceName {
 
     void setIcon(const QString& icon) { m_instIcon = icon; }
 
+    void setCopyTemplateDir(bool copyTemplateDir) { m_copyTemplateDir = copyTemplateDir; }
+    bool shouldCopyTemplateDir() const { return m_copyTemplateDir; }
+    virtual bool supportsTemplateDir() const { return true; }
+
     void setGroup(const QString& group) { m_instGroup = group; }
     QString group() const { return m_instGroup; }
+
+    void setTargetDir(const QString& dir) { m_targetDir = dir; }
+    QString targetDir() const { return m_targetDir; }
 
     bool shouldConfirmUpdate() const { return m_confirm_update; }
     void setConfirmUpdate(bool confirm) { m_confirm_update = confirm; }
@@ -62,13 +69,15 @@ class InstanceTask : public Task, public InstanceName {
     }
 
    protected: /* data */
-    SettingsObject* m_globalSettings;
+    SettingsObject* m_globalSettings{};
     QString m_instIcon;
     QString m_instGroup;
+    QString m_targetDir;
     QString m_stagingPath;
 
     bool m_override_existing = false;
     bool m_confirm_update = true;
+    bool m_copyTemplateDir = false;
 
     QString m_original_instance_id;
 };

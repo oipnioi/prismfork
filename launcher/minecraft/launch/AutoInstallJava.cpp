@@ -68,6 +68,21 @@ void AutoInstallJava::executeTask()
         return;
     }
     auto packProfile = m_instance->getPackProfile();
+    // java installations the user pinned to a specific major in the global settings win over
+    // both the detected installations and the Mojang downloads
+    for (int major : packProfile->getProfile()->getCompatibleJavaMajors()) {
+        auto pinned = JavaUtils::getPinnedPath(major);
+        if (pinned.isEmpty()) {
+            continue;
+        }
+        auto resolved = FS::ResolveExecutable(pinned);
+        if (resolved.isNull()) {
+            emit logLine(tr("The Java %1 path pinned in the settings does not exist: %2").arg(major).arg(pinned), MessageLevel::Warning);
+            continue;
+        }
+        setJavaPath(resolved);
+        return;
+    }
     if (!APPLICATION->settings()->get("AutomaticJavaDownload").toBool()) {
         auto javas = APPLICATION->javalist();
         m_current_task = javas->getLoadTask();

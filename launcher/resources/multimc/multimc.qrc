@@ -125,6 +125,16 @@
 
         <!-- Yellow status. Whatever that means... Our own. -->
         <file>16x16/status-yellow.png</file>
+        <file>16x16/status-locked.png</file>
+        <file>22x22/status-locked.png</file>
+        <file>32x32/status-locked.png</file>
+        <file>scalable/status-locked.svg</file>
+        <file>16x16/status-linked.png</file>
+        <file>22x22/status-linked.png</file>
+        <file>32x32/status-linked.png</file>
+        <file>48x48/status-linked.png</file>
+        <file>64x64/status-linked.png</file>
+        <file>scalable/status-linked.svg</file>
         <file>24x24/status-yellow.png</file>
         <file>22x22/status-yellow.png</file>
         <file>32x32/status-yellow.png</file>

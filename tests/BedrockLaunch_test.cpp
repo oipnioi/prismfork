@@ -21,6 +21,7 @@ void registerBaseGlobalSettings(INISettingsObject& global)
 {
     global.registerSetting("ShowGameTime", true);
     global.registerSetting("RecordGameTime", true);
+    global.registerSetting("PreLoadCommand", QString());
     global.registerSetting("PreLaunchCommand", QString());
     global.registerSetting("WrapperCommand", QString());
     global.registerSetting("PostExitCommand", QString());

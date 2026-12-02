@@ -26,8 +26,11 @@
 #include <windows.h>
 #endif
 
-LocalResourceUpdateTask::LocalResourceUpdateTask(QDir index_dir, ModPlatform::IndexedPack& project, ModPlatform::IndexedVersion& version)
-    : m_index_dir(index_dir), m_project(project), m_version(version)
+LocalResourceUpdateTask::LocalResourceUpdateTask(QDir index_dir,
+                                                 ModPlatform::IndexedPack& project,
+                                                 ModPlatform::IndexedVersion& version,
+                                                 bool lockUpdate)
+    : m_index_dir(index_dir), m_project(project), m_version(version), m_lockUpdate(lockUpdate)
 {
     // Ensure a '.index' folder exists in the mods folder, and create it if it does not
     if (!FS::ensureFolderPathExists(index_dir.path())) {
@@ -50,15 +53,18 @@ void LocalResourceUpdateTask::executeTask()
 {
     setStatus(tr("Updating index for resource:\n%1").arg(m_project.name));
 
+    bool lockUpdate = m_lockUpdate;
     auto old_metadata = Metadata::get(m_index_dir, m_project.addonId);
     if (old_metadata.isValid()) {
         emit hasOldResource(old_metadata.name, old_metadata.filename);
         if (m_project.slug.isEmpty())
             m_project.slug = old_metadata.slug;
+        lockUpdate = lockUpdate || old_metadata.lockUpdate;
     }
 
     auto pw_mod = Metadata::create(m_index_dir, m_project, m_version);
     if (pw_mod.isValid()) {
+        pw_mod.lockUpdate = lockUpdate;
         Metadata::update(m_index_dir, pw_mod);
         emitSucceeded();
     } else {

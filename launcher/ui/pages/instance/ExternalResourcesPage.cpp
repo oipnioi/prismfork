@@ -34,6 +34,7 @@
  */
 
 #include "ExternalResourcesPage.h"
+#include "ui/MultiDecorationItemDelegate.h"
 #include "ui/dialogs/CustomMessageBox.h"
 #include "ui_ExternalResourcesPage.h"
 
@@ -61,8 +62,12 @@ ExternalResourcesPage::ExternalResourcesPage(BaseInstance* instance, ResourceFol
     m_filterModel->setSourceModel(m_model);
     m_filterModel->setFilterKeyColumn(-1);
     ui->treeView->setModel(m_filterModel);
+    ui->treeView->setItemDelegate(new MultiDecorationItemDelegate(this));
     // must come after setModel
-    ui->treeView->setResizeModes(m_model->columnResizeModes());
+    const auto& resizeModes = m_model->columnResizeModes();
+    for (int i = 0; i < resizeModes.count(); ++i) {
+        ui->treeView->header()->setSectionResizeMode(i, resizeModes[i]);
+    }
 
     ui->treeView->installEventFilter(this);
     ui->treeView->sortByColumn(1, Qt::AscendingOrder);
@@ -77,9 +82,11 @@ ExternalResourcesPage::ExternalResourcesPage(BaseInstance* instance, ResourceFol
     connect(ui->actionViewHomepage, &QAction::triggered, this, &ExternalResourcesPage::viewHomepage);
     connect(ui->actionViewConfigs, &QAction::triggered, this, &ExternalResourcesPage::viewConfigs);
     connect(ui->actionViewFolder, &QAction::triggered, this, &ExternalResourcesPage::viewFolder);
+    connect(ui->actionLockUpdates, &QAction::triggered, this, &ExternalResourcesPage::lockUpdates);
+    connect(ui->actionUnlockUpdates, &QAction::triggered, this, &ExternalResourcesPage::unlockUpdates);
 
-    connect(ui->treeView, &ModListView::customContextMenuRequested, this, &ExternalResourcesPage::ShowContextMenu);
-    connect(ui->treeView, &ModListView::activated, this, &ExternalResourcesPage::itemActivated);
+    connect(ui->treeView, &QWidget::customContextMenuRequested, this, &ExternalResourcesPage::ShowContextMenu);
+    connect(ui->treeView, &QAbstractItemView::activated, this, &ExternalResourcesPage::itemActivated);
 
     auto selection_model = ui->treeView->selectionModel();
 
@@ -104,11 +111,17 @@ ExternalResourcesPage::ExternalResourcesPage(BaseInstance* instance, ResourceFol
     connect(selection_model, &QItemSelectionModel::selectionChanged, this, [this] { updateActions(); });
     connect(m_model, &ResourceFolderModel::rowsInserted, this, [this] { updateActions(); });
     connect(m_model, &ResourceFolderModel::rowsRemoved, this, [this] { updateActions(); });
+    connect(m_model, &ResourceFolderModel::dataChanged, this, [this] { updateActions(); });
+    connect(m_model, &ResourceFolderModel::sizeHintChanged, ui->treeView->itemDelegate(),
+            [this] { ui->treeView->itemDelegate()->sizeHintChanged(QModelIndex()); });
 
     auto viewHeader = ui->treeView->header();
     viewHeader->setContextMenuPolicy(Qt::CustomContextMenu);
 
     connect(viewHeader, &QHeaderView::customContextMenuRequested, this, &ExternalResourcesPage::ShowHeaderContextMenu);
+
+    // always use the smallest possible size to avoid wasted space
+    ui->treeView->header()->resizeSection(0, 0);
 
     m_model->loadColumns(ui->treeView);
     connect(ui->treeView->header(), &QHeaderView::sectionResized, this, [this] { m_model->saveColumns(ui->treeView); });
@@ -194,6 +207,15 @@ bool ExternalResourcesPage::listFilter(QKeyEvent* keyEvent)
             break;
     }
     return QWidget::eventFilter(ui->treeView, keyEvent);
+}
+
+bool ExternalResourcesPage::event(QEvent* ev)
+{
+    if (ev->type() == QEvent::StyleChange) {
+        // NOTE: style can change minimum size
+        ui->treeView->header()->resizeSection(0, 0);
+    }
+    return QMainWindow::event(ev);
 }
 
 bool ExternalResourcesPage::eventFilter(QObject* obj, QEvent* ev)
@@ -316,8 +338,17 @@ void ExternalResourcesPage::updateActions()
     const bool hasSelection = ui->treeView->selectionModel()->hasSelection();
     const QModelIndexList selection = m_filterModel->mapSelectionToSource(ui->treeView->selectionModel()->selection()).indexes();
     const QList<Resource*> selectedResources = m_model->selectedResources(selection);
+    const bool hasUpdatesUnlocked =
+        hasSelection && std::any_of(selectedResources.cbegin(), selectedResources.cend(),
+                                    [](Resource* resource) { return resource->metadata() && !resource->lockUpdate(); });
+    const bool hasUpdatesLocked =
+        hasSelection && std::any_of(selectedResources.cbegin(), selectedResources.cend(),
+                                    [](Resource* resource) { return resource->metadata() && resource->lockUpdate(); });
+    const bool allSelectedUpdatesLocked =
+        hasSelection && std::all_of(selectedResources.cbegin(), selectedResources.cend(),
+                                    [](Resource* resource) { return resource->lockUpdate(); });
 
-    ui->actionUpdateItem->setEnabled(!m_model->empty());
+    ui->actionUpdateItem->setEnabled(!m_model->empty() && !allSelectedUpdatesLocked);
     ui->actionResetItemMetadata->setEnabled(hasSelection);
 
     ui->actionChangeVersion->setEnabled(selectedResources.size() == 1 && selectedResources[0]->metadata() != nullptr);
@@ -328,6 +359,8 @@ void ExternalResourcesPage::updateActions()
 
     ui->actionViewHomepage->setEnabled(hasSelection && std::any_of(selectedResources.begin(), selectedResources.end(),
                                                                    [](Resource* resource) { return !resource->homepage().isEmpty(); }));
+    ui->actionLockUpdates->setEnabled(hasUpdatesUnlocked);
+    ui->actionUnlockUpdates->setEnabled(hasUpdatesLocked);
     ui->actionExportMetadata->setEnabled(!m_model->empty());
 }
 
@@ -341,10 +374,33 @@ void ExternalResourcesPage::updateFrame(const QModelIndex& current, [[maybe_unus
 
 QString ExternalResourcesPage::extraHeaderInfoString()
 {
+    auto all = m_model->allResources();
+    auto enabledCount = std::count_if(all.cbegin(), all.cend(), [](Resource* res) { return res->enabled(); });
+    auto installedCount = m_model->size();
+
     if (ui && ui->treeView && ui->treeView->selectionModel()) {
         auto selection = m_filterModel->mapSelectionToSource(ui->treeView->selectionModel()->selection()).indexes();
         if (auto count = std::count_if(selection.cbegin(), selection.cend(), [](auto v) { return v.column() == 0; }); count != 0)
-            return tr(" (%1 installed, %2 selected)").arg(m_model->size()).arg(count);
+            return tr(" (%1 installed, %2 enabled, %3 selected)").arg(installedCount).arg(enabledCount).arg(count);
     }
-    return tr(" (%1 installed)").arg(m_model->size());
+
+    if (enabledCount != 0) {
+        return tr(" (%1 installed, %2 enabled)").arg(installedCount).arg(enabledCount);
+    }
+
+    return tr(" (%1 installed)").arg(installedCount);
+}
+
+void ExternalResourcesPage::lockUpdates()
+{
+    auto selection = m_filterModel->mapSelectionToSource(ui->treeView->selectionModel()->selection());
+    m_model->setUpdateLock(selection.indexes(), EnableAction::ENABLE);
+    updateActions();
+}
+
+void ExternalResourcesPage::unlockUpdates()
+{
+    auto selection = m_filterModel->mapSelectionToSource(ui->treeView->selectionModel()->selection());
+    m_model->setUpdateLock(selection.indexes(), EnableAction::DISABLE);
+    updateActions();
 }

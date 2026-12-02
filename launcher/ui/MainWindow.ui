@@ -190,6 +190,7 @@
     <addaction name="actionViewLauncherRootFolder"/>
     <addaction name="separator"/>
     <addaction name="actionViewInstanceFolder"/>
+    <addaction name="actionViewTemplateFolder"/>
     <addaction name="actionViewCentralModsFolder"/>
     <addaction name="actionViewSkinsFolder"/>
     <addaction name="actionViewJavaFolder"/>
@@ -320,6 +321,14 @@
    </property>
    <property name="menuRole">
     <enum>QAction::PreferencesRole</enum>
+   </property>
+  </action>
+  <action name="actionManageSkins">
+   <property name="icon">
+    <iconset theme="settings"/>
+   </property>
+   <property name="text">
+    <string>Manage &amp;Skins...</string>
    </property>
   </action>
   <action name="actionManageAccounts">
@@ -769,6 +778,17 @@
    </property>
    <property name="toolTip">
     <string>Open the Java folder in a file browser. Only available if the built-in Java downloader is used.</string>
+   </property>
+  </action>
+  <action name="actionViewTemplateFolder">
+   <property name="icon">
+    <iconset theme="viewfolder"/>
+   </property>
+   <property name="text">
+    <string>Instance &amp;Template</string>
+   </property>
+   <property name="toolTip">
+    <string>Open the template folder in a file browser.</string>
    </property>
   </action>
  </widget>

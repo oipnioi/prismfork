@@ -229,6 +229,7 @@ void V1::updateModIndex(const QDir& index_dir, Mod& mod)
                                 { "x-prismlauncher-release-type", mod.releaseType.toString().toStdString() },
                                 { "x-prismlauncher-version-number", mod.version_number.toStdString() },
                                 { "x-prismlauncher-dependencies", deps },
+                                { "x-prismlauncher-lock-update", mod.lockUpdate },
                                 { "download",
                                   toml::table{
                                       { "mode", mod.mode.toStdString() },
@@ -323,6 +324,7 @@ auto V1::getIndexForMod(const QDir& index_dir, QString slug) -> Mod
         }
     }
     mod.version_number = table["x-prismlauncher-version-number"].value_or("");
+    mod.lockUpdate = table["x-prismlauncher-lock-update"].value_or(false);
 
     {  // [download] info
         auto download_table = table["download"].as_table();

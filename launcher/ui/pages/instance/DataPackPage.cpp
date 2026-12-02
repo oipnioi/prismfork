@@ -52,6 +52,8 @@ DataPackPage::DataPackPage(BaseInstance* instance, DataPackFolderModel* model, Q
     ui->actionChangeVersion->setToolTip(tr("Change a data pack's version."));
     connect(ui->actionChangeVersion, &QAction::triggered, this, &DataPackPage::changeDataPackVersion);
     ui->actionsToolbar->insertActionAfter(ui->actionUpdateItem, ui->actionChangeVersion);
+    ui->actionsToolbar->insertActionAfter(ui->actionChangeVersion, ui->actionLockUpdates);
+    ui->actionsToolbar->insertActionAfter(ui->actionLockUpdates, ui->actionUnlockUpdates);
 }
 
 void DataPackPage::updateFrame(const QModelIndex& current, [[maybe_unused]] const QModelIndex& previous)

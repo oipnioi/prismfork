@@ -36,6 +36,7 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QHash>
 #include <QList>
 #include <QObject>
 #include <QPair>
@@ -69,11 +70,19 @@ struct TrashHistoryItem {
     QList<TrashShortcutItem> shortcuts;
 };
 
+struct GroupData {
+    QString iconKey = "";
+    int refs = 0;
+};
+
 class InstanceList : public QAbstractListModel {
     Q_OBJECT
 
    public:
-    explicit InstanceList(SettingsObject* settings, const QString& instDir, QObject* parent = 0);
+    explicit InstanceList(SettingsObject* settings, const QStringList& instDirs, QObject* parent = nullptr);
+    explicit InstanceList(SettingsObject* settings, const QString& instDir, QObject* parent = nullptr)
+        : InstanceList(settings, QStringList{ instDir }, parent)
+    {}
     virtual ~InstanceList();
 
    public:
@@ -114,6 +123,9 @@ class InstanceList : public QAbstractListModel {
     GroupId getInstanceGroup(const InstanceId& id) const;
     void setInstanceGroup(const InstanceId& id, GroupId name);
 
+    QString getGroupIconKey(const GroupId& groupName) const;
+    void setGroupIconKey(const GroupId& groupName, const QString& iconKey);
+
     void deleteGroup(const GroupId& name);
     void renameGroup(const GroupId& src, const GroupId& dst);
     bool trashInstance(const InstanceId& id);
@@ -128,7 +140,7 @@ class InstanceList : public QAbstractListModel {
      * Create a new empty staging area for instance creation and @return a path/key top commit it later.
      * Used by instance manipulation tasks.
      */
-    QString getStagedInstancePath();
+    QString getStagedInstancePath(const QString& targetDir = {});
 
     /**
      * Commit the staging area given by @keyPath to the provider - used when creation succeeds.
@@ -158,6 +170,9 @@ class InstanceList : public QAbstractListModel {
     QMimeData* mimeData(const QModelIndexList& indexes) const override;
 
     QStringList getLinkedInstancesById(const QString& id) const;
+
+    QString primaryDir() const { return m_instDirs.isEmpty() ? QString() : m_instDirs.first(); }
+    const QStringList& instanceDirs() const { return m_instDirs; }
 
    signals:
     void dataIsInvalid();
@@ -193,11 +208,13 @@ class InstanceList : public QAbstractListModel {
     int totalPlayTime = 0;
     bool m_dirty = false;
     std::vector<std::unique_ptr<BaseInstance>> m_instances;
-    // id -> refs
-    QMap<QString, int> m_groupNameCache;
+    // id -> refs/icon
+    QMap<QString, GroupData> m_groupDataCache;
 
     SettingsObject* m_globalSettings;
-    QString m_instDir;
+    QStringList m_instDirs;
+    QHash<InstanceId, QString> m_instanceRootDirMap;
+    QString rootDirOf(const InstanceId& id) const;
     QFileSystemWatcher* m_watcher;
     // FIXME: this is so inefficient that looking at it is almost painful.
     QSet<QString> m_collapsedGroups;

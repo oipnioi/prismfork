@@ -37,6 +37,10 @@
 #include "BuildConfig.h"
 #include "NewInstanceDialog.h"
 #include "Application.h"
+#include "Json.h"
+#ifdef Q_OS_WIN
+#include "StringUtils.h"
+#endif
 #include "ui/pages/modplatform/ModpackProviderBasePage.h"
 #include "ui/pages/modplatform/import_ftb/ImportFTBPage.h"
 #include "ui_NewInstanceDialog.h"
@@ -49,13 +53,20 @@
 #include "IconPickerDialog.h"
 #include "ProgressDialog.h"
 #include "VersionSelectDialog.h"
+#include "ui/dialogs/CustomMessageBox.h"
 
+#include <QCheckBox>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QDirListing>
+#include <QEvent>
 #include <QFileDialog>
 #include <QLayout>
 #include <QPushButton>
 #include <QScreen>
+#include <QTimer>
 #include <QValidator>
+#include <filesystem>
 #include <utility>
 
 #include "ui/pages/modplatform/BedrockPage.h"
@@ -77,6 +88,14 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
 {
     ui->setupUi(this);
     setWindowTitle(dialogTitle());
+
+    ui->instNameTextBox->installEventFilter(this);
+
+    refreshInstDirBox();
+
+    auto lastUsedDir = APPLICATION->settings()->get("LastUsedInstDirForNewInstance").toString();
+    int lastUsedIdx = ui->instDirBox->findData(lastUsedDir);
+    ui->instDirBox->setCurrentIndex(lastUsedIdx >= 0 ? lastUsedIdx : 0);
 
     InstIconKey = "default";
     ui->iconButton->setIcon(APPLICATION->icons()->getIcon(InstIconKey));
@@ -102,7 +121,42 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
     m_container->layout()->setContentsMargins(0, 0, 0, 0);
     ui->verticalLayout->insertWidget(2, m_container);
 
-    m_container->addButtons(m_buttons);
+    m_copyTemplateDirCheckbox = new QCheckBox(this);
+    m_copyTemplateDirCheckbox->setText(tr("Use instance template"));
+
+    QString templateDir = APPLICATION->settings()->get("TemplateDir").toString();
+    if (templateDir.isEmpty() || !QDir(templateDir).exists()) {
+        m_copyTemplateDirCheckbox->setChecked(false);
+        m_copyTemplateDirCheckbox->setEnabled(false);
+        m_copyTemplateDirCheckbox->setToolTip(tr("Template directory does not exist."));
+    } else {
+        m_copyTemplateDirCheckbox->setChecked(true);
+        m_copyTemplateDirCheckbox->setEnabled(true);
+
+#ifdef Q_OS_WIN
+        // iterate over files in template directory to only show symlink disclaimer when symlinks are actually present
+        bool containsSymlink = false;
+        auto flags = QDirListing::IteratorFlag::Recursive | QDirListing::IteratorFlag::IncludeHidden;
+        for (const auto& entry : QDirListing(templateDir, flags)) {
+            auto path = entry.absoluteFilePath();
+            std::error_code ec;
+            if (std::filesystem::is_symlink(StringUtils::toStdString(path), ec) && !ec) {
+                containsSymlink = true;
+                break;
+            }
+        }
+        if (containsSymlink) {
+            m_copyTemplateDirCheckbox->setIcon(style()->standardIcon(QStyle::SP_VistaShield));
+            m_copyTemplateDirCheckbox->setToolTip(tr("On Windows, symbolic links may require admin permission to create."));
+        }
+#endif
+    }
+
+    auto* checkboxButtonsContainer = new QVBoxLayout();
+    checkboxButtonsContainer->addWidget(m_copyTemplateDirCheckbox);
+    checkboxButtonsContainer->setAlignment(m_copyTemplateDirCheckbox, Qt::AlignRight);
+    checkboxButtonsContainer->addWidget(m_buttons);
+    m_container->addButtons(checkboxButtonsContainer);
     connect(m_container, &PageContainer::selectedPageChanged, this, [this](BasePage* previous, BasePage* selected) {
         m_buttons->button(QDialogButtonBox::Ok)->setEnabled(creationTask && !instName().isEmpty());
     });
@@ -130,9 +184,19 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
 
     if (!url.isEmpty()) {
         QUrl actualUrl(url);
-        m_container->selectPage("import");
-        importPage->setUrl(url);
-        importPage->setExtraInfo(extra_info);
+        const auto packId = extra_info.value("pack_id");
+        if (actualUrl.scheme().compare("modrinth", Qt::CaseInsensitive) == 0 && !packId.isEmpty()) {
+            auto* page = dynamic_cast<ModrinthPage*>(m_container->getPage("modrinth"));
+            if (page) {
+                m_searchTerm = "#" + packId;
+                page->setSearchTerm(m_searchTerm);
+                m_container->selectPage(page->id());
+            }
+        } else {
+            m_container->selectPage("import");
+            importPage->setUrl(url);
+            importPage->setExtraInfo(extra_info);
+        }
     }
 
     updateDialogState();
@@ -160,6 +224,17 @@ void NewInstanceDialog::reject()
 
 void NewInstanceDialog::accept()
 {
+    auto chosenDir = instDir();
+    if (!QDir(chosenDir).exists()) {
+        CustomMessageBox::selectable(
+            this, tr("Directory unavailable"),
+            tr("The instance directory \"%1\" is no longer accessible. Please choose another location.").arg(chosenDir),
+            QMessageBox::Warning)
+            ->exec();
+        refreshInstDirBox();
+        return;
+    }
+
     APPLICATION->settings()->set("NewInstanceGeometry", QString::fromUtf8(saveGeometry().toBase64()));
     importIconNow();
 
@@ -200,11 +275,44 @@ NewInstanceDialog::~NewInstanceDialog()
     delete ui;
 }
 
+void NewInstanceDialog::refreshInstDirBox()
+{
+    QString previouslySelected = ui->instDirBox->currentData().toString();
+    ui->instDirBox->clear();
+
+    auto addAccessibleDir = [this](const QString& dir, const QString& label) {
+        if (dir.isEmpty())
+            return;
+        QString canonical = QDir(dir).canonicalPath();
+        if (canonical.isEmpty())
+            return;
+        ui->instDirBox->addItem(label.isEmpty() ? canonical : label, canonical);
+    };
+
+    auto instDir = APPLICATION->settings()->get("InstanceDir").toString();
+    addAccessibleDir(instDir, tr("Default (%1)").arg(instDir));
+    const auto instDirs = Json::toStringList(APPLICATION->settings()->get("AdditionalInstanceDirs").toString());
+    for (const auto& dir : instDirs) {
+        addAccessibleDir(dir, {});
+    }
+
+    int idx = ui->instDirBox->findData(previouslySelected);
+    ui->instDirBox->setCurrentIndex(idx >= 0 ? idx : 0);
+}
+
 void NewInstanceDialog::setSuggestedPack(const QString& name, InstanceTask* task)
 {
     creationTask.reset(task);
 
-    ui->instNameTextBox->setPlaceholderText(name);
+    m_suggestedName = name;
+
+    if (!m_nameFieldEditedByUser) {
+        ui->instNameTextBox->blockSignals(true);
+        ui->instNameTextBox->setText(name);
+        updateDialogState();
+        ui->instNameTextBox->blockSignals(false);
+        m_nameFieldSelectedOnce = false;
+    }
     importVersion.clear();
 
     if (!task) {
@@ -220,7 +328,15 @@ void NewInstanceDialog::setSuggestedPack(const QString& name, QString version, I
 {
     creationTask.reset(task);
 
-    ui->instNameTextBox->setPlaceholderText(name);
+    m_suggestedName = name;
+
+    if (!m_nameFieldEditedByUser) {
+        ui->instNameTextBox->blockSignals(true);
+        ui->instNameTextBox->setText(name);
+        updateDialogState();
+        ui->instNameTextBox->blockSignals(false);
+        m_nameFieldSelectedOnce = false;
+    }
     importVersion = std::move(version);
 
     if (!task) {
@@ -259,12 +375,14 @@ InstanceTask* NewInstanceDialog::extractTask()
 {
     InstanceTask* extracted = creationTask.release();
 
-    InstanceName inst_name(ui->instNameTextBox->placeholderText().trimmed(), importVersion);
+    InstanceName inst_name(m_suggestedName.trimmed(), importVersion);
     inst_name.setName(ui->instNameTextBox->text().trimmed());
     extracted->setName(inst_name);
 
     extracted->setGroup(instGroup());
     extracted->setIcon(iconKey());
+    extracted->setTargetDir(instDir());
+    extracted->setCopyTemplateDir(copyTemplateDir());
     return extracted;
 }
 
@@ -283,11 +401,16 @@ QString NewInstanceDialog::instName() const
     if (result.size()) {
         return result;
     }
-    result = ui->instNameTextBox->placeholderText().trimmed();
+    result = m_suggestedName.trimmed();
     if (result.size()) {
         return result;
     }
     return QString();
+}
+
+bool NewInstanceDialog::copyTemplateDir() const
+{
+    return m_copyTemplateDirCheckbox->isChecked();
 }
 
 QString NewInstanceDialog::instGroup() const
@@ -297,6 +420,10 @@ QString NewInstanceDialog::instGroup() const
 QString NewInstanceDialog::iconKey() const
 {
     return InstIconKey;
+}
+QString NewInstanceDialog::instDir() const
+{
+    return ui->instDirBox->currentData().toString();
 }
 
 void NewInstanceDialog::on_iconButton_clicked()
@@ -314,6 +441,7 @@ void NewInstanceDialog::on_iconButton_clicked()
 
 void NewInstanceDialog::on_instNameTextBox_textChanged([[maybe_unused]] const QString& arg1)
 {
+    m_nameFieldEditedByUser = true;
     updateDialogState();
 }
 
@@ -325,6 +453,15 @@ void NewInstanceDialog::importIconNow()
         importIcon = false;
     }
     APPLICATION->settings()->set("NewInstanceGeometry", QString::fromUtf8(saveGeometry().toBase64()));
+}
+
+bool NewInstanceDialog::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == ui->instNameTextBox && event->type() == QEvent::FocusIn && !m_nameFieldSelectedOnce) {
+        m_nameFieldSelectedOnce = true;
+        QTimer::singleShot(0, ui->instNameTextBox, &QLineEdit::selectAll);
+    }
+    return QDialog::eventFilter(watched, event);
 }
 
 void NewInstanceDialog::selectedPageChanged(BasePage* previous, BasePage* selected)

@@ -123,6 +123,7 @@ class BaseInstance : public QObject {
     bool isRunning() const;
     int64_t totalTimePlayed() const;
     int64_t lastTimePlayed() const;
+    bool countTimePlayed() const;
     void resetTimePlayed();
 
     /// get the type of this instance
@@ -157,6 +158,7 @@ class BaseInstance : public QObject {
     QString notes() const;
     void setNotes(QString val);
 
+    QString getPreLoadCommand();
     QString getPreLaunchCommand();
     QString getPostExitCommand();
     QString getWrapperCommand();

@@ -74,6 +74,8 @@ ShaderPackPage::ShaderPackPage(MinecraftInstance* instance, ShaderPackFolderMode
     ui->actionChangeVersion->setToolTip(tr("Change a shader pack's version."));
     connect(ui->actionChangeVersion, &QAction::triggered, this, &ShaderPackPage::changeShaderPackVersion);
     ui->actionsToolbar->insertActionAfter(ui->actionUpdateItem, ui->actionChangeVersion);
+    ui->actionsToolbar->insertActionAfter(ui->actionChangeVersion, ui->actionLockUpdates);
+    ui->actionsToolbar->insertActionAfter(ui->actionLockUpdates, ui->actionUnlockUpdates);
 }
 
 void ShaderPackPage::downloadShaderPack()

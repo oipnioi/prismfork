@@ -65,11 +65,13 @@ class ModFilterWidget : public QTabWidget {
         bool hideInstalled;
         QStringList categoryIds;
         bool openSource;
+        std::vector<ModPlatform::DisclosureType> excludeDisclosureTypes;
 
         bool operator==(const Filter& other) const
         {
             return hideInstalled == other.hideInstalled && side == other.side && loaders == other.loaders && versions == other.versions &&
-                   releases == other.releases && categoryIds == other.categoryIds && openSource == other.openSource;
+                   releases == other.releases && categoryIds == other.categoryIds && openSource == other.openSource &&
+                   excludeDisclosureTypes == other.excludeDisclosureTypes;
         }
         bool operator!=(const Filter& other) const { return !(*this == other); }
 
@@ -100,6 +102,9 @@ class ModFilterWidget : public QTabWidget {
    signals:
     void filterChanged();
 
+   public:
+    void setLoaderVersionOnly(bool only);
+
    public slots:
     void setCategories(const QList<ModPlatform::Category>&);
 
@@ -118,6 +123,7 @@ class ModFilterWidget : public QTabWidget {
     void onShowAllVersionsChanged();
     void onOpenSourceFilterChanged();
     void onReleaseFilterChanged();
+    void onDisclosureFilterChanged();
     void onShowMoreClicked();
 
    private:

@@ -37,6 +37,7 @@ class ExternalResourcesPage : public QMainWindow, public BasePage {
     void retranslate() override;
 
    protected:
+    bool event(QEvent* ev) override;
     bool eventFilter(QObject* obj, QEvent* ev) override;
     bool listFilter(QKeyEvent* ev);
     QMenu* createPopupMenu() override;
@@ -63,6 +64,9 @@ class ExternalResourcesPage : public QMainWindow, public BasePage {
 
     void ShowContextMenu(const QPoint& pos);
     void ShowHeaderContextMenu(const QPoint& pos);
+
+    void lockUpdates();
+    void unlockUpdates();
 
    protected:
     BaseInstance* m_instance = nullptr;

@@ -61,7 +61,6 @@ class ModFolderModel : public ResourceFolderModel {
    public:
     enum Columns {
         ActiveColumn = 0,
-        ImageColumn,
         NameColumn,
         VersionColumn,
         DateColumn,
@@ -73,6 +72,7 @@ class ModFolderModel : public ResourceFolderModel {
         ReleaseTypeColumn,
         RequiresColumn,
         RequiredByColumn,
+        FileNameColumn,
         NUM_COLUMNS
     };
     ModFolderModel(const QDir& dir, BaseInstance* instance, bool is_indexed, bool create_dir, QObject* parent = nullptr);
@@ -80,6 +80,8 @@ class ModFolderModel : public ResourceFolderModel {
     virtual QString id() const override { return "mods"; }
 
     QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override;
+    QList<MultiDecorationItemDelegate::Icon> icons(int row) const override;
+    bool supportsImage() const override { return true; }
 
     QVariant headerData(int section, Qt::Orientation orientation, int role = Qt::DisplayRole) const override;
     int columnCount(const QModelIndex& parent) const override;
@@ -97,8 +99,8 @@ class ModFolderModel : public ResourceFolderModel {
     RESOURCE_HELPERS(Mod)
 
    public:
-    QStringList requiresList(QString id);
-    QStringList requiredByList(QString id);
+    QStringList requiresList(const QString& id) const;
+    QStringList requiredByList(const QString& id) const;
 
    private slots:
     void onParseSucceeded(int ticket, QString resource_id) override;

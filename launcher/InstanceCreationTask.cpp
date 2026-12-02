@@ -3,8 +3,10 @@
 #include <QDebug>
 #include <QFile>
 
+#include "Application.h"
 #include "InstanceTask.h"
 #include "minecraft/MinecraftLoadAndCheck.h"
+#include "settings/SettingsObject.h"
 #include "tasks/SequentialTask.h"
 
 bool InstanceCreationTask::abort()
@@ -81,6 +83,10 @@ void InstanceCreationTask::executeTask()
     }
 
     if (!m_abort) {
+        if (!APPLICATION->settings()->get("DownloadGameFilesDuringInstanceCreation").toBool()) {
+            emitSucceeded();
+            return;
+        }
         setAbortable(true);
         setAbortButtonText(tr("Skip"));
         qDebug() << "Downloading game files";

@@ -11,6 +11,7 @@
 #include "ui_ManagedPackPage.h"
 
 #include <QFileDialog>
+#include <QInputDialog>
 #include <QListView>
 #include <QProxyStyle>
 #include <QStyleFactory>
@@ -129,6 +130,7 @@ ManagedPackPage::ManagedPackPage(BaseInstance* inst, InstanceWindow* instance_wi
     });
 
     connect(ui->urlLine, &QLineEdit::textChanged, this, [this](QString text) { m_inst->settings()->set("ManagedPackURL", text.trimmed()); });
+    connect(ui->updateFromUrlButton, &QPushButton::clicked, this, &ManagedPackPage::updateFromUrl);
 }
 
 ManagedPackPage::~ManagedPackPage()
@@ -144,6 +146,8 @@ void ManagedPackPage::openedImpl()
         ui->packOrigin->hide();
         ui->packOriginLabel->hide();
         ui->versionsComboBox->hide();
+        // the URL line edit already covers this for local packs
+        ui->updateFromUrlButton->hide();
         ui->updateToVersionLabel->setText(tr("URL:"));
         ui->updateButton->setText(tr("Update Pack"));
         ui->updateButton->setDisabled(false);
@@ -498,7 +502,7 @@ void FlameManagedPackPage::update()
     }
     auto version = m_pack.versions.at(index);
 
-    updatePack(version.downloadUrl, true, version.fileId.toString());
+    updatePack(version.downloadUrl, true, version.fileId.toString(), version.version);
 }
 
 void FlameManagedPackPage::updateFromFile()
@@ -510,8 +514,49 @@ void FlameManagedPackPage::updateFromFile()
     updatePack(output, false);
 }
 
+void ManagedPackPage::updateFromUrl()
+{
+    bool ok = false;
+    auto input = QInputDialog::getText(this, tr("Update from URL"), tr("Enter the download URL of the modpack file:"), QLineEdit::Normal,
+                                       QString(), &ok)
+                     .trimmed();
+    if (!ok || input.isEmpty()) {
+        return;
+    }
+
+    auto url = QUrl::fromUserInput(input);
+    if (!url.isValid() || (url.scheme() != "http" && url.scheme() != "https")) {
+        CustomMessageBox::selectable(this, tr("Invalid URL"), tr("Please enter a valid HTTP(S) URL."), QMessageBox::Critical)->show();
+        return;
+    }
+
+    updatePack(url, false);
+}
+
 void ManagedPackPage::updatePack(const QUrl& url, bool trusted, QString versionID, QString versionName)
 {
+    QString confirmMessage;
+    if (versionName.isEmpty()) {
+        confirmMessage =
+            tr("You are about to update the modpack to a new version.\n"
+               "Irreversible changes may be made to the instance's files.\n"
+               "As such, it is strongly recommended to create a backup copy of the instance.\n\n"
+               "Are you sure?");
+    } else {
+        confirmMessage = tr("You are about to update the modpack to version \"%1\".\n"
+                            "Irreversible changes may be made to the instance's files.\n"
+                            "As such, it is strongly recommended to create a backup copy of the instance.\n\n"
+                            "Are you sure?")
+                             .arg(!versionName.isEmpty() ? versionName : versionID);
+    }
+
+    auto response = CustomMessageBox::selectable(this, tr("Confirm Update"), confirmMessage, QMessageBox::Warning,
+                                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+                        ->exec();
+    if (response != QMessageBox::Yes) {
+        return;
+    }
+
     QMap<QString, QString> extra_info;
     // NOTE: Don't use 'm_pack.id' here, since we didn't completely parse all the metadata for the pack, including this field.
     extra_info.insert("pack_id", m_inst->getManagedPackID());

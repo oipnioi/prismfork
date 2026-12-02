@@ -41,6 +41,7 @@ class BedrockInstanceCreationTask : public InstanceTask {
 
     bool canAbort() const override;
     bool abort() override;
+    bool supportsTemplateDir() const override { return false; }
 
     static QByteArray buildWindowsUpdateSoapRequest(const QString& updateId,
                                                     const QDateTime& utcNow = QDateTime::currentDateTimeUtc());

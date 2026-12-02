@@ -37,7 +37,8 @@
 #include "InstanceList.h"
 
 #include <QDebug>
-#include <QDirIterator>
+#include <QDir>
+#include <QDirListing>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -47,10 +48,13 @@
 #include <QStack>
 #include <QTimer>
 #include <QUuid>
+#include <algorithm>
 
+#include "Application.h"
 #include "BaseInstance.h"
 #include "ExponentialSeries.h"
 #include "FileSystem.h"
+#include "Json.h"
 
 #include "InstanceTask.h"
 #include "NullInstance.h"
@@ -65,22 +69,29 @@
 
 const static int GROUP_FILE_FORMAT_VERSION = 1;
 
-InstanceList::InstanceList(SettingsObject* settings, const QString& instDir, QObject* parent)
+InstanceList::InstanceList(SettingsObject* settings, const QStringList& instDirs, QObject* parent)
     : QAbstractListModel(parent), m_globalSettings(settings)
 {
     resumeWatch();
-    // Create aand normalize path
-    if (!QDir::current().exists(instDir)) {
-        QDir::current().mkpath(instDir);
-    }
-
     connect(this, &InstanceList::instancesChanged, this, &InstanceList::providerUpdated);
 
-    // NOTE: canonicalPath requires the path to exist. Do not move this above the creation block!
-    m_instDir = QDir(instDir).canonicalPath();
     m_watcher = new QFileSystemWatcher(this);
     connect(m_watcher, &QFileSystemWatcher::directoryChanged, this, &InstanceList::instanceDirContentsChanged);
-    m_watcher->addPath(m_instDir);
+
+    for (const auto& dir : instDirs) {
+        if (dir.isEmpty())
+            continue;
+        // Create and normalize path
+        if (!QDir::current().exists(dir)) {
+            QDir::current().mkpath(dir);
+        }
+        // NOTE: canonicalPath requires the path to exist. Do not move this above the creation block!
+        QString canonical = QDir(dir).canonicalPath();
+        if (!canonical.isEmpty() && !m_instDirs.contains(canonical)) {
+            m_instDirs << canonical;
+            m_watcher->addPath(canonical);
+        }
+    }
 }
 
 InstanceList::~InstanceList() {}
@@ -276,12 +287,37 @@ void InstanceList::setInstanceGroup(const InstanceId& id, GroupId name)
 
 QStringList InstanceList::getGroups()
 {
-    return m_groupNameCache.keys();
+    return m_groupDataCache.keys();
+}
+
+QString InstanceList::getGroupIconKey(const GroupId& groupName) const
+{
+    auto iter = m_groupDataCache.find(groupName);
+    if (iter != m_groupDataCache.end()) {
+        return iter.value().iconKey;
+    }
+    return {};
+}
+
+void InstanceList::setGroupIconKey(const GroupId& groupName, const QString& iconKey)
+{
+    if (groupName.isEmpty())
+        return;
+
+    bool modified = false;
+    if (m_groupDataCache[groupName].iconKey != iconKey) {
+        m_groupDataCache[groupName].iconKey = iconKey;
+        modified = true;
+    }
+
+    if (modified) {
+        saveGroupList();
+    }
 }
 
 void InstanceList::deleteGroup(const GroupId& name)
 {
-    m_groupNameCache.remove(name);
+    m_groupDataCache.remove(name);
     m_collapsedGroups.remove(name);
 
     bool removed = false;
@@ -304,7 +340,8 @@ void InstanceList::deleteGroup(const GroupId& name)
 
 void InstanceList::renameGroup(const QString& src, const QString& dst)
 {
-    m_groupNameCache.remove(src);
+    m_groupDataCache[dst].iconKey = m_groupDataCache[src].iconKey;
+    m_groupDataCache.remove(src);
     if (m_collapsedGroups.remove(src))
         m_collapsedGroups.insert(dst);
 
@@ -476,30 +513,46 @@ static QMap<InstanceId, InstanceLocator> getIdMapping(const std::vector<std::uni
 
 QList<InstanceId> InstanceList::discoverInstances()
 {
-    qInfo() << "Discovering instances in" << m_instDir;
     QList<InstanceId> out;
-    QDirIterator iter(m_instDir, QDir::Dirs | QDir::NoDot | QDir::NoDotDot | QDir::Readable | QDir::Hidden, QDirIterator::FollowSymlinks);
-    while (iter.hasNext()) {
-        QString subDir = iter.next();
-        QFileInfo dirInfo(subDir);
-        if (!QFileInfo(FS::PathCombine(subDir, "instance.cfg")).exists())
-            continue;
-        // if it is a symlink, ignore it if it goes to the instance folder
-        if (dirInfo.isSymLink()) {
-            QFileInfo targetInfo(dirInfo.symLinkTarget());
-            QFileInfo instDirInfo(m_instDir);
-            if (targetInfo.canonicalPath() == instDirInfo.canonicalFilePath()) {
-                qDebug() << "Ignoring symlink" << subDir << "that leads into the instances folder";
+    m_instanceRootDirMap.clear();
+    for (const auto& rootDir : m_instDirs) {
+        qInfo() << "Discovering instances in" << rootDir;
+        for (const auto& dirInfo :
+             QDirListing(rootDir, QDirListing::IteratorFlag::DirsOnly | QDirListing::IteratorFlag::ResolveSymlinks |
+                                      QDirListing::IteratorFlag::IncludeHidden | QDirListing::IteratorFlag::FollowDirSymlinks)) {
+            if (!QFileInfo::exists(FS::PathCombine(dirInfo.absoluteFilePath(), "instance.cfg")))
+                continue;
+            // if it is a symlink, ignore it if it goes to ANY configured instance root
+            if (dirInfo.isSymLink()) {
+                QFileInfo targetInfo(dirInfo.fileInfo().symLinkTarget());
+                QString targetCanonical = targetInfo.canonicalFilePath();
+                bool pointsIntoAnyRoot = std::any_of(m_instDirs.cbegin(), m_instDirs.cend(), [&targetCanonical](const QString& otherRoot) {
+                    return targetCanonical.startsWith(QFileInfo(otherRoot).canonicalFilePath());
+                });
+                if (pointsIntoAnyRoot) {
+                    qDebug() << "Ignoring symlink" << dirInfo.filePath() << "that leads into a configured instance root";
+                    continue;
+                }
+            }
+            auto id = dirInfo.fileName();
+            if (m_instanceRootDirMap.contains(id)) {
+                qWarning() << "Duplicate instance ID" << id << "found in" << rootDir << "- already claimed by"
+                           << m_instanceRootDirMap.value(id) << ". Skipping.";
                 continue;
             }
+            m_instanceRootDirMap[id] = rootDir;
+            out.append(id);
+            qInfo() << "Found instance ID" << id << "in" << rootDir;
         }
-        auto id = dirInfo.fileName();
-        out.append(id);
-        qInfo() << "Found instance ID" << id;
     }
     instanceSet = QSet<QString>(out.begin(), out.end());
     m_instancesProbed = true;
     return out;
+}
+
+QString InstanceList::rootDirOf(const InstanceId& id) const
+{
+    return m_instanceRootDirMap.value(id, primaryDir());
 }
 
 InstanceList::InstListError InstanceList::loadList()
@@ -568,7 +621,9 @@ void InstanceList::updateTotalPlayTime()
 {
     totalPlayTime = 0;
     for (const auto& itr : m_instances) {
-        totalPlayTime += itr->totalTimePlayed();
+        if (itr->countTimePlayed()) {
+            totalPlayTime += itr->totalTimePlayed();
+        }
     }
 }
 
@@ -670,7 +725,7 @@ std::unique_ptr<BaseInstance> InstanceList::loadInstance(const InstanceId& id)
         loadGroupList();
     }
 
-    auto instanceRoot = FS::PathCombine(m_instDir, id);
+    auto instanceRoot = FS::PathCombine(rootDirOf(id), id);
     auto instanceSettings = std::make_unique<INISettingsObject>(FS::PathCombine(instanceRoot, "instance.cfg"));
     std::unique_ptr<BaseInstance> inst;
 
@@ -701,7 +756,7 @@ void InstanceList::increaseGroupCount(const QString& group)
     if (group.isEmpty())
         return;
 
-    ++m_groupNameCache[group];
+    ++m_groupDataCache[group].refs;
 }
 
 void InstanceList::decreaseGroupCount(const QString& group)
@@ -709,8 +764,8 @@ void InstanceList::decreaseGroupCount(const QString& group)
     if (group.isEmpty())
         return;
 
-    if (--m_groupNameCache[group] < 1) {
-        m_groupNameCache.remove(group);
+    if (--m_groupDataCache[group].refs < 1) {
+        m_groupDataCache.remove(group);
         m_collapsedGroups.remove(group);
     }
 }
@@ -722,27 +777,15 @@ void InstanceList::saveGroupList()
         qDebug() << "Group saving prevented because we don't know the full list of instances yet.";
         return;
     }
-    WatchLock foo(m_watcher, m_instDir);
-    QString groupFileName = m_instDir + "/instgroups.json";
+    QString groupFileName = QDir::current().filePath("instgroups.json");
     QMap<QString, QSet<QString>> reverseGroupMap;
     for (auto iter = m_instanceGroupIndex.begin(); iter != m_instanceGroupIndex.end(); iter++) {
         const QString& id = iter.key();
         QString group = iter.value();
         if (group.isEmpty())
             continue;
-        if (!instanceSet.contains(id)) {
-            qDebug() << "Skipping saving missing instance" << id << "to groups list.";
-            continue;
-        }
 
-        if (!reverseGroupMap.count(group)) {
-            QSet<QString> set;
-            set.insert(id);
-            reverseGroupMap[group] = set;
-        } else {
-            QSet<QString>& set = reverseGroupMap[group];
-            set.insert(id);
-        }
+        reverseGroupMap[group].insert(id);
     }
     QJsonObject toplevel;
     toplevel.insert("formatVersion", QJsonValue(QString("1")));
@@ -753,6 +796,7 @@ void InstanceList::saveGroupList()
         QJsonObject groupObj;
         QJsonArray instanceArr;
         groupObj.insert("hidden", QJsonValue(m_collapsedGroups.contains(name)));
+        groupObj.insert("icon", QJsonValue(m_groupDataCache.value(name, {}).iconKey));
         for (auto item : list) {
             instanceArr.append(QJsonValue(item));
         }
@@ -779,11 +823,24 @@ void InstanceList::loadGroupList()
 {
     qDebug() << "Will load group list now.";
 
-    QString groupFileName = m_instDir + "/instgroups.json";
+    QString groupFileName = QDir::current().filePath("instgroups.json");
 
-    // if there's no group file, fail
-    if (!QFileInfo(groupFileName).exists())
-        return;
+    m_instanceGroupIndex.clear();
+    m_groupDataCache.clear();
+    m_collapsedGroups.clear();
+
+    bool migratingLegacyGroups = false;
+
+    // If there's no group file, try the legacy location.
+    if (!QFileInfo::exists(groupFileName)) {
+        QString legacyGroupFileName = FS::PathCombine(primaryDir(), "instgroups.json");
+        if (!QFileInfo::exists(legacyGroupFileName)) {
+            return;
+        }
+        qInfo() << "Migrating instance groups from legacy location" << legacyGroupFileName;
+        groupFileName = legacyGroupFileName;
+        migratingLegacyGroups = true;
+    }
 
     QByteArray jsonData;
     try {
@@ -823,7 +880,7 @@ void InstanceList::loadGroupList()
     }
 
     m_instanceGroupIndex.clear();
-    m_groupNameCache.clear();
+    m_groupDataCache.clear();
 
     // Iterate through all the groups.
     QJsonObject groupMapping = rootObj.value("groups").toObject();
@@ -853,6 +910,9 @@ void InstanceList::loadGroupList()
         if (hidden)
             m_collapsedGroups.insert(groupName);
 
+        auto icon = groupObj.value("icon").toString("");
+        m_groupDataCache[groupName].iconKey = icon;
+
         // Iterate through the list of instances in the group.
         QJsonArray instancesArray = groupObj.value("instances").toArray();
 
@@ -873,6 +933,10 @@ void InstanceList::loadGroupList()
     }
     m_groupsLoaded = true;
     qDebug() << "Group list loaded.";
+
+    if (migratingLegacyGroups) {
+        saveGroupList();
+    }
 }
 
 void InstanceList::instanceDirContentsChanged(const QString& path)
@@ -881,14 +945,35 @@ void InstanceList::instanceDirContentsChanged(const QString& path)
     emit instancesChanged();
 }
 
-void InstanceList::on_InstFolderChanged([[maybe_unused]] const Setting& setting, QVariant value)
+void InstanceList::on_InstFolderChanged([[maybe_unused]] const Setting& setting, [[maybe_unused]] QVariant value)
 {
-    QString newInstDir = QDir(value.toString()).canonicalPath();
-    if (newInstDir != m_instDir) {
+    QString instDir = m_globalSettings->get("InstanceDir").toString();
+    const QStringList additionalDirs = Json::toStringList(m_globalSettings->get("AdditionalInstanceDirs").toString());
+
+    QStringList newDirs;
+    QStringList candidates;
+    candidates << instDir << additionalDirs;
+    for (const auto& dir : candidates) {
+        if (dir.isEmpty())
+            continue;
+        QDir::current().mkpath(dir);
+        QString canonical = QDir(dir).canonicalPath();
+        if (!canonical.isEmpty() && !newDirs.contains(canonical)) {
+            newDirs << canonical;
+        }
+    }
+
+    if (newDirs != m_instDirs) {
         if (m_groupsLoaded) {
             saveGroupList();
         }
-        m_instDir = newInstDir;
+        for (const auto& dir : m_instDirs) {
+            m_watcher->removePath(dir);
+        }
+        m_instDirs = newDirs;
+        for (const auto& dir : m_instDirs) {
+            m_watcher->addPath(dir);
+        }
         m_groupsLoaded = false;
         beginRemoveRows(QModelIndex(), 0, count());
         m_instances.erase(m_instances.begin(), m_instances.end());
@@ -916,7 +1001,7 @@ class InstanceStaging : public Task {
    public:
     InstanceStaging(InstanceList* parent, InstanceTask* child, SettingsObject* settings) : m_parent(parent), backoff(minBackoff, maxBackoff)
     {
-        m_stagingPath = parent->getStagedInstancePath();
+        m_stagingPath = parent->getStagedInstancePath(child->targetDir());
 
         m_child.reset(child);
 
@@ -932,7 +1017,7 @@ class InstanceStaging : public Task {
         connect(child, &Task::details, this, &InstanceStaging::setDetails);
         connect(child, &Task::progress, this, &InstanceStaging::setProgress);
         connect(child, &Task::stepProgress, this, &InstanceStaging::propagateStepProgress);
-        connect(&m_backoffTimer, &QTimer::timeout, this, &InstanceStaging::childSucceeded);
+        connect(&m_backoffTimer, &QTimer::timeout, this, &InstanceStaging::commitWithRetry);
     }
 
     ~InstanceStaging() override = default;
@@ -958,10 +1043,31 @@ class InstanceStaging : public Task {
 
         m_child->start();
     }
-    QStringList warnings() const override { return m_child->warnings(); }
+    QStringList warnings() const override { return m_child->warnings() + m_Warnings; }
 
    private slots:
     void childSucceeded()
+    {
+        if (m_child->shouldCopyTemplateDir() && m_child->supportsTemplateDir()) {
+            QString templateDir = APPLICATION->settings()->get("TemplateDir").toString();
+            if (!templateDir.isEmpty() && QDir(templateDir).exists()) {
+                qDebug() << "trying to copy instance template directory";
+
+                FS::copy folderCopy(templateDir, FS::PathCombine(m_stagingPath, "minecraft"));
+                folderCopy.followSymlinks(false).copyDirectories(true).overwrite(true);
+
+                if (!folderCopy()) {
+                    logWarning(tr(
+                        "Failed to copy instance template. The instance has still been created, but contains only partial or no template "
+                        "files."));
+                }
+            }
+        } else {
+            qDebug() << "Skip template copy";
+        }
+        commitWithRetry();
+    }
+    void commitWithRetry()
     {
         unsigned sleepTime = backoff();
         if (m_parent->commitStagedInstance(m_stagingPath, *m_child, m_child->group(), *m_child)) {
@@ -1010,9 +1116,17 @@ Task* InstanceList::wrapInstanceTask(InstanceTask* task)
     return new InstanceStaging(this, task, m_globalSettings);
 }
 
-QString InstanceList::getStagedInstancePath()
+QString InstanceList::getStagedInstancePath(const QString& targetDir)
 {
-    const QString tempRoot = FS::PathCombine(m_instDir, ".tmp");
+    QString root = primaryDir();
+    if (!targetDir.isEmpty()) {
+        if (!m_instDirs.contains(targetDir) || !QDir(targetDir).exists()) {
+            qCritical() << "Requested instance directory" << targetDir << "is no longer configured or accessible on disk";
+            return {};
+        }
+        root = targetDir;
+    }
+    const QString tempRoot = FS::PathCombine(root, ".tmp");
 
     QString result;
     int tries = 0;
@@ -1045,17 +1159,29 @@ bool InstanceList::commitStagedInstance(const QString& path,
 
     auto should_override = commiting.shouldOverride();
 
+    QString targetDir = commiting.targetDir();
+    if (should_override) {
+        targetDir = rootDirOf(commiting.originalInstanceID());
+    }
+    if (!targetDir.isEmpty() && !m_instDirs.contains(targetDir)) {
+        qCritical() << "Target directory" << targetDir << "for instance is no longer configured or accessible";
+        return false;
+    }
+    if (targetDir.isEmpty()) {
+        targetDir = primaryDir();
+    }
+
     if (should_override) {
         instID = commiting.originalInstanceID();
     } else {
-        instID = FS::DirNameFromString(instanceName.modifiedName(), m_instDir);
+        instID = FS::DirNameFromString(instanceName.modifiedName(), m_instDirs);
     }
 
     Q_ASSERT(!instID.isEmpty());
 
     {
-        WatchLock lock(m_watcher, m_instDir);
-        QString destination = FS::PathCombine(m_instDir, instID);
+        WatchLock lock(m_watcher, targetDir);
+        QString destination = FS::PathCombine(targetDir, instID);
 
         if (should_override) {
             if (!FS::overrideFolder(destination, path)) {
@@ -1070,6 +1196,7 @@ bool InstanceList::commitStagedInstance(const QString& path,
 
             m_instanceGroupIndex[instID] = groupName;
             increaseGroupCount(groupName);
+            m_instanceRootDirMap[instID] = targetDir;
         }
 
         instanceSet.insert(instID);

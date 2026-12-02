@@ -2,6 +2,7 @@
 #include "Application.h"
 #include "ChooseProviderDialog.h"
 #include "CustomMessageBox.h"
+#include "Json.h"
 #include "ProgressDialog.h"
 #include "ScrollMessageBox.h"
 #include "StringUtils.h"
@@ -41,7 +42,8 @@ ResourceUpdateDialog::ResourceUpdateDialog(QWidget* parent,
                                            ResourceFolderModel* resourceModel,
                                            QList<Resource*>& searchFor,
                                            bool includeDeps,
-                                           QList<ModPlatform::ModLoaderType> loadersList)
+                                           QList<ModPlatform::ModLoaderType> loadersList,
+                                           std::vector<ModPlatform::IndexedVersionType> releaseTypes)
     : ReviewMessageBox(parent, tr("Confirm resources to update"), "")
     , m_parent(parent)
     , m_resourceModel(resourceModel)
@@ -50,8 +52,14 @@ ResourceUpdateDialog::ResourceUpdateDialog(QWidget* parent,
     , m_instance(instance)
     , m_includeDeps(includeDeps)
     , m_loadersList(std::move(loadersList))
+    , m_releaseTypes(std::move(releaseTypes))
 {
     ReviewMessageBox::setGeometry(0, 0, 800, 600);
+
+    if (m_releaseTypes.empty()) {
+        auto settingVal = APPLICATION->settings()->get("ModUpdateReleaseTypes");
+        m_releaseTypes = ModPlatform::IndexedVersionType::fromStringList(Json::toStringList(settingVal.toString()));
+    }
 
     ui->explainLabel->setText(tr("You're about to update the following resources:"));
     ui->onlyCheckedLabel->setText(tr("Only resources with a check will be updated!"));
@@ -92,7 +100,7 @@ void ResourceUpdateDialog::checkCandidates()
     SequentialTask checkTask(tr("Checking for updates"));
 
     if (!m_modrinthToUpdate.empty()) {
-        m_modrinthCheckTask.reset(new ModrinthCheckUpdate(m_modrinthToUpdate, versions, m_loadersList, m_resourceModel));
+        m_modrinthCheckTask.reset(new ModrinthCheckUpdate(m_modrinthToUpdate, versions, m_loadersList, m_resourceModel, m_releaseTypes));
         connect(m_modrinthCheckTask.get(), &CheckUpdateTask::checkFailed, this,
                 [this](Resource* resource, const QString& reason, const QUrl& recoverUrl) {
                     m_failedCheckUpdate.append({ resource, reason, recoverUrl });
@@ -101,7 +109,7 @@ void ResourceUpdateDialog::checkCandidates()
     }
 
     if (!m_flameToUpdate.empty()) {
-        m_flameCheckTask.reset(new FlameCheckUpdate(m_flameToUpdate, versions, m_loadersList, m_resourceModel));
+        m_flameCheckTask.reset(new FlameCheckUpdate(m_flameToUpdate, versions, m_loadersList, m_resourceModel, m_releaseTypes));
         connect(m_flameCheckTask.get(), &CheckUpdateTask::checkFailed, this,
                 [this](Resource* resource, const QString& reason, const QUrl& recoverUrl) {
                     m_failedCheckUpdate.append({ resource, reason, recoverUrl });
@@ -240,8 +248,10 @@ void ResourceUpdateDialog::checkCandidates()
                 if (dep->pack->provider == ModPlatform::ResourceProvider::FLAME) {
                     changelog = s_api.getModFileChangelog(dep->version.addonId.toInt(), dep->version.fileId.toInt());
                 }
-                auto downloadTask = makeShared<ResourceDownloadTask>(dep->pack, dep->version, m_resourceModel, true, "dependency");
                 auto extraInfo = dependencyExtraInfo.value(dep->version.addonId.toString());
+                auto downloadTask = makeShared<ResourceDownloadTask>(
+                    dep->pack, dep->version, m_resourceModel, true, "dependency",
+                    extraInfo.required_by_ids.isEmpty() ? QString() : extraInfo.required_by_ids.first());
                 CheckUpdateTask::Update updatable = {
                     dep->pack->name, dep->version.hash,   tr("Not installed"), dep->version.version,      dep->version.version_type,
                     changelog,       dep->pack->provider, downloadTask,        !extraInfo.maybe_installed
@@ -254,19 +264,19 @@ void ResourceUpdateDialog::checkCandidates()
     }
 
     // If there's no resource to be updated
-    if (ui->modTreeWidget->topLevelItemCount() == 0) {
+    if (ui->modTreeWidget->topLevelItem(0)->childCount() == 0) {
         m_noUpdates = true;
     } else {
         // FIXME: Find a more efficient way of doing this!
 
         // Sort major items in alphabetical order (also sorts the children unfortunately)
-        ui->modTreeWidget->sortItems(0, Qt::SortOrder::AscendingOrder);
+        ui->modTreeWidget->topLevelItem(0)->sortChildren(0, Qt::SortOrder::AscendingOrder);
 
         // Re-sort the children
-        auto* item = ui->modTreeWidget->topLevelItem(0);
+        auto* item = ui->modTreeWidget->topLevelItem(0)->child(0);
         for (int i = 1; item != nullptr; ++i) {
             item->sortChildren(0, Qt::SortOrder::DescendingOrder);
-            item = ui->modTreeWidget->topLevelItem(i);
+            item = ui->modTreeWidget->topLevelItem(0)->child(i);
         }
     }
 
@@ -398,7 +408,7 @@ auto ResourceUpdateDialog::ensureMetadata() -> bool
 void ResourceUpdateDialog::onMetadataEnsured(Resource* resource)
 {
     // When the mod is a folder, for instance
-    if (!resource->metadata()) {
+    if (!resource->metadata() || resource->lockUpdate()) {
         return;
     }
 
@@ -451,7 +461,7 @@ void ResourceUpdateDialog::onMetadataFailed(Resource* resource, bool tryOthers, 
 
 void ResourceUpdateDialog::appendResource(const CheckUpdateTask::Update& info, QStringList requiredBy)
 {
-    auto* itemTop = new QTreeWidgetItem(ui->modTreeWidget);
+    auto* itemTop = new QTreeWidgetItem(ui->modTreeWidget->topLevelItem(0));
     itemTop->setCheckState(0, info.enabled ? Qt::CheckState::Checked : Qt::CheckState::Unchecked);
     if (!info.enabled) {
         itemTop->setToolTip(0, tr("Mod was disabled as it may be already installed."));
@@ -513,22 +523,20 @@ void ResourceUpdateDialog::appendResource(const CheckUpdateTask::Update& info, Q
     changelogArea->setVerticalScrollBarPolicy(Qt::ScrollBarPolicy::ScrollBarAsNeeded);
 
     ui->modTreeWidget->setItemWidget(changelog, 0, changelogArea);
-
-    ui->modTreeWidget->addTopLevelItem(itemTop);
 }
 
 auto ResourceUpdateDialog::getTasks() -> const QList<ResourceDownloadTask::Ptr>
 {
     QList<ResourceDownloadTask::Ptr> list;
 
-    auto* item = ui->modTreeWidget->topLevelItem(0);
+    auto* item = ui->modTreeWidget->topLevelItem(0)->child(0);
 
     for (int i = 1; item != nullptr; ++i) {
         if (item->checkState(0) == Qt::CheckState::Checked) {
             list.push_back(m_tasks.find(item->text(0)).value());
         }
 
-        item = ui->modTreeWidget->topLevelItem(i);
+        item = ui->modTreeWidget->topLevelItem(0)->child(i);
     }
 
     return list;

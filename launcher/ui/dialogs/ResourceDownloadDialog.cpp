@@ -187,11 +187,13 @@ void ResourceDownloadDialog::confirm()
             QMetaObject::invokeMethod(this, "reject", Qt::QueuedConnection);
             return;
         }
+        dependencyExtraInfo = task->getExtraInfo();
         for (const auto& dep : task->getDependecies()) {
-            addResource(dep->pack, dep->version, "dependency");
+            const auto depExtra = dependencyExtraInfo.value(dep->version.addonId.toString());
+            const auto depOn = depExtra.required_by_ids.isEmpty() ? QString() : depExtra.required_by_ids.first();
+            addResource(dep->pack, dep->version, "dependency", depOn);
             depNames << dep->pack->name;
         }
-        dependencyExtraInfo = task->getExtraInfo();
     }
 
     auto selected = getTasks();
@@ -237,10 +239,13 @@ ResourcePage* ResourceDownloadDialog::selectedPage()
     return result;
 }
 
-void ResourceDownloadDialog::addResource(ModPlatform::IndexedPack::Ptr pack, ModPlatform::IndexedVersion& ver, QString downloadReason)
+void ResourceDownloadDialog::addResource(ModPlatform::IndexedPack::Ptr pack,
+                                         ModPlatform::IndexedVersion& ver,
+                                         QString downloadReason,
+                                         QString dependentOn)
 {
     removeResource(pack->name);
-    selectedPage()->addResourceToPage(pack, ver, getBaseModel(), std::move(downloadReason));
+    selectedPage()->addResourceToPage(pack, ver, getBaseModel(), std::move(downloadReason), std::move(dependentOn));
     setButtonStatus();
 }
 

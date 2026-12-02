@@ -46,14 +46,14 @@
 ResourcePackFolderModel::ResourcePackFolderModel(const QDir& dir, BaseInstance* instance, bool is_indexed, bool create_dir, QObject* parent)
     : ResourceFolderModel(dir, instance, is_indexed, create_dir, parent)
 {
-    m_column_names = QStringList({ "Enable", "Image", "Name", "Pack Format", "Last Modified", "Provider", "Size" });
+    m_column_names = QStringList({ "Enable", "Name", "Version", "Pack Format", "Last Modified", "Provider", "Size", "File Name" });
     m_column_names_translated =
-        QStringList({ tr("Enable"), tr("Image"), tr("Name"), tr("Pack Format"), tr("Last Modified"), tr("Provider"), tr("Size") });
-    m_column_sort_keys = { SortType::ENABLED, SortType::NAME,     SortType::NAME, SortType::PACK_FORMAT,
-                           SortType::DATE,    SortType::PROVIDER, SortType::SIZE };
-    m_column_resize_modes = { QHeaderView::Interactive, QHeaderView::Interactive, QHeaderView::Stretch,    QHeaderView::Interactive,
-                              QHeaderView::Interactive, QHeaderView::Interactive, QHeaderView::Interactive };
-    m_columnsHideable = { false, true, false, true, true, true, true };
+        QStringList({ "", tr("Name"), tr("Version"), tr("Pack Format"), tr("Last Modified"), tr("Provider"), tr("Size"), tr("File Name") });
+    m_column_sort_keys = { SortType::ENABLED, SortType::NAME,     SortType::VERSION, SortType::PACK_FORMAT,
+                           SortType::DATE,    SortType::PROVIDER, SortType::SIZE,    SortType::FILENAME };
+    m_column_resize_modes = { QHeaderView::Fixed,       QHeaderView::Stretch,     QHeaderView::Interactive, QHeaderView::Interactive,
+                              QHeaderView::Interactive, QHeaderView::Interactive, QHeaderView::Interactive, QHeaderView::Interactive };
+    m_columnsHideable = { false, false, true, true, true, true, true, true };
 }
 
 QVariant ResourcePackFolderModel::data(const QModelIndex& index, int role) const
@@ -74,12 +74,6 @@ QVariant ResourcePackFolderModel::data(const QModelIndex& index, int role) const
             }
             break;
         }
-        case Qt::DecorationRole: {
-            if (column == ImageColumn) {
-                return at(row).image({ 32, 32 }, Qt::AspectRatioMode::KeepAspectRatioByExpanding);
-            }
-            break;
-        }
         case Qt::ToolTipRole: {
             if (column == PackFormatColumn) {
                 //: The string being explained by this is in the format: ID (Lower version - Upper version)
@@ -87,11 +81,11 @@ QVariant ResourcePackFolderModel::data(const QModelIndex& index, int role) const
             }
             break;
         }
-        case Qt::SizeHintRole:
-            if (column == ImageColumn) {
-                return QSize(32, 32);
+        case Qt::CheckStateRole:
+            if (column == ActiveColumn) {
+                return at(row).enabled() ? Qt::Checked : Qt::Unchecked;
             }
-            break;
+            return {};
     }
 
     // map the columns to the base equivilents
@@ -103,6 +97,9 @@ QVariant ResourcePackFolderModel::data(const QModelIndex& index, int role) const
         case NameColumn:
             mappedIndex = index.siblingAtColumn(ResourceFolderModel::NameColumn);
             break;
+        case VersionColumn:
+            mappedIndex = index.siblingAtColumn(ResourceFolderModel::VersionColumn);
+            break;
         case DateColumn:
             mappedIndex = index.siblingAtColumn(ResourceFolderModel::DateColumn);
             break;
@@ -111,6 +108,9 @@ QVariant ResourcePackFolderModel::data(const QModelIndex& index, int role) const
             break;
         case SizeColumn:
             mappedIndex = index.siblingAtColumn(ResourceFolderModel::SizeColumn);
+            break;
+        case FileNameColumn:
+            mappedIndex = index.siblingAtColumn(ResourceFolderModel::FileNameColumn);
             break;
     }
 
@@ -121,6 +121,26 @@ QVariant ResourcePackFolderModel::data(const QModelIndex& index, int role) const
     return {};
 }
 
+QList<MultiDecorationItemDelegate::Icon> ResourcePackFolderModel::icons(int row) const
+{
+    auto result = ResourceFolderModel::icons(row);
+
+    if (m_showImages) {
+        static const QSize s_iconSize = { 32, 32 };
+
+        QIcon icon;
+        if (const auto pixmap = at(row).image(s_iconSize, Qt::KeepAspectRatio); !pixmap.isNull()) {
+            icon = pixmap;
+        } else {
+            icon = QIcon::fromTheme("resourcepacks");
+        }
+
+        result.prepend({ .icon = icon, .size = s_iconSize });
+    }
+
+    return result;
+}
+
 QVariant ResourcePackFolderModel::headerData(int section, [[maybe_unused]] Qt::Orientation orientation, int role) const
 {
     switch (role) {
@@ -128,11 +148,12 @@ QVariant ResourcePackFolderModel::headerData(int section, [[maybe_unused]] Qt::O
             switch (section) {
                 case ActiveColumn:
                 case NameColumn:
+                case VersionColumn:
                 case PackFormatColumn:
                 case DateColumn:
-                case ImageColumn:
                 case ProviderColumn:
                 case SizeColumn:
+                case FileNameColumn:
                     return columnNames().at(section);
                 default:
                     return {};
@@ -144,6 +165,8 @@ QVariant ResourcePackFolderModel::headerData(int section, [[maybe_unused]] Qt::O
                     return tr("Is the resource pack enabled?");
                 case NameColumn:
                     return tr("The name of the resource pack.");
+                case VersionColumn:
+                    return tr("The version of the resource pack.");
                 case PackFormatColumn:
                     //: The string being explained by this is in the format: ID (Lower version - Upper version)
                     return tr("The resource pack format ID, as well as the Minecraft versions it was designed for.");
@@ -153,14 +176,11 @@ QVariant ResourcePackFolderModel::headerData(int section, [[maybe_unused]] Qt::O
                     return tr("The source provider of the resource pack.");
                 case SizeColumn:
                     return tr("The size of the resource pack.");
+                case FileNameColumn:
+                    return tr("The file name of the resource pack.");
                 default:
                     return {};
             }
-        case Qt::SizeHintRole:
-            if (section == ImageColumn) {
-                return QSize(64, 0);
-            }
-            return {};
         default:
             return {};
     }

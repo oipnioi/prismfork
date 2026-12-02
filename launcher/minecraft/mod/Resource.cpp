@@ -7,6 +7,7 @@
 
 #include "FileSystem.h"
 #include "StringUtils.h"
+#include "Version.h"
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/PackProfile.h"
 
@@ -98,12 +99,25 @@ auto Resource::provider() const -> QString
     return tr("Unknown");
 }
 
+auto Resource::version() const -> QString
+{
+    if (metadata())
+        return metadata()->version_number;
+
+    return tr("Unknown");
+}
+
 auto Resource::homepage() const -> QString
 {
     if (metadata())
         return ModPlatform::getMetaURL(metadata()->provider, metadata()->project_id);
 
     return {};
+}
+
+bool Resource::lockUpdate() const
+{
+    return metadata() && metadata()->lockUpdate;
 }
 
 void Resource::setMetadata(std::shared_ptr<Metadata::ModStruct>&& metadata)
@@ -174,6 +188,17 @@ int Resource::compare(const Resource& other, SortType type) const
             if (dateTimeChanged() < other.dateTimeChanged())
                 return -1;
             break;
+        case SortType::FILENAME:
+            return fileinfo().fileName().localeAwareCompare(other.fileinfo().fileName());
+        case SortType::VERSION: {
+            auto this_ver = Version(version());
+            auto other_ver = Version(other.version());
+            if (this_ver > other_ver)
+                return 1;
+            if (this_ver < other_ver)
+                return -1;
+            break;
+        }
         case SortType::SIZE: {
             if (this->type() != other.type()) {
                 if (this->type() == ResourceType::FOLDER)
@@ -201,7 +226,7 @@ int Resource::compare(const Resource& other, SortType type) const
 
 bool Resource::applyFilter(QRegularExpression filter) const
 {
-    return filter.match(name()).hasMatch();
+    return filter.match(name()).hasMatch() || filter.match(fileinfo().fileName()).hasMatch();
 }
 
 bool Resource::enable(EnableAction action)

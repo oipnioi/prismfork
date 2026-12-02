@@ -88,6 +88,13 @@ void ModPage::filterMods()
 
 void ModPage::triggerSearch()
 {
+    if (inProjectMode() && getCurrentPack()) {
+        m_filter = m_filter_widget->getFilter();
+        static_cast<ModModel*>(m_model)->setFilter(m_filter);
+        reloadCurrentVersions();
+        return;
+    }
+
     auto changed = m_filter_widget->changed();
     m_filter = m_filter_widget->getFilter();
     m_ui->packView->selectionModel()->setCurrentIndex({}, QItemSelectionModel::SelectionFlag::ClearAndSelect);
@@ -109,15 +116,24 @@ QMap<QString, QString> ModPage::urlHandlers() const
     return map;
 }
 
+void ModPage::openProject(const QVariant& projectID)
+{
+    ResourcePage::openProject(projectID);
+
+    m_filter_widget->setLoaderVersionOnly(true);
+    m_ui->resourceFilterButton->setVisible(true);
+}
+
 /******** Make changes to the UI ********/
 
 void ModPage::addResourceToPage(ModPlatform::IndexedPack::Ptr pack,
                                 ModPlatform::IndexedVersion& version,
                                 ResourceFolderModel* baseModel,
-                                QString downloadReason)
+                                QString downloadReason,
+                                QString dependentOn)
 {
     bool isIndexed = !APPLICATION->settings()->get("ModMetadataDisabled").toBool();
-    m_model->addPack(pack, version, baseModel, isIndexed, downloadReason);
+    m_model->addPack(pack, version, baseModel, isIndexed, std::move(downloadReason), std::move(dependentOn));
 }
 
 }  // namespace ResourceDownload

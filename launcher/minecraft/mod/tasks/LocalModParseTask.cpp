@@ -31,6 +31,7 @@ ModDetails ReadMCModInfo(QByteArray contents)
             return {};
         }
         ModDetails details;
+        details.loader = ModPlatform::ModLoaderType::Forge;
         auto firstObj = arr.at(0).toObject();
         details.mod_id = firstObj.value("modid").toString();
         auto name = firstObj.value("name").toString();
@@ -131,6 +132,7 @@ ModDetails ReadMCModInfo(QByteArray contents)
 ModDetails ReadMCModTOML(QByteArray contents)
 {
     ModDetails details;
+    details.loader = ModPlatform::ModLoaderType::Forge;
 
     toml::table tomlData;
 #if TOML_EXCEPTIONS
@@ -288,6 +290,7 @@ ModDetails ReadFabricModInfo(QByteArray contents)
     auto schemaVersion = object.contains("schemaVersion") ? object.value("schemaVersion").toInt(0) : 0;
 
     ModDetails details;
+    details.loader = ModPlatform::ModLoaderType::Fabric;
 
     details.mod_id = object.value("id").toString();
     details.version = object.value("version").toString();
@@ -381,6 +384,7 @@ ModDetails ReadFabricModInfo(QByteArray contents)
 ModDetails ReadQuiltModInfo(QByteArray contents)
 {
     ModDetails details;
+    details.loader = ModPlatform::ModLoaderType::Quilt;
     try {
         QJsonParseError jsonError;
         QJsonDocument jsonDoc = QJsonDocument::fromJson(contents, &jsonError);
@@ -493,6 +497,7 @@ ModDetails ReadQuiltModInfo(QByteArray contents)
 ModDetails ReadForgeInfo(QByteArray contents)
 {
     ModDetails details;
+    details.loader = ModPlatform::ModLoaderType::Forge;
     // Read the data
     details.name = "Minecraft Forge";
     details.mod_id = "Forge";
@@ -513,6 +518,7 @@ ModDetails ReadForgeInfo(QByteArray contents)
 ModDetails ReadLiteModInfo(QByteArray contents)
 {
     ModDetails details;
+    details.loader = ModPlatform::ModLoaderType::LiteLoader;
     QJsonParseError jsonError;
     QJsonDocument jsonDoc = QJsonDocument::fromJson(contents, &jsonError);
     auto object = jsonDoc.object();
@@ -594,6 +600,9 @@ bool processZIP(Mod& mod, [[maybe_unused]] ProcessingLevel level)
 
             if (filePath == "META-INF/mods.toml" || filePath == "META-INF/neoforge.mods.toml") {
                 details = ReadMCModTOML(file->readAll());
+                if (filePath == "META-INF/neoforge.mods.toml") {
+                    details.loader = ModPlatform::ModLoaderType::NeoForge;
+                }
                 isValid = true;
                 if (details.version == "${file.jarVersion}" && !manifestVersion.isEmpty()) {
                     details.version = manifestVersion;

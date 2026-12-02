@@ -73,6 +73,8 @@ TexturePackPage::TexturePackPage(MinecraftInstance* instance, TexturePackFolderM
     ui->actionChangeVersion->setToolTip(tr("Change a texture pack's version."));
     connect(ui->actionChangeVersion, &QAction::triggered, this, &TexturePackPage::changeTexturePackVersion);
     ui->actionsToolbar->insertActionAfter(ui->actionUpdateItem, ui->actionChangeVersion);
+    ui->actionsToolbar->insertActionAfter(ui->actionChangeVersion, ui->actionLockUpdates);
+    ui->actionsToolbar->insertActionAfter(ui->actionLockUpdates, ui->actionUnlockUpdates);
 
     ui->actionViewHomepage->setToolTip(tr("View the homepages of all selected texture packs."));
 }

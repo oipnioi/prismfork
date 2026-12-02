@@ -26,6 +26,7 @@
 #include <compare>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 class QIODevice;
 
@@ -69,6 +70,26 @@ QString toString(DependencyType type);
 DependencyType fromString(const QString& str);
 }  // namespace DependencyTypeUtils
 
+enum class DisclosureType : std::uint8_t {
+    AIContent,
+    AIContentCode,
+    AIContentAssets,
+    AIContentText,
+    AIContentFunctionality,
+    Advertisements,
+    EpilepsyTriggers,
+    SystemInteractions,
+    Telemetry,
+    TelemetryOptIn,
+    TelemetryOptOut,
+    TelemetryAlwaysActive,
+    DerivativeWork,
+    PaidFeatures,
+    Archived,
+};
+
+QString disclosureTypeToString(DisclosureType type);
+
 namespace ProviderCapabilities {
 const char* name(ResourceProvider);
 QString readableName(ResourceProvider);
@@ -91,6 +112,8 @@ struct IndexedVersionType {
     using enum Enum;
     constexpr IndexedVersionType(Enum e = Unknown) : m_type(e) {}  // NOLINT(hicpp-explicit-conversions)
     static IndexedVersionType fromString(const QString& type);
+    static std::vector<IndexedVersionType> fromStringList(const QStringList& list);
+    static QStringList toModrinthList(const std::vector<IndexedVersionType>& types);
     bool isValid() const { return m_type != Unknown; }
     std::strong_ordering operator<=>(const IndexedVersionType& other) const = default;
     std::strong_ordering operator<=>(const IndexedVersionType::Enum& other) const { return m_type <=> other; }

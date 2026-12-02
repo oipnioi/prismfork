@@ -10,6 +10,7 @@
 #include "modplatform/modrinth/ModrinthPackIndex.h"
 
 #include <QDebug>
+#include <QUrl>
 #include <utility>
 
 class ModrinthAPI : public ResourceAPI {
@@ -21,14 +22,18 @@ class ModrinthAPI : public ResourceAPI {
     std::pair<Task::Ptr, QByteArray*> latestVersion(const QString& hash,
                                                     const QString& hash_format,
                                                     std::optional<std::vector<Version>> mcVersions,
-                                                    std::optional<ModPlatform::ModLoaderTypes> loaders) const;
+                                                    std::optional<ModPlatform::ModLoaderTypes> loaders,
+                                                    std::optional<std::vector<ModPlatform::IndexedVersionType>> releaseTypes = std::nullopt) const;
 
     std::pair<Task::Ptr, QByteArray*> latestVersions(const QStringList& hashes,
                                                      const QString& hash_format,
                                                      std::optional<std::vector<Version>> mcVersions,
-                                                     std::optional<ModPlatform::ModLoaderTypes> loaders) const;
+                                                     std::optional<ModPlatform::ModLoaderTypes> loaders,
+                                                     std::optional<std::vector<ModPlatform::IndexedVersionType>> releaseTypes = std::nullopt) const;
 
     std::pair<Task::Ptr, QByteArray*> getProjects(QStringList addonIds) const override;
+
+    static QString getModpackIdFromUrl(const QUrl& url);
 
     static std::pair<Task::Ptr, QByteArray*> getModCategories();
     static QList<ModPlatform::Category> loadCategories(const QByteArray& response, const QString& projectType);
@@ -65,11 +70,15 @@ class ModrinthAPI : public ResourceAPI {
     {
         switch (side) {
             case ModPlatform::Side::ClientSide:
-                return { R"("client_side:required","client_side:optional"],["server_side:optional","server_side:unsupported")" };
+                return {
+                    R"("environment:client_only","environment:client_only_server_optional","environment:singleplayer_only","environment:client_or_server","environment:client_or_server_prefers_both")"
+                };
             case ModPlatform::Side::ServerSide:
-                return { R"("server_side:required","server_side:optional"],["client_side:optional","client_side:unsupported")" };
+                return {
+                    R"("environment:server_only","environment:server_only_client_optional","environment:dedicated_server_only","environment:client_or_server","environment:client_or_server_prefers_both")"
+                };
             case ModPlatform::Side::UniversalSide:
-                return { R"("client_side:required"],["server_side:required")" };
+                return { R"("environment:client_and_server","environment:client_or_server_prefers_both")" };
             case ModPlatform::Side::NoSide:
             // fallthrough
             default:
@@ -133,6 +142,11 @@ class ModrinthAPI : public ResourceAPI {
         if (args.categoryIds.has_value() && !args.categoryIds->empty()) {
             for (const auto& category : args.categoryIds.value()) {
                 facets_list.append(QString(R"(["categories:%1"])").arg(category));
+            }
+        }
+        if (!args.excludeDisclosureTypes.empty()) {
+            for (const auto& d : args.excludeDisclosureTypes) {
+                facets_list.append(QString("[\"disclosure_types!=%1\"]").arg(ModPlatform::disclosureTypeToString(d)));
             }
         }
         if (args.openSource) {

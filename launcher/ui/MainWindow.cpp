@@ -114,6 +114,7 @@
 #include "ui/dialogs/NewInstanceDialog.h"
 #include "ui/dialogs/NewsDialog.h"
 #include "ui/dialogs/ProgressDialog.h"
+#include "ui/dialogs/skins/SkinManageDialog.h"
 #include "ui/instanceview/InstanceDelegate.h"
 #include "ui/instanceview/InstanceProxyModel.h"
 #include "ui/instanceview/InstanceView.h"
@@ -136,6 +137,7 @@
 #include "modplatform/ModIndex.h"
 #include "modplatform/flame/FlameAPI.h"
 #include "modplatform/flame/FlameModIndex.h"
+#include "modplatform/modrinth/ModrinthAPI.h"
 
 #include "KonamiCode.h"
 
@@ -818,6 +820,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     }
     // Legacy cat action hidden in PrismFork clean layout
     ui->actionCAT->setVisible(false);
+    connect(APPLICATION->settings()->getSetting("EnableCat").get(), &Setting::SettingChanged, this, [this] { updateCatState(); });
+    updateCatState();
 
     // Togglable status bar
     {
@@ -1052,6 +1056,16 @@ void MainWindow::showInstanceContextMenu(const QPoint& pos)
             connect(actionDeleteGroup, &QAction::triggered, this, [this, group] { deleteGroup(group); });
             actions.append(actionDeleteGroup);
 
+            QAction* actionChangeGroupIcon = new QAction(tr("Change group &icon"), this);
+            connect(actionChangeGroupIcon, &QAction::triggered, this, [this, group] { setGroupIcon(group); });
+            actions.append(actionChangeGroupIcon);
+
+            if (!APPLICATION->instances()->getGroupIconKey(group).isEmpty()) {
+                QAction* actionRemoveGroupIcon = new QAction(tr("Delete &group icon"), this);
+                connect(actionRemoveGroupIcon, &QAction::triggered, this, [this, group] { removeGroupIcon(group); });
+                actions.append(actionRemoveGroupIcon);
+            }
+
             QAction* actionRenameGroup = new QAction(tr("&Rename group"), this);
             connect(actionRenameGroup, &QAction::triggered, this, [this, group] { renameGroup(group); });
             actions.append(actionRenameGroup);
@@ -1214,6 +1228,9 @@ void MainWindow::repopulateAccountsMenu()
     auto accounts = APPLICATION->accounts();
     MinecraftAccountPtr defaultAccount = accounts->defaultAccount();
 
+    bool canChangeSkin = defaultAccount && (defaultAccount->accountType() == AccountType::MSA) && !defaultAccount->isActive();
+    ui->actionManageSkins->setEnabled(canChangeSkin);
+
     QString active_profileId = "";
     if (defaultAccount) {
         // this can be called before accountMenuButton exists
@@ -1269,6 +1286,7 @@ void MainWindow::repopulateAccountsMenu()
     connect(ui->actionNoDefaultAccount, &QAction::triggered, this, &MainWindow::changeActiveAccount);
 
     ui->accountsMenu->addSeparator();
+    ui->accountsMenu->addAction(ui->actionManageSkins);
     ui->accountsMenu->addAction(ui->actionManageAccounts);
 
     accountsButtonMenu->addActions(ui->accountsMenu->actions());
@@ -1410,6 +1428,21 @@ void MainWindow::setCatBackground(bool enabled)
     view->viewport()->repaint();
 }
 
+void MainWindow::updateCatState()
+{
+    SettingsObject* settings = APPLICATION->settings();
+    const bool catEnabled = settings->get("EnableCat").toBool();
+    bool catVisible = settings->get("TheCat").toBool();
+    if (!catEnabled && catVisible) {
+        settings->set("TheCat", false);
+        catVisible = false;
+    }
+
+    ui->actionCAT->setVisible(false);
+    ui->actionCAT->setChecked(catVisible);
+    setCatBackground(catVisible);
+}
+
 void MainWindow::runModalTask(Task* task)
 {
     connect(task, &Task::failed,
@@ -1539,6 +1572,7 @@ void MainWindow::openDownloadTab(const QString& url, const QMap<QString, QString
         if (!m_embeddedNewInst)
             return;
         APPLICATION->settings()->set("LastUsedGroupForNewInstance", m_embeddedNewInst->instGroup());
+        APPLICATION->settings()->set("LastUsedInstDirForNewInstance", m_embeddedNewInst->instDir());
         InstanceTask* creationTask = m_embeddedNewInst->extractTask();
         switchMainTab(0);
         if (creationTask)
@@ -1576,6 +1610,22 @@ void MainWindow::processURLs(QList<QUrl> urls)
         QMap<QString, QString> extra_info;
         QUrl local_url;
         if (!url.isLocalFile()) {  // download the remote resource and identify
+            if (url.scheme().compare("modrinth", Qt::CaseInsensitive) == 0) {
+                const auto packId = ModrinthAPI::getModpackIdFromUrl(url);
+                if (!packId.isEmpty()) {
+                    extra_info.insert("pack_id", packId);
+                    addInstance(url.toString(), extra_info);
+                } else {
+                    CustomMessageBox::selectable(
+                        this, tr("Error"),
+                        tr("Unsupported Modrinth link.\n\n%1 currently only supports modpack links such as "
+                           "modrinth://modpack/fabulously-optimized.")
+                            .arg(BuildConfig.LAUNCHER_DISPLAYNAME),
+                        QMessageBox::Critical)
+                        ->show();
+                }
+                continue;
+            }
 
             const bool isExternalURLImport =
                 (url.host().toLower() == "import") ||
@@ -1914,6 +1964,32 @@ void MainWindow::deleteGroup(QString group)
         APPLICATION->instances()->deleteGroup(group);
 }
 
+void MainWindow::setGroupIcon(QString group)
+{
+    Q_ASSERT(!group.isEmpty());
+
+    InstanceList* instances = APPLICATION->instances();
+
+    IconPickerDialog dlg(this);
+    dlg.execWithSelection(instances->getGroupIconKey(group));
+
+    if (dlg.result() == QDialog::Accepted) {
+        instances->setGroupIconKey(group, dlg.selectedIconKey);
+        view->updateGeometries();
+        view->viewport()->update();
+    }
+}
+
+void MainWindow::removeGroupIcon(QString group)
+{
+    Q_ASSERT(!group.isEmpty());
+
+    InstanceList* instances = APPLICATION->instances();
+    instances->setGroupIconKey(group, "");
+    view->updateGeometries();
+    view->viewport()->update();
+}
+
 void MainWindow::renameGroup(QString group)
 {
     Q_ASSERT(!group.isEmpty());
@@ -1994,6 +2070,11 @@ void MainWindow::on_actionViewJavaFolder_triggered()
     DesktopServices::openPath(APPLICATION->javaPath(), true);
 }
 
+void MainWindow::on_actionViewTemplateFolder_triggered()
+{
+    DesktopServices::openPath(APPLICATION->settings()->get("TemplateDir").toString(), true);
+}
+
 void MainWindow::refreshInstances()
 {
     APPLICATION->instances()->loadList();
@@ -2025,6 +2106,7 @@ void MainWindow::globalSettingsClosed()
     updateMainToolBar();
     updateLaunchButton();
     updateThemeMenu();
+    updateCatState();
     updateStatusCenter();
     // This needs to be done to prevent UI elements disappearing in the event the config is changed
     // but Prism Launcher exits abnormally, causing the window state to never be saved:
@@ -2044,6 +2126,16 @@ void MainWindow::on_actionEditInstance_triggered()
                                      tr("This instance is not editable. It may be broken, invalid, or too old. Check logs for details."),
                                      QMessageBox::Critical)
             ->show();
+    }
+}
+
+void MainWindow::on_actionManageSkins_triggered()
+{
+    auto account = APPLICATION->accounts()->defaultAccount();
+
+    if (account && (account->accountType() == AccountType::MSA) && !account->isActive()) {
+        SkinManageDialog dialog(this, account);
+        dialog.exec();
     }
 }
 
@@ -2251,6 +2343,18 @@ void MainWindow::instanceActivated(QModelIndex index)
     BaseInstance* inst = APPLICATION->instances()->getInstanceById(id);
     if (!inst)
         return;
+
+    if (APPLICATION->settings()->get("EditInstanceOnDoubleClick").toBool()) {
+        if (inst->canEdit()) {
+            APPLICATION->showInstanceWindow(inst);
+        } else {
+            CustomMessageBox::selectable(this, tr("Instance not editable"),
+                                         tr("This instance is not editable. It may be broken, invalid, or too old. Check logs for details."),
+                                         QMessageBox::Critical)
+                ->show();
+        }
+        return;
+    }
 
     activateInstance(inst);
 }

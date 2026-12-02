@@ -264,6 +264,7 @@ auto GetModDependenciesTask::getExtraInfo() -> QHash<QString, PackDependencyExtr
         auto provider = mod->pack->provider;
         auto version = mod->version.fileId;
         auto req = QStringList();
+        auto reqIds = QStringList();
         for (auto& smod : fullList) {
             if (provider != smod->pack->provider)
                 continue;
@@ -277,9 +278,10 @@ auto GetModDependenciesTask::getExtraInfo() -> QHash<QString, PackDependencyExtr
                                         });
                 dep != deps.end()) {
                 req.append(smod->pack->name);
+                reqIds.append(smod->version.fileId.toString());
             }
         }
-        rby[addonId.toString()] = { maybeInstalled(mod), req };
+        rby[addonId.toString()] = { maybeInstalled(mod), req, reqIds };
     }
     return rby;
 }

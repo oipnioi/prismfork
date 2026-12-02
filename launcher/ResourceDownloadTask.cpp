@@ -35,7 +35,7 @@
 #include "net/ChecksumValidator.h"
 
 namespace {
-Net::ModrinthDownloadMeta createModrinthMeta(BaseInstance* instance, QString reason)
+Net::ModrinthDownloadMeta createModrinthMeta(BaseInstance* instance, QString reason, QString dependentOn)
 {
     auto* mcInstance = dynamic_cast<MinecraftInstance*>(instance);
     if (!mcInstance) {
@@ -53,6 +53,7 @@ Net::ModrinthDownloadMeta createModrinthMeta(BaseInstance* instance, QString rea
         .reason = std::move(reason),
         .gameVersion = profile->getComponentVersion("net.minecraft"),
         .loader = !loaders.isEmpty() ? ModPlatform::getModLoaderAsString(loaders.first()) : "",
+        .dependentOn = std::move(dependentOn),
     };
 }
 }  // namespace
@@ -61,7 +62,8 @@ ResourceDownloadTask::ResourceDownloadTask(ModPlatform::IndexedPack::Ptr pack,
                                            ModPlatform::IndexedVersion version,
                                            ResourceFolderModel* packs,
                                            bool isIndexed,
-                                           QString downloadReason)
+                                           QString downloadReason,
+                                           QString dependentOn)
     : m_pack(std::move(pack)), m_pack_version(std::move(version)), m_pack_model(packs)
 {
     if (isIndexed) {
@@ -76,7 +78,7 @@ ResourceDownloadTask::ResourceDownloadTask(ModPlatform::IndexedPack::Ptr pack,
 
     auto action = Net::ApiDownload::makeFile(m_pack_version.downloadUrl, m_pack_model->dir().absoluteFilePath(getFilename()),
                                              Net::Download::Option::NoOptions,
-                                             createModrinthMeta(m_pack_model->instance(), std::move(downloadReason)));
+                                             createModrinthMeta(m_pack_model->instance(), std::move(downloadReason), std::move(dependentOn)));
     if (!m_pack_version.hash_type.isEmpty() && !m_pack_version.hash.isEmpty()) {
         switch (Hashing::algorithmFromString(m_pack_version.hash_type)) {
             case Hashing::Algorithm::Md4:

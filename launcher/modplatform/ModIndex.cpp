@@ -55,7 +55,69 @@ QString IndexedVersionType::toString() const
 
 IndexedVersionType IndexedVersionType::fromString(const QString& type)
 {
-    return s_indexed_version_type_names.value(type, IndexedVersionType::Unknown);
+    return s_indexed_version_type_names.value(type.toLower(), IndexedVersionType::Unknown);
+}
+
+std::vector<IndexedVersionType> IndexedVersionType::fromStringList(const QStringList& list)
+{
+    std::vector<IndexedVersionType> out;
+    out.reserve(list.size());
+    for (const auto& str : list) {
+        auto type = fromString(str);
+        if (type.isValid()) {
+            out.push_back(type);
+        }
+    }
+    return out;
+}
+
+QStringList IndexedVersionType::toModrinthList(const std::vector<IndexedVersionType>& types)
+{
+    QStringList out;
+    out.reserve(types.size());
+    for (const auto& type : types) {
+        if (type.isValid()) {
+            out.append(type.toString());
+        }
+    }
+    return out;
+}
+
+QString disclosureTypeToString(DisclosureType type)
+{
+    switch (type) {
+        case DisclosureType::AIContent:
+            return "ai_content";
+        case DisclosureType::AIContentCode:
+            return "ai_content_code";
+        case DisclosureType::AIContentAssets:
+            return "ai_content_assets";
+        case DisclosureType::AIContentText:
+            return "ai_content_text";
+        case DisclosureType::AIContentFunctionality:
+            return "ai_content_functionality";
+        case DisclosureType::Advertisements:
+            return "advertisements";
+        case DisclosureType::EpilepsyTriggers:
+            return "epilepsy_triggers";
+        case DisclosureType::SystemInteractions:
+            return "system_interactions";
+        case DisclosureType::Telemetry:
+            return "telemetry";
+        case DisclosureType::TelemetryOptIn:
+            return "telemetry_opt_in";
+        case DisclosureType::TelemetryOptOut:
+            return "telemetry_opt_out";
+        case DisclosureType::TelemetryAlwaysActive:
+            return "telemetry_always_active";
+        case DisclosureType::DerivativeWork:
+            return "derivative_work";
+        case DisclosureType::PaidFeatures:
+            return "paid_features";
+        case DisclosureType::Archived:
+            return "archived";
+    }
+    return {};
 }
 
 const char* ProviderCapabilities::name(ResourceProvider p)

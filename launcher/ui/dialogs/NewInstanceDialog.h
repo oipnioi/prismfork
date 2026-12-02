@@ -45,6 +45,7 @@ class NewInstanceDialog;
 }
 
 class PageContainer;
+class QCheckBox;
 class QDialogButtonBox;
 class ImportPage;
 class FlamePage;
@@ -72,8 +73,11 @@ class NewInstanceDialog : public QDialog, public BasePageProvider {
     QList<BasePage*> getPages() override;
 
     QString instName() const;
+    bool copyTemplateDir() const;
     QString instGroup() const;
     QString iconKey() const;
+    QString instDir() const;
+    void refreshInstDirBox();
 
    public slots:
     void accept() override;
@@ -88,6 +92,7 @@ class NewInstanceDialog : public QDialog, public BasePageProvider {
     Ui::NewInstanceDialog* ui = nullptr;
     PageContainer* m_container = nullptr;
     QDialogButtonBox* m_buttons = nullptr;
+    QCheckBox* m_copyTemplateDirCheckbox = nullptr;
 
     QString InstIconKey;
     ImportPage* importPage = nullptr;
@@ -99,7 +104,12 @@ class NewInstanceDialog : public QDialog, public BasePageProvider {
 
     QString importVersion;
 
+    QString m_suggestedName;
+    bool m_nameFieldSelectedOnce = false;
+    bool m_nameFieldEditedByUser = false;
+
     QString m_searchTerm;
 
     void importIconNow();
+    bool eventFilter(QObject* watched, QEvent* event) override;
 };

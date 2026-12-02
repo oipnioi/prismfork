@@ -39,6 +39,8 @@
 #include <QStringList>
 #include <QUrl>
 
+#include "modplatform/ModIndex.h"
+
 struct ModLicense {
     QString name = {};
     QString id = {};
@@ -140,6 +142,8 @@ struct ModDetails {
 
     QStringList dependencies = {};
 
+    ModPlatform::ModLoaderType loader = {};
+
     ModDetails() = default;
 
     /** Metadata should be handled manually to properly set the mod status. */
@@ -155,6 +159,7 @@ struct ModDetails {
         , licenses(other.licenses)
         , icon_file(other.icon_file)
         , dependencies(other.dependencies)
+        , loader(other.loader)
     {}
 
     ModDetails& operator=(const ModDetails& other) = default;

@@ -99,6 +99,8 @@ class MainWindow : public QMainWindow {
 
     void onCatChanged(int);
 
+    void updateCatState();
+
     void on_actionAbout_triggered();
 
     void on_actionAddInstance_triggered();
@@ -127,6 +129,8 @@ class MainWindow : public QMainWindow {
     void on_actionViewLogsFolder_triggered();
     void on_actionViewJavaFolder_triggered();
 
+    void on_actionViewTemplateFolder_triggered();
+
     void on_actionViewSkinsFolder_triggered();
 
     void on_actionViewSelectedInstFolder_triggered();
@@ -136,6 +140,8 @@ class MainWindow : public QMainWindow {
     void checkForUpdates();
 
     void on_actionSettings_triggered();
+
+    void on_actionManageSkins_triggered();
 
     void on_actionManageAccounts_triggered();
 
@@ -160,6 +166,8 @@ class MainWindow : public QMainWindow {
     void on_actionDeleteInstance_triggered();
 
     void deleteGroup(QString group);
+    void setGroupIcon(QString group);
+    void removeGroupIcon(QString group);
     void renameGroup(QString group);
     void undoTrashInstance();
 

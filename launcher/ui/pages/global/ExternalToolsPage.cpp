@@ -37,13 +37,16 @@
 #include "ui_ExternalToolsPage.h"
 
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QMessageBox>
 #include <QStandardPaths>
 #include <QTabBar>
+#include <QTreeWidgetItem>
 
 #include <FileSystem.h>
-#include <tools/MCEditTool.h>
 #include "Application.h"
+#include "Commandline.h"
+#include "Json.h"
 #include "settings/SettingsObject.h"
 #include "tools/BaseProfiler.h"
 
@@ -53,9 +56,15 @@ ExternalToolsPage::ExternalToolsPage(QWidget* parent) : QWidget(parent), ui(new 
 
     ui->jsonEditorTextBox->setClearButtonEnabled(true);
 
-    ui->mceditLink->setOpenExternalLinks(true);
     ui->jvisualvmLink->setOpenExternalLinks(true);
     ui->jprofilerLink->setOpenExternalLinks(true);
+
+    ui->worldToolTree->header()->setStretchLastSection(false);
+    ui->worldToolTree->header()->setSectionResizeMode(0, QHeaderView::Interactive);
+    ui->worldToolTree->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+    ui->worldToolTree->header()->setSectionResizeMode(2, QHeaderView::Interactive);
+    ui->worldToolTree->header()->resizeSection(0, 150);
+    ui->worldToolTree->header()->resizeSection(2, 36);
     loadSettings();
 }
 
@@ -66,21 +75,58 @@ ExternalToolsPage::~ExternalToolsPage()
 
 void ExternalToolsPage::loadSettings()
 {
-    auto s = APPLICATION->settings();
+    auto* s = APPLICATION->settings();
     ui->jprofilerPathEdit->setText(s->get("JProfilerPath").toString());
     ui->jvisualvmPathEdit->setText(s->get("JVisualVMPath").toString());
-    ui->mceditPathEdit->setText(s->get("MCEditPath").toString());
 
     // Editors
     ui->jsonEditorTextBox->setText(s->get("JsonEditor").toString());
+
+    // World Tools
+    ui->worldToolTree->clear();
+    const QVariantMap tools = Json::toMap(s->get("WorldTools").toString());
+    for (auto it = tools.constBegin(); it != tools.constEnd(); ++it) {
+        auto* item = new QTreeWidgetItem(ui->worldToolTree);
+        item->setText(0, it.key());
+        item->setText(1, it.value().toString());
+        item->setFlags(item->flags() | Qt::ItemIsEditable);
+        ui->worldToolTree->addTopLevelItem(item);
+        setupWorldToolBrowseBtn(item);
+    }
 }
+
+void ExternalToolsPage::setupWorldToolBrowseBtn(QTreeWidgetItem* item)
+{
+    auto* btn = new QPushButton("...");
+    btn->setFixedWidth(30);
+    connect(btn, &QPushButton::clicked, this, [this, item]() {
+#ifdef Q_OS_WIN
+        const QString filter = tr("Executables (*.exe *.bat);;All Files (*)");
+#else
+        const QString filter = tr("All Files (*)");
+#endif
+        const QString filePath = QFileDialog::getOpenFileName(this, tr("Select Executable"), QString(), filter);
+        if (!filePath.isEmpty()) {
+            QFileInfo fileInfo(filePath);
+            if (!fileInfo.isExecutable()) {
+                QMessageBox::warning(this, tr("Invalid command"), tr("The selected file is not executable"));
+                return;
+            }
+            item->setText(1, Commandline::quoteForSplitCommand(filePath) + " ${WORLD_PATH}");
+            if (item->text(0).trimmed().isEmpty()) {
+                item->setText(0, fileInfo.baseName());
+            }
+        }
+    });
+    ui->worldToolTree->setItemWidget(item, 2, btn);
+}
+
 void ExternalToolsPage::applySettings()
 {
-    auto s = APPLICATION->settings();
+    auto* s = APPLICATION->settings();
 
     s->set("JProfilerPath", ui->jprofilerPathEdit->text());
     s->set("JVisualVMPath", ui->jvisualvmPathEdit->text());
-    s->set("MCEditPath", ui->mceditPathEdit->text());
 
     // Editors
     QString jsonEditor = ui->jsonEditorTextBox->text();
@@ -91,6 +137,18 @@ void ExternalToolsPage::applySettings()
         }
     }
     s->set("JsonEditor", jsonEditor);
+
+    // World Tools
+    QVariantMap tools;
+    auto* item = ui->worldToolTree->topLevelItem(0);
+    for (int i = 1; item != nullptr; item = ui->worldToolTree->topLevelItem(i++)) {
+        const QString name = item->text(0).trimmed();
+        const QString command = item->text(1).trimmed();
+        if (!name.isEmpty() && !command.isEmpty()) {
+            tools.insert(name, command);
+        }
+    }
+    s->set("WorldTools", Json::fromMap(tools));
 }
 
 void ExternalToolsPage::on_jprofilerPathBtn_clicked()
@@ -151,36 +209,21 @@ void ExternalToolsPage::on_jvisualvmCheckBtn_clicked()
     }
 }
 
-void ExternalToolsPage::on_mceditPathBtn_clicked()
+void ExternalToolsPage::on_worldToolAddBtn_clicked()
 {
-    QString raw_dir = ui->mceditPathEdit->text();
-    QString error;
-    do {
-#ifdef Q_OS_MACOS
-        raw_dir = QFileDialog::getOpenFileName(this, tr("MCEdit Application"), raw_dir);
-#else
-        raw_dir = QFileDialog::getExistingDirectory(this, tr("MCEdit Folder"), raw_dir);
-#endif
-        if (raw_dir.isEmpty()) {
-            break;
-        }
-        QString cooked_dir = FS::NormalizePath(raw_dir);
-        if (!APPLICATION->mcedit()->check(cooked_dir, error)) {
-            QMessageBox::critical(this, tr("Error"), tr("Error while checking MCEdit install:\n%1").arg(error));
-            continue;
-        } else {
-            ui->mceditPathEdit->setText(cooked_dir);
-            break;
-        }
-    } while (1);
+    auto* item = new QTreeWidgetItem(ui->worldToolTree);
+    item->setFlags(item->flags() | Qt::ItemIsEditable);
+    ui->worldToolTree->addTopLevelItem(item);
+    setupWorldToolBrowseBtn(item);
+    ui->worldToolTree->setCurrentItem(item);
+    ui->worldToolTree->editItem(item, 0);
 }
-void ExternalToolsPage::on_mceditCheckBtn_clicked()
+
+void ExternalToolsPage::on_worldToolRemoveBtn_clicked()
 {
-    QString error;
-    if (!APPLICATION->mcedit()->check(ui->mceditPathEdit->text(), error)) {
-        QMessageBox::critical(this, tr("Error"), tr("Error while checking MCEdit install:\n%1").arg(error));
-    } else {
-        QMessageBox::information(this, tr("OK"), tr("MCEdit setup seems to be OK"));
+    for (QTreeWidgetItem* item : ui->worldToolTree->selectedItems()) {
+        ui->worldToolTree->takeTopLevelItem(ui->worldToolTree->indexOfTopLevelItem(item));
+        delete item;
     }
 }
 

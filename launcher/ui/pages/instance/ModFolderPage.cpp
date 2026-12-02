@@ -78,13 +78,26 @@ ModFolderPage::ModFolderPage(BaseInstance* inst, ModFolderModel* model, QWidget*
     connect(ui->actionDownloadItem, &QAction::triggered, this, &ModFolderPage::downloadMods);
 
     ui->actionUpdateItem->setToolTip(tr("Try to check or update all selected mods (all mods if none are selected)"));
-    connect(ui->actionUpdateItem, &QAction::triggered, this, &ModFolderPage::updateMods);
+    connect(ui->actionUpdateItem, &QAction::triggered, this, [this] { updateMods(); });
     ui->actionsToolbar->insertActionBefore(ui->actionAddItem, ui->actionUpdateItem);
 
     auto* updateMenu = new QMenu(this);
 
     auto* update = updateMenu->addAction(tr("Check for Updates"));
-    connect(update, &QAction::triggered, this, &ModFolderPage::updateMods);
+    connect(update, &QAction::triggered, this, [this] { updateMods(); });
+
+    auto* updateReleasesOnly = updateMenu->addAction(tr("Check for Updates (Release only)"));
+    connect(updateReleasesOnly, &QAction::triggered, this, [this] { updateMods(false, { ModPlatform::IndexedVersionType::Release }); });
+
+    auto* updateIncludeBetas = updateMenu->addAction(tr("Check for Updates (Release and Beta)"));
+    connect(updateIncludeBetas, &QAction::triggered, this,
+            [this] { updateMods(false, { ModPlatform::IndexedVersionType::Release, ModPlatform::IndexedVersionType::Beta }); });
+
+    auto* updateIncludeAlphas = updateMenu->addAction(tr("Check for Updates (Release, Beta and Alpha)"));
+    connect(updateIncludeAlphas, &QAction::triggered, this, [this] {
+        updateMods(false, { ModPlatform::IndexedVersionType::Release, ModPlatform::IndexedVersionType::Beta,
+                            ModPlatform::IndexedVersionType::Alpha });
+    });
 
     updateMenu->addAction(ui->actionVerifyItemDependencies);
     connect(ui->actionVerifyItemDependencies, &QAction::triggered, this, [this] { updateMods(true); });
@@ -110,6 +123,8 @@ ModFolderPage::ModFolderPage(BaseInstance* inst, ModFolderModel* model, QWidget*
     ui->actionsToolbar->insertActionAfter(ui->actionViewHomepage, ui->actionExportMetadata);
 
     ui->actionsToolbar->insertActionAfter(ui->actionViewFolder, ui->actionViewConfigs);
+    ui->actionsToolbar->insertActionAfter(ui->actionChangeVersion, ui->actionLockUpdates);
+    ui->actionsToolbar->insertActionAfter(ui->actionLockUpdates, ui->actionUnlockUpdates);
 }
 
 bool ModFolderPage::shouldDisplay() const
@@ -142,13 +157,19 @@ void ModFolderPage::removeItems(const QItemSelection& selection)
     auto indexes = selection.indexes();
     auto affected = m_model->getAffectedMods(indexes, EnableAction::DISABLE);
     if (!affected.isEmpty()) {
-        auto response = CustomMessageBox::selectable(this, tr("Confirm Disable"),
-                                                     tr("The mods you are trying to delete are required by %1 mods.\n"
-                                                        "Do you want to disable them?")
-                                                         .arg(affected.length()),
-                                                     QMessageBox::Warning, QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel,
-                                                     QMessageBox::Cancel)
-                            ->exec();
+        auto* box = CustomMessageBox::selectable(this, tr("Confirm Disable"),
+                                                 tr("The mods you are trying to delete are required by %1 mods.\n"
+                                                    "Do you want to disable them?")
+                                                     .arg(affected.length()),
+                                                 QMessageBox::Warning, QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel,
+                                                 QMessageBox::Cancel);
+        QString details = tr("The following mods depend on the mod(s) you want to remove:");
+        for (const auto& indx : affected) {
+            const Mod& mod = m_model->at(indx.row());
+            details += QString("\n- %1 (%2)").arg(mod.name(), mod.internal_id());
+        }
+        box->setDetailedText(details);
+        const auto response = box->exec();
 
         if (response == QMessageBox::Cancel) {
             return;
@@ -218,7 +239,7 @@ void ModFolderPage::downloadDialogFinished(int result)
     }
 }
 
-void ModFolderPage::updateMods(bool includeDeps)
+void ModFolderPage::updateMods(bool includeDeps, std::vector<ModPlatform::IndexedVersionType> releaseTypes)
 {
     if (m_instance->typeName() != "Minecraft") {
         return;  // this is a null instance or a legacy instance
@@ -253,7 +274,8 @@ void ModFolderPage::updateMods(bool includeDeps)
         modsList = m_model->allResources();
     }
 
-    ResourceUpdateDialog updateDialog(this, m_instance, m_model, modsList, includeDeps, profile->getModLoadersList());
+    ResourceUpdateDialog updateDialog(this, m_instance, m_model, modsList, includeDeps, profile->getModLoadersList(),
+                                      std::move(releaseTypes));
     updateDialog.checkCandidates();
 
     if (updateDialog.aborted()) {
