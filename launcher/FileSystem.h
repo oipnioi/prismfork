@@ -40,6 +40,7 @@
 #include "Exception.h"
 #include "Filter.h"
 
+#include <optional>
 #include <system_error>
 
 #include <QDir>
@@ -574,5 +575,7 @@ QString getPathNameInLocal8bit(const QString& file);
 #endif
 
 QString getUniqueResourceName(const QString& filePath);
+
+std::optional<QString> getSafePathInRoot(const QString& basePath, const QString& entryName);
 
 }  // namespace FS

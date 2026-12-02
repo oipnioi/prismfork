@@ -8,6 +8,7 @@
 #include <QMutex>
 #include <QSet>
 #include <QSortFilterProxyModel>
+#include <QThread>
 #include <QTreeView>
 
 #include "Resource.h"
@@ -266,6 +267,7 @@ class ResourceFolderModel : public QAbstractListModel {
     // Runs off-thread
     ConcurrentTask m_resourceResolver;
     bool m_resourceResolverRunning = false;
+    QThread m_resourceResolverThread{ this };
 
     QMap<int, Task::Ptr> m_active_parse_tasks;
     std::atomic<int> m_next_resolution_ticket = 0;

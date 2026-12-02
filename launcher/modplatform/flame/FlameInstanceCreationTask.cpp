@@ -108,6 +108,8 @@ bool FlameCreationTask::updateInstance()
         }
     }
 
+    m_rootPath = QFileInfo(inst->gameRoot()).fileName();
+
     QString index_path(FS::PathCombine(m_stagingPath, "manifest.json"));
 
     try {
@@ -366,7 +368,7 @@ std::unique_ptr<MinecraftInstance> FlameCreationTask::createInstance()
             // Create a list of overrides in "overrides.txt" inside flame/
             Override::createOverrides("overrides", parent_folder, overridePath);
 
-            QString mcPath = FS::PathCombine(m_stagingPath, "minecraft");
+            QString mcPath = FS::PathCombine(m_stagingPath, m_rootPath);
             if (!FS::move(overridePath, mcPath)) {
                 setError(tr("Could not rename the overrides folder:\n") + m_pack.overrides);
                 return nullptr;
@@ -610,12 +612,18 @@ void FlameCreationTask::setupDownloadJob(QEventLoop& loop)
             relpath += ".disabled";
         }
 
-        relpath = FS::PathCombine("minecraft", relpath);
-        auto path = FS::PathCombine(m_stagingPath, relpath);
+        relpath = FS::PathCombine(m_rootPath, relpath);
+        auto path = FS::getSafePathInRoot(m_stagingPath, relpath);
+        if (!path) {
+            emitFailed(tr("The modpack is trying to download a file outside of the instance folder (%1). This is a security risk and isn't "
+                          "allowed.")
+                           .arg(relpath));
+            return;
+        }
 
         if (!result.version.downloadUrl.isEmpty()) {
-            qDebug() << "Will download" << result.version.downloadUrl << "to" << path;
-            auto dl = Net::ApiDownload::makeFile(result.version.downloadUrl, path);
+            qDebug() << "Will download" << result.version.downloadUrl << "to" << *path;
+            auto dl = Net::ApiDownload::makeFile(result.version.downloadUrl, *path);
             m_filesJob->addNetAction(dl);
         }
     }

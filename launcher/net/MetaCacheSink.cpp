@@ -106,7 +106,8 @@ Task::State MetaCacheSink::finalizeCache(QNetworkReply& reply)
             auto expires_header = reply.rawHeader("Expires");
             qCDebug(taskMetaCacheLogC) << "Parsing 'Expires' header with" << expires_header;
 
-            qint64 max_age = QDateTime::fromString(expires_header).toSecsSinceEpoch() - QDateTime::currentSecsSinceEpoch();
+            const auto expiresDate = QDateTime::fromString(expires_header, "ddd, dd MMM yyyy HH:mm:ss 'GMT'");
+            qint64 max_age = expiresDate.toSecsSinceEpoch() - QDateTime::currentSecsSinceEpoch();
             m_entry->setMaximumAge(max_age);
         } else {
             m_entry->setMaximumAge(MAX_TIME_TO_EXPIRE);
@@ -124,6 +125,7 @@ Task::State MetaCacheSink::finalizeCache(QNetworkReply& reply)
     }
 
     m_entry->setStale(false);
+    m_entry->setLastRefresh(QDateTime::currentSecsSinceEpoch());
     APPLICATION->metacache()->updateEntry(m_entry);
 
     return Task::State::Succeeded;

@@ -63,18 +63,22 @@ ModrinthPage::ModrinthPage(NewInstanceDialog* dialog, QWidget* parent)
     m_ui->setupUi(this);
     createFilterWidget();
 
-    m_ui->searchEdit->installEventFilter(this);
     m_model = new Modrinth::ModpackListModel(this);
     m_ui->packView->setModel(m_model);
 
     m_ui->versionSelectionBox->view()->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_ui->versionSelectionBox->view()->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    m_ui->versionSelectionBox->view()->parentWidget()->setMaximumHeight(300);
 
     m_search_timer.setTimerType(Qt::TimerType::CoarseTimer);
     m_search_timer.setSingleShot(true);
 
     connect(&m_search_timer, &QTimer::timeout, this, &ModrinthPage::triggerSearch);
+    connect(m_ui->searchEdit, &QLineEdit::textEdited, this, [this] {
+        if (m_search_timer.isActive()) {
+            m_search_timer.stop();
+        }
+        m_search_timer.start(350);
+    });
 
     m_fetch_progress.hideIfInactive(true);
     m_fetch_progress.setFixedHeight(24);
@@ -111,24 +115,6 @@ void ModrinthPage::openedImpl()
     BasePage::openedImpl();
     suggestCurrent();
     triggerSearch();
-}
-
-bool ModrinthPage::eventFilter(QObject* watched, QEvent* event)
-{
-    if (watched == m_ui->searchEdit && event->type() == QEvent::KeyPress) {
-        auto* keyEvent = reinterpret_cast<QKeyEvent*>(event);
-        if (keyEvent->key() == Qt::Key_Return) {
-            this->triggerSearch();
-            keyEvent->accept();
-            return true;
-        } else {
-            if (m_search_timer.isActive())
-                m_search_timer.stop();
-
-            m_search_timer.start(350);
-        }
-    }
-    return QObject::eventFilter(watched, event);
 }
 
 void ModrinthPage::onSelectionChanged(QModelIndex curr, [[maybe_unused]] QModelIndex prev)

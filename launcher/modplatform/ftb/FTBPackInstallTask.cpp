@@ -302,12 +302,19 @@ void PackInstallTask::downloadPack()
         if (file.serverOnly || file.url.isEmpty())
             continue;
 
-        auto path = FS::PathCombine(m_stagingPath, ".minecraft", file.path, file.name);
-        qDebug() << "Will try to download" << file.url << "to" << path;
+        auto basePath = FS::PathCombine(m_stagingPath, ".minecraft");
+        auto targetPath = FS::PathCombine(file.path, file.name);
+        auto path = FS::getSafePathInRoot(basePath, targetPath);
+        if (!path) {
+            qWarning() << "Blocked path traversal in" << targetPath;
+            emitFailed(tr("Blocked path traversal in %1").arg(targetPath));
+            return;
+        }
+        qDebug() << "Will try to download" << file.url << "to" << *path;
 
         QFileInfo file_info(file.name);
 
-        auto dl = Net::Download::makeFile(file.url, path);
+        auto dl = Net::Download::makeFile(file.url, *path);
         if (!file.sha1.isEmpty()) {
             dl->addValidator(new Net::ChecksumValidator(QCryptographicHash::Sha1, file.sha1));
         }
@@ -370,14 +377,21 @@ void PackInstallTask::copyBlockedMods()
             continue;
         }
 
-        auto dest_path = FS::PathCombine(m_stagingPath, ".minecraft", mod.targetFolder, mod.name);
+        auto basePath = FS::PathCombine(m_stagingPath, ".minecraft");
+        auto targetPath = FS::PathCombine(mod.targetFolder, mod.name);
+        auto dest_path = FS::getSafePathInRoot(basePath, targetPath);
+        if (!dest_path) {
+            qWarning() << "Blocked path traversal in" << targetPath;
+            emitFailed(tr("Blocked path traversal in %1").arg(targetPath));
+            return;
+        }
 
         setStatus(tr("Copying Blocked Mods (%1 out of %2 are done)").arg(QString::number(i), QString::number(total)));
 
-        qDebug() << "Will try to copy" << mod.localPath << "to" << dest_path;
+        qDebug() << "Will try to copy" << mod.localPath << "to" << *dest_path;
 
-        if (!FS::copy(mod.localPath, dest_path)()) {
-            qDebug() << "Copy of" << mod.localPath << "to" << dest_path << "Failed";
+        if (!FS::copy(mod.localPath, *dest_path)()) {
+            qDebug() << "Copy of" << mod.localPath << "to" << *dest_path << "Failed";
         }
 
         i++;

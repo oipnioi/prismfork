@@ -126,6 +126,11 @@ void ResourceDownloadDialog::initializeContainer()
 #endif
 
     m_container = new PageContainer(this, {}, this);
+    for (auto* page : m_container->getPages()) {
+        if (auto* resPage = dynamic_cast<ResourcePage*>(page); resPage && resPage->getModel()) {
+            resPage->getModel()->setResourceList(m_base_model);
+        }
+    }
     m_container->setSizePolicy(QSizePolicy::Policy::Preferred, QSizePolicy::Policy::Expanding);
     m_container->layout()->setContentsMargins(0, 0, 0, 0);
     m_vertical_layout.addWidget(m_container);

@@ -23,6 +23,7 @@
 #include "net/NetJob.h"
 
 #include "modplatform/ModIndex.h"
+#include "minecraft/mod/ResourceFolderModel.h"
 
 #include "ui/widgets/ProjectItem.h"
 
@@ -41,6 +42,36 @@ ResourceModel::ResourceModel(ResourceAPI* api) : m_api(api)
 ResourceModel::~ResourceModel()
 {
     s_running_models.find(this).value() = false;
+}
+
+bool ResourceModel::isPackInstalled(ModPlatform::IndexedPack::Ptr pack) const
+{
+    if (!m_resourceList) {
+        return false;
+    }
+
+    for (qsizetype i = 0; i < m_resourceList->size(); ++i) {
+        const auto& resource = m_resourceList->at(static_cast<int>(i));
+        if (auto meta = resource.metadata(); meta && meta->provider == pack->provider && meta->project_id == pack->addonId) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QVariant ResourceModel::getInstalledPackVersion(ModPlatform::IndexedPack::Ptr pack) const
+{
+    if (!m_resourceList) {
+        return {};
+    }
+
+    for (qsizetype i = 0; i < m_resourceList->size(); ++i) {
+        const auto& resource = m_resourceList->at(static_cast<int>(i));
+        if (auto meta = resource.metadata(); meta && meta->provider == pack->provider && meta->project_id == pack->addonId) {
+            return meta->version();
+        }
+    }
+    return {};
 }
 
 auto ResourceModel::data(const QModelIndex& index, int role) const -> QVariant

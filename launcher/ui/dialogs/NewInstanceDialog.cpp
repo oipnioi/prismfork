@@ -244,12 +244,14 @@ void NewInstanceDialog::setSuggestedIconFromFile(const QString& path, const QStr
 
 void NewInstanceDialog::setSuggestedIcon(const QString& key)
 {
-    if (key == "default")
-        return;
-
-    auto icon = APPLICATION->icons()->getIcon(key);
     importIcon = false;
 
+    if (key == "default") {
+        ui->iconButton->setIcon(APPLICATION->icons()->getIcon(InstIconKey));
+        return;
+    }
+
+    auto icon = APPLICATION->icons()->getIcon(key);
     ui->iconButton->setIcon(icon);
 }
 

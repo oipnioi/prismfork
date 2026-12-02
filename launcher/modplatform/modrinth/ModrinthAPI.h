@@ -61,15 +61,6 @@ class ModrinthAPI : public ResourceAPI {
         return l.join(',');
     }
 
-    static auto getCategoriesFilters(const QStringList& categories) -> QString
-    {
-        QStringList l;
-        for (const auto& cat : categories) {
-            l << QString("\"categories:%1\"").arg(cat);
-        }
-        return l.join(',');
-    }
-
     static QString getSideFilters(ModPlatform::Side side)
     {
         switch (side) {
@@ -140,7 +131,9 @@ class ModrinthAPI : public ResourceAPI {
             }
         }
         if (args.categoryIds.has_value() && !args.categoryIds->empty()) {
-            facets_list.append(QString("[%1]").arg(getCategoriesFilters(args.categoryIds.value())));
+            for (const auto& category : args.categoryIds.value()) {
+                facets_list.append(QString(R"(["categories:%1"])").arg(category));
+            }
         }
         if (args.openSource) {
             facets_list.append("[\"open_source:true\"]");

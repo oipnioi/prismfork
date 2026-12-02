@@ -62,16 +62,20 @@ ResourcePage::ResourcePage(ResourceDownloadDialog* parent, BaseInstance& baseIns
 {
     m_ui->setupUi(this);
 
-    m_ui->searchEdit->installEventFilter(this);
-
     m_ui->versionSelectionBox->view()->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_ui->versionSelectionBox->view()->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    m_ui->versionSelectionBox->view()->parentWidget()->setMaximumHeight(300);
 
     m_searchTimer.setTimerType(Qt::TimerType::CoarseTimer);
     m_searchTimer.setSingleShot(true);
 
     connect(&m_searchTimer, &QTimer::timeout, this, &ResourcePage::triggerSearch);
+
+    connect(m_ui->searchEdit, &QLineEdit::textEdited, this, [this] {
+        if (m_searchTimer.isActive()) {
+            m_searchTimer.stop();
+        }
+        m_searchTimer.start(350);
+    });
 
     // hide progress bar to prevent weird artifact
     m_fetchProgress.hide();
@@ -132,25 +136,10 @@ auto ResourcePage::eventFilter(QObject* watched, QEvent* event) -> bool
 {
     if (event->type() == QEvent::KeyPress) {
         auto* keyEvent = static_cast<QKeyEvent*>(event);
-        if (watched == m_ui->searchEdit) {
-            if (keyEvent->key() == Qt::Key_Return) {
-                triggerSearch();
-                keyEvent->accept();
-                return true;
-            }
-            if (m_searchTimer.isActive()) {
-                m_searchTimer.stop();
-            }
-
-            m_searchTimer.start(350);
-
-        } else if (watched == m_ui->packView) {
-            // stop the event from going to the confirm button
-            if (keyEvent->key() == Qt::Key_Return) {
-                onResourceToggle(m_ui->packView->currentIndex());
-                keyEvent->accept();
-                return true;
-            }
+        if (watched == m_ui->packView && keyEvent->key() == Qt::Key_Return) {  // stop the event from going to the confirm button
+            onResourceToggle(m_ui->packView->currentIndex());
+            keyEvent->accept();
+            return true;
         }
     } else if (watched == m_ui->packView->viewport() && event->type() == QEvent::MouseButtonPress) {
         auto* mouseEvent = static_cast<QMouseEvent*>(event);
@@ -421,7 +410,7 @@ void ResourcePage::onResourceSelected()
     }
 
     auto currentPack = getCurrentPack();
-    if (!currentPack || !currentPack->versionsLoaded || currentPack->versions.size() < m_selectedVersionIndex) {
+    if (!currentPack || !currentPack->versionsLoaded || currentPack->versions.size() <= m_selectedVersionIndex) {
         return;
     }
 
@@ -445,6 +434,9 @@ void ResourcePage::onResourceSelected()
 
 void ResourcePage::onResourceToggle(const QModelIndex& index)
 {
+    if (!index.isValid()) {
+        return;
+    }
     const bool isSelected = index == m_ui->packView->currentIndex();
     auto pack = m_model->data(index, Qt::UserRole).value<ModPlatform::IndexedPack::Ptr>();
 
@@ -490,15 +482,25 @@ void ResourcePage::onResourceToggle(const QModelIndex& index)
 
 void ResourcePage::openUrl(const QUrl& url)
 {
+    QUrl resolvedUrl = url;
+    if (resolvedUrl.scheme().isEmpty()) {
+        QString query = resolvedUrl.query(QUrl::FullyDecoded);
+
+        if (query.startsWith("remoteUrl=")) {
+            // attempt to resolve url from warning page
+            query.remove(0, 10);
+            resolvedUrl = QUrl::fromPercentEncoding(query.toUtf8());  // double decoding is necessary
+        }
+    }
     // do not allow other url schemes for security reasons
-    if (!(url.scheme() == "http" || url.scheme() == "https")) {
-        qWarning() << "Unsupported scheme" << url.scheme();
+    if (!(resolvedUrl.scheme() == "http" || resolvedUrl.scheme() == "https")) {
+        qWarning() << "Unsupported scheme" << resolvedUrl.scheme();
         return;
     }
 
     // detect URLs and search instead
 
-    const QString address = url.host() + url.path();
+    const QString address = resolvedUrl.host() + resolvedUrl.path();
     QRegularExpressionMatch match;
     QString page;
 
@@ -524,7 +526,7 @@ void ResourcePage::openUrl(const QUrl& url)
             auto* model = newPage->m_model;
             QListView* view = newPage->m_ui->packView;
 
-            auto jump = [url, slug, model, view] {
+            auto jump = [resolvedUrl, slug, model, view] {
                 for (int row = 0; row < model->rowCount({}); row++) {
                     const QModelIndex index = model->index(row);
                     const auto pack = model->data(index, Qt::UserRole).value<ModPlatform::IndexedPack::Ptr>();
@@ -536,14 +538,14 @@ void ResourcePage::openUrl(const QUrl& url)
                 }
 
                 // The final fallback.
-                QDesktopServices::openUrl(url);
+                QDesktopServices::openUrl(resolvedUrl);
             };
 
             searchEdit->setText(slug);
             newPage->triggerSearch();
 
             if (model->hasActiveSearchJob()) {
-                connect(model->activeSearchJob().get(), &Task::finished, jump);
+                connect(model->activeSearchJob().get(), &Task::finished, newPage, jump);
             } else {
                 jump();
             }
@@ -553,7 +555,7 @@ void ResourcePage::openUrl(const QUrl& url)
     }
 
     // open in the user's web browser
-    QDesktopServices::openUrl(url);
+    QDesktopServices::openUrl(resolvedUrl);
 }
 
 void ResourcePage::openProject(const QVariant& projectID)
@@ -602,7 +604,7 @@ void ResourcePage::openProject(const QVariant& projectID)
     triggerSearch();
 
     if (m_model->hasActiveSearchJob()) {
-        connect(m_model->activeSearchJob().get(), &Task::finished, jump);
+        connect(m_model->activeSearchJob().get(), &Task::finished, this, jump);
     } else {
         jump();
     }

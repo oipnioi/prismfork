@@ -121,6 +121,6 @@ class ModpackListModel : public QAbstractListModel {
     std::shared_ptr<QByteArray> m_allResponse = std::make_shared<QByteArray>();
     QByteArray m_specific_response;
 
-    int m_modpacks_per_page = 20;
+    int m_modpacks_per_page = 25;
 };
 }  // namespace Modrinth

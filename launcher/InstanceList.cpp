@@ -207,8 +207,14 @@ bool InstanceList::setData(const QModelIndex& index, const QVariant& value, int 
     }
     BaseInstance* pdata = static_cast<BaseInstance*>(index.internalPointer());
     auto newName = value.toString();
+    newName.replace('\n', ' ');
+    newName = newName.trimmed();
+    newName.truncate(128);
     if (pdata->name() == newName) {
         return true;
+    }
+    if (newName.isEmpty()) {
+        return false;
     }
     pdata->setName(newName);
     return true;

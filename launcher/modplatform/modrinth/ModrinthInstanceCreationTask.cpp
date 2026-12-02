@@ -316,6 +316,7 @@ std::unique_ptr<MinecraftInstance> ModrinthCreationTask::createInstance()
         endedWell = false;
         setError(reason);
     });
+    connect(downloadMods.get(), &NetJob::aborted, this, [&endedWell]() { endedWell = false; });
     connect(downloadMods.get(), &NetJob::finished, &loop, &QEventLoop::quit);
     connect(downloadMods.get(), &NetJob::progress, [this](qint64 current, qint64 total) {
         setDetails(tr("%1 out of %2 complete").arg(current).arg(total));
@@ -324,8 +325,9 @@ std::unique_ptr<MinecraftInstance> ModrinthCreationTask::createInstance()
     connect(downloadMods.get(), &NetJob::stepProgress, this, &ModrinthCreationTask::propagateStepProgress);
 
     setStatus(tr("Downloading mods..."));
-    downloadMods->start();
     m_task = downloadMods;
+    setAbortable(true);
+    downloadMods->start();
 
     loop.exec();
 
@@ -340,6 +342,7 @@ std::unique_ptr<MinecraftInstance> ModrinthCreationTask::createInstance()
     QDir folder = FS::PathCombine(instance->modsRoot(), ".index");
     auto ensureMetadataTask = makeShared<EnsureMetadataTask>(resources, folder, ModPlatform::ResourceProvider::MODRINTH);
     connect(ensureMetadataTask.get(), &Task::succeeded, this, [&endedWell]() { endedWell = true; });
+    connect(ensureMetadataTask.get(), &Task::aborted, this, [&endedWell]() { endedWell = false; });
     connect(ensureMetadataTask.get(), &Task::finished, &ensureMetaLoop, &QEventLoop::quit);
     connect(ensureMetadataTask.get(), &Task::progress, [this](qint64 current, qint64 total) {
         setDetails(tr("%1 out of %2 complete").arg(current).arg(total));
@@ -347,8 +350,9 @@ std::unique_ptr<MinecraftInstance> ModrinthCreationTask::createInstance()
     });
     connect(ensureMetadataTask.get(), &Task::stepProgress, this, &ModrinthCreationTask::propagateStepProgress);
 
-    ensureMetadataTask->start();
     m_task = ensureMetadataTask;
+    setAbortable(true);
+    ensureMetadataTask->start();
 
     ensureMetaLoop.exec();
     for (auto* resource : resources) {

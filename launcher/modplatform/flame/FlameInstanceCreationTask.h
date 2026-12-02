@@ -96,6 +96,7 @@ class FlameCreationTask final : public InstanceCreationTask {
     QList<std::pair<QString, QString>> m_otherResources;
 
     std::optional<BaseInstance*> m_instance;
+    QString m_rootPath = "minecraft";
 
     QStringList m_selectedOptionalMods;
 };

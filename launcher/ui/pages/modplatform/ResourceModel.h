@@ -18,6 +18,7 @@
 
 class NetJob;
 class ResourceAPI;
+class ResourceFolderModel;
 
 namespace ModPlatform {
 struct IndexedPack;
@@ -53,7 +54,8 @@ class ResourceModel : public QAbstractListModel {
 
     auto getSortingMethods() const { return m_api->getSortingMethods(); }
 
-    virtual QVariant getInstalledPackVersion(ModPlatform::IndexedPack::Ptr) const { return {}; }
+    void setResourceList(ResourceFolderModel* list) { m_resourceList = list; }
+    virtual QVariant getInstalledPackVersion(ModPlatform::IndexedPack::Ptr) const;
     /** Whether the version is opted out or not. Currently only makes sense in CF. */
     virtual bool optedOut(const ModPlatform::IndexedVersion& ver) const
     {
@@ -108,7 +110,7 @@ class ResourceModel : public QAbstractListModel {
 
     auto getCurrentSortingMethodByIndex() const -> std::optional<ResourceAPI::SortingMethod>;
 
-    virtual bool isPackInstalled(ModPlatform::IndexedPack::Ptr) const { return false; }
+    virtual bool isPackInstalled(ModPlatform::IndexedPack::Ptr) const;
 
    protected:
     /* Basic search parameters */
@@ -117,6 +119,7 @@ class ResourceModel : public QAbstractListModel {
     QString m_search_term;
     unsigned int m_current_sort_index = 0;
 
+    ResourceFolderModel* m_resourceList = nullptr;
     std::unique_ptr<ResourceAPI> m_api;
 
     // Job for searching for new entries

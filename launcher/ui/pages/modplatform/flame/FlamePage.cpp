@@ -57,18 +57,22 @@ FlamePage::FlamePage(NewInstanceDialog* dialog, QWidget* parent)
     : QWidget(parent), m_ui(new Ui::FlamePage), m_dialog(dialog), m_fetch_progress(this, false)
 {
     m_ui->setupUi(this);
-    m_ui->searchEdit->installEventFilter(this);
     m_listModel = new Flame::ListModel(this);
     m_ui->packView->setModel(m_listModel);
 
     m_ui->versionSelectionBox->view()->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_ui->versionSelectionBox->view()->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    m_ui->versionSelectionBox->view()->parentWidget()->setMaximumHeight(300);
 
     m_search_timer.setTimerType(Qt::TimerType::CoarseTimer);
     m_search_timer.setSingleShot(true);
 
     connect(&m_search_timer, &QTimer::timeout, this, &FlamePage::triggerSearch);
+    connect(m_ui->searchEdit, &QLineEdit::textEdited, this, [this] {
+        if (m_search_timer.isActive()) {
+            m_search_timer.stop();
+        }
+        m_search_timer.start(350);
+    });
 
     m_fetch_progress.hideIfInactive(true);
     m_fetch_progress.setFixedHeight(24);
@@ -96,24 +100,6 @@ FlamePage::FlamePage(NewInstanceDialog* dialog, QWidget* parent)
 FlamePage::~FlamePage()
 {
     delete m_ui;
-}
-
-bool FlamePage::eventFilter(QObject* watched, QEvent* event)
-{
-    if (watched == m_ui->searchEdit && event->type() == QEvent::KeyPress) {
-        QKeyEvent* keyEvent = static_cast<QKeyEvent*>(event);
-        if (keyEvent->key() == Qt::Key_Return) {
-            triggerSearch();
-            keyEvent->accept();
-            return true;
-        } else {
-            if (m_search_timer.isActive())
-                m_search_timer.stop();
-
-            m_search_timer.start(350);
-        }
-    }
-    return QWidget::eventFilter(watched, event);
 }
 
 bool FlamePage::shouldDisplay() const

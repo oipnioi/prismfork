@@ -47,10 +47,14 @@ PostLaunchCommand::PostLaunchCommand(LaunchTask* parent) : LaunchStep(parent)
 
 void PostLaunchCommand::executeTask()
 {
-    auto cmd = m_parent->substituteVariables(m_command);
-    emit logLine(tr("Running Post-Launch command: %1").arg(cmd), MessageLevel::Launcher);
-    auto args = QProcess::splitCommand(cmd);
-
+    auto args = m_parent->substituteVariables(m_command);
+    emit logLine(tr("Running Post-Launch command: %1").arg(args.join(' ')), MessageLevel::Launcher);
+    if (args.isEmpty()) {
+        auto error = tr("Post-Launch command is empty, skipping.");
+        emit logLine(error, MessageLevel::Fatal);
+        emitFailed(error);
+        return;
+    }
     const QString program = args.takeFirst();
     m_process.start(program, args);
 }
