@@ -97,6 +97,7 @@
 #include <QNetworkAccessManager>
 #include <QStringList>
 #include <QStringLiteral>
+#include <QStyle>
 #include <QStyleFactory>
 #include <QTranslator>
 #include <QWindow>
@@ -112,7 +113,6 @@
 
 #include "tools/JProfiler.h"
 #include "tools/JVisualVM.h"
-#include "tools/MCEditTool.h"
 
 #include "settings/INISettingsObject.h"
 #include "settings/Setting.h"
@@ -652,8 +652,8 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
 
         m_settings->registerSetting("NumberOfConcurrentTasks", 10);
         m_settings->registerSetting("NumberOfConcurrentDownloads", 6);
-        m_settings->registerSetting("NumberOfManualRetries", 1);
-        m_settings->registerSetting("RequestTimeout", 60);
+        m_settings->registerSetting("NetworkRetryLimit", 2);
+        m_settings->registerSetting("RequestTimeout", 15);
 
         QString defaultMonospace;
         int defaultSize = 11;
@@ -1050,11 +1050,6 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         profiler->registerSettings(m_settings.get());
     }
 
-    // Create the MCEdit thing... why is this here?
-    {
-        m_mcedit.reset(new MCEditTool(m_settings.get()));
-    }
-
 #ifdef Q_OS_MACOS
     connect(this, &Application::clickedOnDock, [this]() { this->showMainWindow(); });
 #endif
@@ -1213,11 +1208,10 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         installEventFilter(new ToolTipFilter);
     }
 
-    if (createSetupWizard()) {
-        return;
+    // the setup wizard applies the selected theme itself before it is shown
+    if (!createSetupWizard()) {
+        m_themeManager->applyCurrentlySelectedTheme(true);
     }
-
-    m_themeManager->applyCurrentlySelectedTheme(true);
     performMainStartupAction();
 }
 
@@ -1250,23 +1244,22 @@ bool Application::createSetupWizard()
     bool themeInterventionRequired = !validWidgets || !validIcons;
     bool wizardRequired = javaRequired || languageRequired || pasteInterventionRequired || themeInterventionRequired || askjava;
     if (wizardRequired) {
+        const bool darkMode = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
         // set default theme after going into theme wizard
         if (!validIcons) {
-#if defined(Q_OS_WIN32) && QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-            const QString defaultIcons = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark
-                                             ? QStringLiteral("breeze_dark")
-                                             : QStringLiteral("breeze_light");
-#else
-            const QString defaultIcons = QStringLiteral("breeze_dark");
-#endif
-            settings()->set("IconTheme", defaultIcons);
+            QString defaultIconTheme;
+            if (QApplication::style()->name() == "breeze") {
+                defaultIconTheme = darkMode ? QStringLiteral("breeze_dark") : QStringLiteral("breeze_light");
+            } else {
+                defaultIconTheme = darkMode ? QStringLiteral("flat_white") : QStringLiteral("flat");
+            }
+            settings()->set("IconTheme", defaultIconTheme);
         }
         if (!validWidgets) {
-#if defined(Q_OS_WIN32) && QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-            const QString style =
-                QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark ? QStringLiteral("dark") : QStringLiteral("bright");
-#else
+#if defined(Q_OS_LINUX)
             const QString style = QStringLiteral("system");
+#else
+            const QString style = darkMode ? QStringLiteral("dark") : QStringLiteral("bright");
 #endif
 
             settings()->set("ApplicationTheme", style);
@@ -1274,27 +1267,28 @@ bool Application::createSetupWizard()
 
         m_themeManager->applyCurrentlySelectedTheme(true);
 
-        m_setupWizard = new SetupWizard(nullptr);
+        SetupWizard setupWizard;
         if (languageRequired) {
-            m_setupWizard->addPage(new LanguageWizardPage(m_setupWizard));
+            setupWizard.addPage(new LanguageWizardPage(&setupWizard));
         }
 
         if (javaRequired) {
-            m_setupWizard->addPage(new JavaWizardPage(m_setupWizard));
+            setupWizard.addPage(new JavaWizardPage(&setupWizard));
         } else if (askjava) {
-            m_setupWizard->addPage(new AutoJavaWizardPage(m_setupWizard));
+            setupWizard.addPage(new AutoJavaWizardPage(&setupWizard));
         }
 
         if (pasteInterventionRequired) {
-            m_setupWizard->addPage(new PasteWizardPage(m_setupWizard));
+            setupWizard.addPage(new PasteWizardPage(&setupWizard));
         }
 
         if (themeInterventionRequired) {
-            m_setupWizard->addPage(new ThemeWizardPage(m_setupWizard));
+            setupWizard.addPage(new ThemeWizardPage(&setupWizard));
         }
 
-        connect(m_setupWizard, &QDialog::finished, this, &Application::setupWizardFinished);
-        m_setupWizard->show();
+        if (setupWizard.exec() != QDialog::Accepted) {
+            qWarning() << "Setup wizard was not completed; continuing with the current settings";
+        }
     }
 
     return wizardRequired;
@@ -1338,12 +1332,6 @@ bool Application::event(QEvent* event)
     }
 
     return QApplication::event(event);
-}
-
-void Application::setupWizardFinished(int status)
-{
-    qDebug() << "Wizard result =" << status;
-    performMainStartupAction();
 }
 
 void Application::performMainStartupAction()

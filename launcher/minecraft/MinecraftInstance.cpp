@@ -136,11 +136,13 @@
             for (int i = 0; i + 1 < envList.size(); i += 2) {
                 env.insert(envList[i], envList[i + 1]);
             }
-            return true;
+            break;
         }
     }
-#endif
+    return true;
+#else
     return false;
+#endif
 }
 
 // all of this because keeping things compatible with deprecated old settings
@@ -522,7 +524,7 @@ static QString replaceTokensIn(const QString& text, const QMap<QString, QString>
     int lastCapturedEnd = 0;
     while (i.hasNext()) {
         QRegularExpressionMatch match = i.next();
-        result.append(text.mid(lastCapturedEnd, match.capturedStart()));
+        result.append(text.mid(lastCapturedEnd, match.capturedStart() - lastCapturedEnd));
         QString key = match.captured(1);
         auto iter = with.find(key);
         if (iter != with.end()) {
@@ -608,14 +610,14 @@ QStringList MinecraftInstance::javaArguments()
     args.append(extraArguments());
 
     // OSX dock icon and name
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
     args << "-Xdock:icon=icon.png";
     args << QString("-Xdock:name=\"%1\"").arg(windowTitle());
 #endif
     auto traits_ = traits();
     // HACK: fix issues on macOS with 1.13 snapshots
     // NOTE: Oracle Java option. if there are alternate jvm implementations, this would be the place to customize this for them
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
     if (traits_.contains("FirstThreadOnMacOS")) {
         args << QString("-XstartOnFirstThread");
     }
@@ -948,11 +950,6 @@ QStringList MinecraftInstance::verboseDescription(AuthSessionPtr session, Minecr
                 return aName.localeAwareCompare(bName) < 0;
             });
             for (auto mod : modList) {
-                if (mod->type() == ResourceType::FOLDER) {
-                    out << u8"  [🖿] " + mod->fileinfo().completeBaseName() + " (folder)";
-                    continue;
-                }
-
                 if (mod->enabled()) {
                     out << u8"  [✔] " + mod->fileinfo().completeBaseName();
                 } else {

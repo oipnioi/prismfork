@@ -62,6 +62,7 @@
 ModFolderModel::ModFolderModel(const QDir& dir, BaseInstance* instance, bool is_indexed, bool create_dir, QObject* parent)
     : ResourceFolderModel(QDir(dir), instance, is_indexed, create_dir, parent)
 {
+    m_dir.setFilter(QDir::Readable | QDir::NoDotAndDotDot | QDir::Files);
     m_column_names = QStringList({ "Enable", "Name", "Version", "Last Modified", "Provider", "Size", "Side", "Loaders",
                                    "Minecraft Versions", "Release Type", "Requires", "Required By", "File Name" });
     m_column_names_translated =

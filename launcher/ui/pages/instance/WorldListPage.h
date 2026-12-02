@@ -36,6 +36,7 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QModelIndex>
 
 #include "minecraft/MinecraftInstance.h"
 #include "ui/pages/BasePage.h"
@@ -74,6 +75,7 @@ class WorldListPage : public QMainWindow, public BasePage {
 
    private:
     QModelIndex getSelectedWorld();
+    QModelIndexList getSelectedWorlds();
     bool isWorldSafe(QModelIndex index);
     bool worldSafetyNagQuestion(const QString& actionType);
     void populateWorldToolsMenu();

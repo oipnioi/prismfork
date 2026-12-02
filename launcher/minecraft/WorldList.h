@@ -20,17 +20,29 @@
 #include <QList>
 #include <QMimeData>
 #include <QString>
+#include <memory>
 #include "BaseInstance.h"
 #include "minecraft/World.h"
 
 class QFileSystemWatcher;
+class Task;
 
 class WorldList : public QAbstractListModel {
     Q_OBJECT
    public:
-    enum Columns { NameColumn, GameModeColumn, LastPlayedColumn, SizeColumn, InfoColumn };
+    enum Columns { NameColumn, GameModeColumn, LastPlayedColumn, SizeColumn, ColumnCount };
 
-    enum Roles { ObjectRole = Qt::UserRole + 1, FolderRole, SeedRole, NameRole, GameModeRole, LastPlayedRole, SizeRole, IconFileRole };
+    enum Roles {
+        ObjectRole = Qt::UserRole + 1,
+        FolderRole,
+        SeedRole,
+        NameRole,
+        GameModeRole,
+        LastPlayedRole,
+        SizeRole,
+        IconFileRole,
+        LinkedRole,
+    };
 
     WorldList(const QString& dir, BaseInstance* instance);
 
@@ -48,16 +60,22 @@ class WorldList : public QAbstractListModel {
     virtual bool update();
 
     /// Install a world from location
-    void installWorld(QFileInfo filename);
+    void installWorld(const QFileInfo& filename);
 
-    /// Deletes the mod at the given index.
-    virtual bool deleteWorld(int index);
+    /// Create a task to install a world from location
+    std::unique_ptr<Task> createInstallWorldTask(const QFileInfo& filename);
+
+    /// Create a task to copy the world at the given index.
+    std::unique_ptr<Task> createCopyWorldTask(int index, const QString& name);
+
+    /// Create a task to delete the world at the given index.
+    std::unique_ptr<Task> createDeleteWorldTask(int index);
+
+    /// Remove an already deleted world from the model.
+    bool removeWorldFromModel(const QFileInfo& sourceFile);
 
     /// Removes the world icon, if any
     virtual bool resetIcon(int index);
-
-    /// Deletes all the selected mods
-    virtual bool deleteWorlds(int first, int last);
 
     /// flags, mostly to support drag&drop
     virtual Qt::ItemFlags flags(const QModelIndex& index) const;

@@ -56,7 +56,6 @@ class LocalPeer;
 class InstanceWindow;
 class MainWindow;
 class ViewLogWindow;
-class SetupWizard;
 class GenericPageProvider;
 class QFile;
 class HttpMetaCache;
@@ -71,7 +70,6 @@ class BaseProfilerFactory;
 class BaseDetachedToolFactory;
 class TranslationsModel;
 class ITheme;
-class MCEditTool;
 class ThemeManager;
 class IconTheme;
 class BaseInstance;
@@ -136,8 +134,6 @@ class Application : public QApplication {
     InstanceList* instances() const { return m_instances.get(); }
 
     IconList* icons() const { return m_icons.get(); }
-
-    MCEditTool* mcedit() const { return m_mcedit.get(); }
 
     AccountList* accounts() const { return m_accounts.get(); }
 
@@ -227,7 +223,6 @@ class Application : public QApplication {
     void on_windowClose();
     void messageReceived(const QByteArray& message);
     void controllerFinished();
-    void setupWizardFinished(int status);
 
    private:
     bool handleDataMigration(const QString& currentData, const QString& oldData, const QString& name, const QString& configFile) const;
@@ -263,7 +258,6 @@ class Application : public QApplication {
     std::unique_ptr<JavaInstallList> m_javalist;
     std::unique_ptr<TranslationsModel> m_translations;
     std::unique_ptr<GenericPageProvider> m_globalSettingsProvider;
-    std::unique_ptr<MCEditTool> m_mcedit;
     QSet<QString> m_features;
     std::unique_ptr<ThemeManager> m_themeManager;
 
@@ -300,8 +294,6 @@ class Application : public QApplication {
 
     // peer launcher instance connector - used to implement single instance launcher and signalling
     LocalPeer* m_peerInstance = nullptr;
-
-    SetupWizard* m_setupWizard = nullptr;
 
    public:
     QString m_detectedGLFWPath;

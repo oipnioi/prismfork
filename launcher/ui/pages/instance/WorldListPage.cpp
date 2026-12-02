@@ -37,11 +37,16 @@
 
 #include "WorldListPage.h"
 #include "minecraft/WorldList.h"
+#include "settings/SettingsObject.h"
+#include "tasks/ConcurrentTask.h"
+#include "ui/MultiDecorationItemDelegate.h"
 #include "ui/dialogs/CustomMessageBox.h"
+#include "ui/dialogs/ProgressDialog.h"
 #include "ui_WorldListPage.h"
 
 #include <ui/widgets/PageContainer.h>
 #include <QClipboard>
+#include <QCursor>
 #include <QDialogButtonBox>
 #include <QEvent>
 #include <QInputDialog>
@@ -49,11 +54,12 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QProcess>
-#include <QProcessEnvironment>
 #include <QPushButton>
 #include <QSortFilterProxyModel>
 #include <QTreeView>
 #include <Qt>
+#include <algorithm>
+#include <memory>
 
 #include "AssertHelpers.h"
 #include "Commandline.h"
@@ -77,13 +83,18 @@ class WorldListProxyModel : public QSortFilterProxyModel {
         QModelIndex sourceIndex = mapToSource(index);
 
         if (index.column() == 0 && role == Qt::DecorationRole) {
-            WorldList* worlds = qobject_cast<WorldList*>(sourceModel());
+            QList<MultiDecorationItemDelegate::Icon> icons;
+            auto* worlds = qobject_cast<WorldList*>(sourceModel());
             auto iconFile = worlds->data(sourceIndex, WorldList::IconFileRole).toString();
-            if (iconFile.isNull()) {
-                // NOTE: Minecraft uses the same placeholder for servers AND worlds
-                return QIcon::fromTheme("unknown_server");
+            // NOTE: Minecraft uses the same placeholder for servers AND worlds
+            const auto icon = !iconFile.isNull() ? QIcon(iconFile) : QIcon::fromTheme("unknown_server");
+            icons.append({ .icon = icon, .size = { 64, 64 } });
+            if (worlds->data(sourceIndex, WorldList::LinkedRole).toBool()) {
+                icons.append({ .icon = QIcon::fromTheme("status-linked"), .size = { 16, 16 } });
             }
-            return QIcon(iconFile);
+            QVariant result;
+            result.setValue(icons);
+            return result;
         }
 
         return sourceIndex.data(role);
@@ -106,6 +117,7 @@ WorldListPage::WorldListPage(MinecraftInstance* inst, WorldList* worlds, QWidget
     ui->worldTreeView->installEventFilter(this);
     ui->worldTreeView->setContextMenuPolicy(Qt::CustomContextMenu);
     ui->worldTreeView->setIconSize(QSize(64, 64));
+    ui->worldTreeView->setItemDelegate(new MultiDecorationItemDelegate(this));
     connect(ui->worldTreeView, &QTreeView::customContextMenuRequested, this, &WorldListPage::ShowContextMenu);
     connect(ui->worldTreeView, &QAbstractItemView::activated, this, [this] {
         if (ui->actionJoin->isEnabled()) {
@@ -116,7 +128,6 @@ WorldListPage::WorldListPage(MinecraftInstance* inst, WorldList* worlds, QWidget
     auto head = ui->worldTreeView->header();
     head->setSectionResizeMode(0, QHeaderView::Stretch);
     head->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    head->setSectionResizeMode(4, QHeaderView::ResizeToContents);
 
     connect(ui->worldTreeView->selectionModel(), &QItemSelectionModel::selectionChanged, this, &WorldListPage::worldChanged);
     connect(proxy, &QAbstractItemModel::rowsRemoved, this, &WorldListPage::worldChanged);
@@ -209,24 +220,45 @@ bool WorldListPage::eventFilter(QObject* obj, QEvent* ev)
 
 void WorldListPage::on_actionRemove_triggered()
 {
-    auto proxiedIndex = getSelectedWorld();
-
-    if (!proxiedIndex.isValid())
+    const auto selected = getSelectedWorlds();
+    if (selected.isEmpty()) {
         return;
+    }
 
-    auto result = CustomMessageBox::selectable(this, tr("Confirm Deletion"),
-                                               tr("You are about to delete \"%1\".\n"
-                                                  "The world may be gone forever (A LONG TIME).\n\n"
-                                                  "Are you sure?")
-                                                   .arg(m_worlds->allWorlds().at(proxiedIndex.row()).name()),
-                                               QMessageBox::Warning, QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+    QString text;
+    if (selected.size() == 1) {
+        const auto& world = m_worlds->allWorlds().at(selected.first().row());
+        text = tr("You are about to delete \"%1\".\n"
+                  "The world may be gone forever (A LONG TIME).\n\n"
+                  "Are you sure?")
+                   .arg(world.name());
+    } else {
+        text = tr("You are about to delete %n world(s).\n"
+                  "These worlds may be gone forever (A LONG TIME).\n\n"
+                  "Are you sure?",
+                  nullptr, static_cast<int>(selected.size()));
+    }
+
+    auto result = CustomMessageBox::selectable(this, tr("Confirm Deletion"), text, QMessageBox::Warning, QMessageBox::Yes | QMessageBox::No,
+                                               QMessageBox::No)
                       ->exec();
 
     if (result != QMessageBox::Yes) {
         return;
     }
+
+    auto task = std::make_unique<ConcurrentTask>(tr("Deleting worlds"));
+    for (const auto& index : selected) {
+        if (auto deleteTask = m_worlds->createDeleteWorldTask(index.row())) {
+            task->addTask(Task::Ptr(deleteTask.release()));
+        }
+    }
+
     m_worlds->stopWatching();
-    m_worlds->deleteWorld(proxiedIndex.row());
+
+    ProgressDialog dialog(this);
+    dialog.execWithTask(std::move(task));
+
     m_worlds->startWatching();
 }
 
@@ -292,22 +324,26 @@ void WorldListPage::on_actionData_Packs_triggered()
 
 void WorldListPage::on_actionReset_Icon_triggered()
 {
-    auto proxiedIndex = getSelectedWorld();
-
-    if (!proxiedIndex.isValid())
-        return;
-
-    if (m_worlds->resetIcon(proxiedIndex.row())) {
-        ui->actionReset_Icon->setEnabled(false);
+    for (const auto& index : getSelectedWorlds()) {
+        m_worlds->resetIcon(index.row());
     }
+    worldChanged();
 }
 
 QModelIndex WorldListPage::getSelectedWorld()
 {
-    auto index = ui->worldTreeView->selectionModel()->currentIndex();
+    const auto selected = getSelectedWorlds();
+    return selected.size() == 1 ? selected.first() : QModelIndex();
+}
 
-    auto proxy = (QSortFilterProxyModel*)ui->worldTreeView->model();
-    return proxy->mapToSource(index);
+QModelIndexList WorldListPage::getSelectedWorlds()
+{
+    auto* proxy = dynamic_cast<QSortFilterProxyModel*>(ui->worldTreeView->model());
+    QModelIndexList result;
+    for (const auto& index : ui->worldTreeView->selectionModel()->selectedRows()) {
+        result.append(proxy->mapToSource(index));
+    }
+    return result;
 }
 
 void WorldListPage::on_actionCopy_Seed_triggered()
@@ -384,12 +420,14 @@ void WorldListPage::worldChanged()
     bool enable = index.isValid();
     ui->actionCopy_Seed->setEnabled(enable);
     ui->actionWorldTools->setEnabled(enable);
-    ui->actionRemove->setEnabled(enable);
+    ui->actionRemove->setEnabled(ui->worldTreeView->selectionModel()->hasSelection());
     ui->actionCopy->setEnabled(enable);
     ui->actionRename->setEnabled(enable);
     ui->actionData_Packs->setEnabled(enable);
-    bool hasIcon = !index.data(WorldList::IconFileRole).isNull();
-    ui->actionReset_Icon->setEnabled(enable && hasIcon);
+    const auto selected = getSelectedWorlds();
+    const bool anyHasIcon = std::any_of(selected.begin(), selected.end(),
+                                        [](const auto& world) { return !world.data(WorldList::IconFileRole).isNull(); });
+    ui->actionReset_Icon->setEnabled(anyHasIcon);
 
     auto supportsJoin = m_inst && m_inst->traits().contains("feature:is_quick_play_singleplayer");
     ui->actionJoin->setEnabled(enable && supportsJoin);
@@ -403,13 +441,20 @@ void WorldListPage::on_actionAdd_triggered()
 {
     auto list = GuiUtil::BrowseForFiles(displayName(), tr("Select a Minecraft world zip"), tr("Minecraft World Zip File") + " (*.zip)",
                                         QString(), this->parentWidget());
-    if (!list.empty()) {
-        m_worlds->stopWatching();
-        for (auto filename : list) {
-            m_worlds->installWorld(QFileInfo(filename));
-        }
-        m_worlds->startWatching();
+    if (list.empty()) {
+        return;
     }
+
+    m_worlds->stopWatching();
+    for (const auto& filename : list) {
+        auto task = m_worlds->createInstallWorldTask(QFileInfo(filename));
+        if (!task) {
+            continue;
+        }
+        ProgressDialog dialog(this);
+        dialog.execWithTask(std::move(task));
+    }
+    m_worlds->startWatching();
 }
 
 bool WorldListPage::isWorldSafe(QModelIndex)
@@ -439,15 +484,26 @@ void WorldListPage::on_actionCopy_triggered()
     if (!worldSafetyNagQuestion(tr("Copy World")))
         return;
 
-    auto worldVariant = m_worlds->data(index, WorldList::ObjectRole);
-    auto world = (World*)worldVariant.value<void*>();
+    const auto world = m_worlds->allWorlds().at(index.row());
     bool ok = false;
     QString name =
-        QInputDialog::getText(this, tr("World name"), tr("Enter a new name for the copy."), QLineEdit::Normal, world->name(), &ok);
+        QInputDialog::getText(this, tr("World name"), tr("Enter a new name for the copy."), QLineEdit::Normal, world.name(), &ok);
 
-    if (ok && name.length() > 0) {
-        world->install(m_worlds->dir().absolutePath(), name);
+    if (!ok || name.isEmpty()) {
+        return;
     }
+
+    auto task = m_worlds->createCopyWorldTask(index.row(), name);
+    if (!task) {
+        return;
+    }
+
+    m_worlds->stopWatching();
+
+    ProgressDialog dialog(this);
+    dialog.execWithTask(std::move(task));
+
+    m_worlds->startWatching();
 }
 
 void WorldListPage::on_actionRename_triggered()

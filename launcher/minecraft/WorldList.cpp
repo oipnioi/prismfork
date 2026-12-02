@@ -34,10 +34,11 @@
  */
 
 #include "WorldList.h"
+#include "WorldTasks.h"
 
 #include <FileSystem.h>
 #include <QDebug>
-#include <QDirIterator>
+#include <QDirListing>
 #include <QFileSystemWatcher>
 #include <QMimeData>
 #include <QString>
@@ -123,32 +124,24 @@ QString WorldList::instDirPath() const
     return QFileInfo(m_instance->instanceRoot()).absoluteFilePath();
 }
 
-bool WorldList::deleteWorld(int index)
+bool WorldList::removeWorldFromModel(const QFileInfo& sourceFile)
 {
-    if (index >= m_worlds.size() || index < 0)
-        return false;
-    World& m = m_worlds[index];
-    if (m.destroy()) {
-        beginRemoveRows(QModelIndex(), index, index);
-        m_worlds.removeAt(index);
+    const auto sourcePath = sourceFile.absoluteFilePath();
+
+    for (int row = 0; row < m_worlds.size(); ++row) {
+        if (m_worlds.at(row).container().absoluteFilePath() != sourcePath) {
+            continue;
+        }
+
+        beginRemoveRows(QModelIndex(), row, row);
+        m_worlds.removeAt(row);
         endRemoveRows();
+
         emit changed();
         return true;
     }
-    return false;
-}
 
-bool WorldList::deleteWorlds(int first, int last)
-{
-    for (int i = first; i <= last; i++) {
-        World& m = m_worlds[i];
-        m.destroy();
-    }
-    beginRemoveRows(QModelIndex(), first, last);
-    m_worlds.erase(m_worlds.begin() + first, m_worlds.begin() + last + 1);
-    endRemoveRows();
-    emit changed();
-    return true;
+    return false;
 }
 
 bool WorldList::resetIcon(int row)
@@ -166,7 +159,7 @@ bool WorldList::resetIcon(int row)
 
 int WorldList::columnCount(const QModelIndex& parent) const
 {
-    return parent.isValid() ? 0 : 5;
+    return parent.isValid() ? 0 : ColumnCount;
 }
 
 QVariant WorldList::data(const QModelIndex& index, int role) const
@@ -198,14 +191,6 @@ QVariant WorldList::data(const QModelIndex& index, int role) const
                 case SizeColumn:
                     return locale.formattedDataSize(world.bytes());
 
-                case InfoColumn:
-                    if (world.isSymLinkUnder(instDirPath())) {
-                        return tr("This world is symbolically linked from elsewhere.");
-                    }
-                    if (world.isMoreThanOneHardLink()) {
-                        return tr("\nThis world is hard linked elsewhere.");
-                    }
-                    return "";
                 default:
                     return QVariant();
             }
@@ -216,14 +201,14 @@ QVariant WorldList::data(const QModelIndex& index, int role) const
             return data(index, Qt::DisplayRole);
 
         case Qt::ToolTipRole: {
-            if (column == InfoColumn) {
+            if (column == NameColumn) {
                 if (world.isSymLinkUnder(instDirPath())) {
-                    return tr("Warning: This world is symbolically linked from elsewhere. Editing it will also change the original."
+                    return tr("This world is symbolically linked from elsewhere. Editing it will also change the original."
                               "\nCanonical Path: %1")
                         .arg(world.canonicalFilePath());
                 }
                 if (world.isMoreThanOneHardLink()) {
-                    return tr("Warning: This world is hard linked elsewhere. Editing it will also change the original.");
+                    return tr("This world is hard linked elsewhere. Editing it will also change the original.");
                 }
             }
             return world.folderName();
@@ -249,6 +234,9 @@ QVariant WorldList::data(const QModelIndex& index, int role) const
         case IconFileRole: {
             return world.iconFile();
         }
+        case LinkedRole: {
+            return world.isSymLinkUnder(instDirPath());
+        }
         default:
             return QVariant();
     }
@@ -268,9 +256,6 @@ QVariant WorldList::headerData(int section, [[maybe_unused]] Qt::Orientation ori
                 case SizeColumn:
                     //: World size on disk
                     return tr("Size");
-                case InfoColumn:
-                    //: special warnings?
-                    return tr("Info");
                 default:
                     return QVariant();
             }
@@ -285,8 +270,6 @@ QVariant WorldList::headerData(int section, [[maybe_unused]] Qt::Orientation ori
                     return tr("Date and time the world was last played.");
                 case SizeColumn:
                     return tr("Size of the world on disk.");
-                case InfoColumn:
-                    return tr("Information and warnings about the world.");
                 default:
                     return QVariant();
             }
@@ -350,7 +333,7 @@ Qt::DropActions WorldList::supportedDropActions() const
     return Qt::CopyAction | Qt::MoveAction;
 }
 
-void WorldList::installWorld(QFileInfo filename)
+void WorldList::installWorld(const QFileInfo& filename)
 {
     qDebug() << "installing:" << filename.absoluteFilePath();
     World w(filename);
@@ -358,6 +341,46 @@ void WorldList::installWorld(QFileInfo filename)
         return;
     }
     w.install(m_dir.absolutePath());
+}
+
+std::unique_ptr<Task> WorldList::createInstallWorldTask(const QFileInfo& filename)
+{
+    return std::make_unique<InstallWorldTask>(InstallWorldTask::Args{
+        .worlds = this,
+        .sourceFile = filename,
+        .targetDir = m_dir.absolutePath(),
+    });
+}
+
+std::unique_ptr<Task> WorldList::createCopyWorldTask(int index, const QString& name)
+{
+    if (index >= m_worlds.size() || index < 0) {
+        return nullptr;
+    }
+
+    const auto& world = m_worlds.at(index);
+
+    return std::make_unique<CopyWorldTask>(CopyWorldTask::Args{
+        .worlds = this,
+        .sourceFile = world.container(),
+        .targetDir = m_dir.absolutePath(),
+        .targetName = name,
+    });
+}
+
+std::unique_ptr<Task> WorldList::createDeleteWorldTask(int index)
+{
+    if (index >= m_worlds.size() || index < 0) {
+        return nullptr;
+    }
+
+    const auto& world = m_worlds.at(index);
+
+    return std::make_unique<DeleteWorldTask>(DeleteWorldTask::Args{
+        .worlds = this,
+        .sourceFile = world.container(),
+        .displayName = world.name(),
+    });
 }
 
 bool WorldList::dropMimeData(const QMimeData* data,

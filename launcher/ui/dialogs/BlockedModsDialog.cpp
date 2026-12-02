@@ -42,6 +42,7 @@
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QTimer>
+#include <algorithm>
 
 BlockedModsDialog::BlockedModsDialog(QWidget* parent, const QString& title, const QString& text, QList<BlockedMod>& mods, QString hash_type)
     : QDialog(parent), ui(new Ui::BlockedModsDialog), m_mods(mods), m_hashType(hash_type)
@@ -171,9 +172,7 @@ void BlockedModsDialog::update()
     ui->textBrowserWatched->setText(watching);
 
     if (allModsMatched()) {
-        ui->labelModsFound->setText("<span style=\"color:green\">✔</span>" + tr("All mods found"));
-        ui->openMissingButton->setDisabled(true);
-        ui->buttonBox->button(QDialogButtonBox::Ok)->setText(tr("OK"));
+        accept();
     } else {
         ui->labelModsFound->setText(tr("Please download the missing mods."));
         ui->openMissingButton->setDisabled(false);

@@ -54,6 +54,7 @@
 #include <QFileSystemWatcher>
 #include <QMenu>
 #include <QTimer>
+#include <algorithm>
 
 static const int COLUMN_COUNT = 3;  // 3 , TBD: latency and other nice things.
 
@@ -228,19 +229,26 @@ class ServersModel : public QAbstractListModel {
         return position;
     }
 
-    bool removeRow(int row)
+    bool removeServers(QList<int> rows)
     {
         if (m_locked) {
             return false;
         }
-        if (row < 0 || row >= rowCount()) {
-            return false;
+        std::sort(rows.begin(), rows.end(), std::greater<>());
+        bool removed = false;
+        for (int row : rows) {
+            if (row < 0 || row >= rowCount()) {
+                continue;
+            }
+            beginRemoveRows(QModelIndex(), row, row);
+            m_servers.removeAt(row);
+            endRemoveRows();
+            removed = true;
         }
-        beginRemoveRows(QModelIndex(), row, row);
-        m_servers.removeAt(row);
-        endRemoveRows();  // does absolutely nothing, the selected server stays as the next line...
-        scheduleSave();
-        return true;
+        if (removed) {
+            scheduleSave();
+        }
+        return removed;
     }
 
     bool moveUp(int row)
@@ -402,18 +410,24 @@ class ServersModel : public QAbstractListModel {
     {
         cancelSave();
         beginResetModel();
-        QList<Server> servers;
-        auto serversDat = parseServersDat(serversPath());
-        if (serversDat) {
-            auto& serversList = serversDat->at("servers").as<nbt::tag_list>();
-            for (auto iter = serversList.begin(); iter != serversList.end(); iter++) {
-                auto& serverTag = (*iter).as<nbt::tag_compound>();
-                Server s(serverTag);
-                servers.append(s);
+        try {
+            QList<Server> servers;
+            auto serversDat = parseServersDat(serversPath());
+            if (serversDat) {
+                auto& serversList = serversDat->at("servers").as<nbt::tag_list>();
+                for (auto& iter : serversList) {
+                    auto& serverTag = iter.as<nbt::tag_compound>();
+                    Server s(serverTag);
+                    servers.append(s);
+                }
             }
+            m_servers.swap(servers);
+            m_loaded = true;
+        } catch (const std::bad_cast&) {
+            m_loaded = false;
+        } catch (const std::out_of_range&) {
+            m_loaded = false;
         }
-        m_servers.swap(servers);
-        m_loaded = true;
         endResetModel();
     }
 
@@ -447,7 +461,7 @@ class ServersModel : public QAbstractListModel {
 
             // Update the model when the task is done
             connect(task, &Task::finished, this, [this, task, row]() {
-                if (m_servers.size() < row)
+                if (row >= m_servers.size())
                     return;
                 m_servers[row].m_currentPlayers = task->m_outputOnlinePlayers;
                 emit dataChanged(index(row, 0), index(row, COLUMN_COUNT - 1));
@@ -567,7 +581,9 @@ ServersPage::ServersPage(BaseInstance* inst, QWidget* parent) : QMainWindow(pare
     }
 
     auto selectionModel = ui->serversView->selectionModel();
-    connect(selectionModel, &QItemSelectionModel::currentChanged, this, &ServersPage::currentChanged);
+    connect(selectionModel, &QItemSelectionModel::selectionChanged, this, &ServersPage::selectionChanged);
+    connect(m_model, &QAbstractItemModel::rowsRemoved, this, &ServersPage::selectionChanged);
+    connect(m_model, &QAbstractItemModel::modelReset, this, &ServersPage::selectionChanged);
     connect(ui->serversView, &QAbstractItemView::activated, this, [this](const QModelIndex& index) {
         if (index.isValid() && ui->actionJoin->isEnabled()) {
             on_actionJoin_triggered();
@@ -577,7 +593,6 @@ ServersPage::ServersPage(BaseInstance* inst, QWidget* parent) : QMainWindow(pare
     connect(ui->nameLine, &QLineEdit::textEdited, this, &ServersPage::nameEdited);
     connect(ui->addressLine, &QLineEdit::textEdited, this, &ServersPage::addressEdited);
     connect(ui->resourceComboBox, &QComboBox::currentIndexChanged, this, &ServersPage::resourceIndexChanged);
-    connect(m_model, &QAbstractItemModel::rowsRemoved, this, &ServersPage::rowsRemoved);
 
     m_locked = m_inst->isRunning();
     if (m_locked) {
@@ -626,32 +641,15 @@ void ServersPage::runningStateChanged(bool running)
     updateState();
 }
 
-void ServersPage::currentChanged(const QModelIndex& current, [[maybe_unused]] const QModelIndex& previous)
+void ServersPage::selectionChanged()
 {
-    int nextServer = -1;
-    if (!current.isValid()) {
-        nextServer = -1;
+    const auto index = ui->serversView->selectionModel()->currentIndex();
+    if (index.isValid()) {
+        currentServer = index.row();
     } else {
-        nextServer = current.row();
+        currentServer = -1;
     }
-    currentServer = nextServer;
     updateState();
-}
-
-// WARNING: this is here because currentChanged is not accurate when removing rows. the current item needs to be fixed up after removal.
-void ServersPage::rowsRemoved([[maybe_unused]] const QModelIndex& parent, int first, int last)
-{
-    if (currentServer < first) {
-        // current was before the removal
-        return;
-    } else if (currentServer >= first && currentServer <= last) {
-        // current got removed...
-        return;
-    } else {
-        // current was past the removal
-        int count = last - first + 1;
-        currentServer -= count;
-    }
 }
 
 void ServersPage::nameEdited(const QString& name)
@@ -673,14 +671,16 @@ void ServersPage::resourceIndexChanged(int index)
 void ServersPage::updateState()
 {
     auto server = m_model->at(currentServer);
+    const auto selectedRows = ui->serversView->selectionModel()->selectedRows();
+    const bool multipleSelection = selectedRows.size() > 1;
 
-    bool serverEditEnabled = server && !m_locked;
+    bool serverEditEnabled = server && !m_locked && !multipleSelection;
     ui->addressLine->setEnabled(serverEditEnabled);
     ui->nameLine->setEnabled(serverEditEnabled);
     ui->resourceComboBox->setEnabled(serverEditEnabled);
     ui->actionMove_Down->setEnabled(serverEditEnabled);
     ui->actionMove_Up->setEnabled(serverEditEnabled);
-    ui->actionRemove->setEnabled(serverEditEnabled);
+    ui->actionRemove->setEnabled(!m_locked && !selectedRows.isEmpty());
     ui->actionJoin->setEnabled(serverEditEnabled);
 
     if (server) {
@@ -730,19 +730,36 @@ void ServersPage::on_actionAdd_triggered()
 
 void ServersPage::on_actionRemove_triggered()
 {
-    auto response =
-        CustomMessageBox::selectable(this, tr("Confirm Removal"),
-                                     tr("You are about to remove \"%1\".\n"
-                                        "This is permanent and the server will be gone from your list forever (A LONG TIME).\n\n"
-                                        "Are you sure?")
-                                         .arg(m_model->at(currentServer)->m_name),
-                                     QMessageBox::Warning, QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
-            ->exec();
-
-    if (response != QMessageBox::Yes)
+    QList<int> rows;
+    for (const auto& index : ui->serversView->selectionModel()->selectedRows()) {
+        rows.append(index.row());
+    }
+    if (rows.isEmpty()) {
         return;
+    }
 
-    m_model->removeRow(currentServer);
+    QString text;
+    if (rows.size() == 1) {
+        text = tr("You are about to remove \"%1\".\n"
+                  "This is permanent and the server will be gone from your list forever (A LONG TIME).\n\n"
+                  "Are you sure?")
+                   .arg(m_model->at(rows.first())->m_name);
+    } else {
+        text = tr("You are about to remove the %n selected servers.\n"
+                  "This is permanent and the servers will be gone from your list forever (A LONG TIME).\n\n"
+                  "Are you sure?",
+                  "", rows.size());
+    }
+
+    auto response = CustomMessageBox::selectable(this, tr("Confirm Removal"), text, QMessageBox::Warning,
+                                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+                        ->exec();
+
+    if (response != QMessageBox::Yes) {
+        return;
+    }
+
+    m_model->removeServers(rows);
 }
 
 void ServersPage::on_actionMove_Up_triggered()
