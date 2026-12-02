@@ -100,6 +100,11 @@ bool ensureFolderPathExists(const QFileInfo folderPath);
  */
 bool ensureFolderPathExists(const QString folderPathName);
 
+struct LinkPair {
+    QString src;
+    QString dst;
+};
+
 /**
  * @brief Copies a directory and it's contents from src to dest
  */
@@ -162,11 +167,6 @@ class copy : public QObject {
     QDir m_dst;
     qsizetype m_copied = 0;
     QStringList m_failedPaths;
-};
-
-struct LinkPair {
-    QString src;
-    QString dst;
 };
 
 struct LinkResult {
@@ -504,6 +504,11 @@ bool canCloneOnFS(FilesystemType type);
  *
  */
 bool canClone(const QString& src, const QString& dst);
+
+struct LinkPair {
+    QString src;
+    QString dst;
+};
 
 /**
  * @brief Copies a directory and it's contents from src to dest
