@@ -21,7 +21,10 @@
  */
 
 #include "UpdateAvailableDialog.h"
+#include <QDir>
+#include <QFileInfo>
 #include <QPushButton>
+#include "Application.h"
 #include "BuildConfig.h"
 #include "Markdown.h"
 #include "StringUtils.h"
@@ -45,6 +48,10 @@ UpdateAvailableDialog::UpdateAvailableDialog(const QString& currentVersion,
     auto releaseNotesHtml = markdownToHTML(releaseNotes);
     ui->releaseNotes->setHtml(StringUtils::htmlListPatch(releaseNotesHtml));
     ui->releaseNotes->setOpenExternalLinks(true);
+
+    if (APPLICATION && !QFileInfo::exists(QDir(APPLICATION->root()).absoluteFilePath(APPLICATION->updaterBinaryName()))) {
+        ui->installButton->setText(tr("Open Download Page"));
+    }
 
     connect(ui->skipButton, &QPushButton::clicked, this, [this]() {
         setResult(ResultCode::Skip);

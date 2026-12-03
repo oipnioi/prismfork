@@ -98,6 +98,8 @@ QString DarkTheme::appStyleSheet()
         "QToolBar#mainToolBar QToolButton:hover { background-color: #20202C; border-color: #3A3A4A; color: #FAFAFA; }\n"
         "QToolBar#mainToolBar QToolButton#pfTopCreateBtn { background-color: #1C1C24; color: #FAFAFA; border: 1px solid #2E2E3B; font-weight: 600; }\n"
         "QToolBar#mainToolBar QToolButton#pfTopCreateBtn:hover { background-color: #252532; border-color: #3F3F52; }\n"
+        "QToolBar#mainToolBar QToolButton#pfUpdateBtn { background-color: rgba(16, 185, 129, 0.16); color: #34D399; border: 1px solid rgba(16, 185, 129, 0.45); font-weight: 700; }\n"
+        "QToolBar#mainToolBar QToolButton#pfUpdateBtn:hover { background-color: rgba(16, 185, 129, 0.28); color: #FAFAFA; border-color: #34D399; }\n"
         "QLabel#pfBrandTitle { color: #FAFAFA; font-weight: 700; font-size: 13px; padding-right: 4px; }\n"
         "QLabel#pfBrandBadge { background-color: rgba(16, 185, 129, 0.12); color: #34D399; border: 1px solid rgba(16, 185, 129, 0.28); border-radius: 9px; padding: 2px 8px; font-size: 10px; font-weight: 600; }\n"
         "QWidget#pfNavRail { background-color: #0F0F14; border-right: 1px solid #22222B; }\n"

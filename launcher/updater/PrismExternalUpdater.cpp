@@ -24,19 +24,48 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMessageBox>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QPointer>
 #include <QProcess>
 #include <QProgressDialog>
 #include <QSettings>
 #include <QTimer>
+#include <QUrl>
 #include <algorithm>
 #include <memory>
 
+#include "Application.h"
+#include "DesktopServices.h"
 #include "StringUtils.h"
+#include "Version.h"
 
 #include "BuildConfig.h"
 
 #include "ui/dialogs/UpdateAvailableDialog.h"
+
+namespace {
+QUrl githubReleasesApiUrl(bool allowBeta)
+{
+    const QUrl repoUrl(BuildConfig.UPDATER_GITHUB_REPO);
+    QString repoPath = repoUrl.path();
+    while (repoPath.startsWith(QLatin1Char('/')))
+        repoPath.remove(0, 1);
+    while (repoPath.endsWith(QLatin1Char('/')))
+        repoPath.chop(1);
+    if (repoPath.isEmpty())
+        return {};
+    if (allowBeta)
+        return QUrl(QStringLiteral("https://api.github.com/repos/%1/releases?per_page=5").arg(repoPath));
+    return QUrl(QStringLiteral("https://api.github.com/repos/%1/releases/latest").arg(repoPath));
+}
+}  // namespace
 
 class PrismExternalUpdater::Private {
    public:
@@ -45,9 +74,15 @@ class PrismExternalUpdater::Private {
     QTimer updateTimer;
     bool allowBeta{};
     bool autoCheck{};
+    bool checking{ false };
     double updateInterval{};
     QDateTime lastCheck;
     std::unique_ptr<QSettings> settings;
+    QPointer<QNetworkReply> activeReply;
+    QString latestVersionName;
+    QString latestVersionTag;
+    QString latestReleaseNotes;
+    QString latestReleaseUrl;
 
     QWidget* parent{};
 };
@@ -80,6 +115,10 @@ PrismExternalUpdater::PrismExternalUpdater(QWidget* parent, const QString& appDi
 
 PrismExternalUpdater::~PrismExternalUpdater()
 {
+    if (priv->activeReply) {
+        priv->activeReply->abort();
+        priv->activeReply->deleteLater();
+    }
     if (priv->updateTimer.isActive()) {
         priv->updateTimer.stop();
     }
@@ -95,7 +134,108 @@ void PrismExternalUpdater::checkForUpdates()
 
 void PrismExternalUpdater::checkForUpdates(bool triggeredByUser) const
 {
-    Q_UNUSED(triggeredByUser);
+    if (priv->checking)
+        return;
+
+    const QUrl apiUrl = githubReleasesApiUrl(priv->allowBeta);
+    if (!apiUrl.isValid() || !APPLICATION || !APPLICATION->network())
+        return;
+
+    auto* self = const_cast<PrismExternalUpdater*>(this);
+    priv->checking = true;
+    emit self->canCheckForUpdatesChanged(false);
+
+    QNetworkRequest request(apiUrl);
+    request.setTransferTimeout(8000);
+    request.setRawHeader("Accept", "application/vnd.github+json");
+    request.setHeader(QNetworkRequest::UserAgentHeader, APPLICATION->getUserAgent());
+
+    QNetworkReply* reply = APPLICATION->network()->get(request);
+    priv->activeReply = reply;
+
+    connect(reply, &QNetworkReply::finished, self, [this, self, reply, triggeredByUser]() {
+        reply->deleteLater();
+        if (priv->activeReply == reply)
+            priv->activeReply.clear();
+        priv->checking = false;
+        emit self->canCheckForUpdatesChanged(APPLICATION->updatesAreAllowed());
+
+        priv->lastCheck = QDateTime::currentDateTime();
+        priv->settings->setValue("last_check", priv->lastCheck.toString(Qt::ISODate));
+        priv->settings->sync();
+
+        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (reply->error() != QNetworkReply::NoError) {
+            qDebug() << "Update check skipped/failed:" << httpStatus << reply->errorString();
+            if (triggeredByUser) {
+                if (httpStatus == 404) {
+                    QMessageBox::information(
+                        priv->parent, tr("No Update Available"),
+                        tr("No releases have been published yet. You are running %1.").arg(BuildConfig.printableVersionString()));
+                } else {
+                    QMessageBox::information(priv->parent, tr("Update Check Failed"),
+                                             tr("Could not check for updates:\n%1").arg(reply->errorString()));
+                }
+            }
+            return;
+        }
+
+        const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
+        QJsonObject releaseObj;
+        if (doc.isObject()) {
+            releaseObj = doc.object();
+        } else if (doc.isArray()) {
+            for (const auto& val : doc.array()) {
+                const auto obj = val.toObject();
+                if (!obj.value("draft").toBool()) {
+                    releaseObj = obj;
+                    break;
+                }
+            }
+        }
+
+        const QString tag = releaseObj.value("tag_name").toString().trimmed();
+        if (tag.isEmpty()) {
+            if (triggeredByUser) {
+                QMessageBox::information(priv->parent, tr("No Update Available"),
+                                         tr("You are running the latest version (%1).").arg(BuildConfig.printableVersionString()));
+            }
+            return;
+        }
+
+        QString cleanLatest = tag;
+        if (cleanLatest.startsWith(QLatin1Char('v'), Qt::CaseInsensitive))
+            cleanLatest.remove(0, 1);
+
+        if (Version(cleanLatest) > Version(BuildConfig.printableVersionString())) {
+            const QString name = releaseObj.value("name").toString().trimmed().isEmpty() ? tag : releaseObj.value("name").toString().trimmed();
+            const QString notes = releaseObj.value("body").toString();
+            QString htmlUrl = releaseObj.value("html_url").toString().trimmed();
+            if (htmlUrl.isEmpty())
+                htmlUrl = QStringLiteral("%1/releases/tag/%2").arg(BuildConfig.UPDATER_GITHUB_REPO, tag);
+
+            priv->latestVersionName = name;
+            priv->latestVersionTag = tag;
+            priv->latestReleaseNotes = notes;
+            priv->latestReleaseUrl = htmlUrl;
+
+            priv->settings->beginGroup("skip");
+            const bool skip = !triggeredByUser && priv->settings->value(tag, false).toBool();
+            priv->settings->endGroup();
+            if (skip)
+                return;
+
+            emit self->updateAvailable(name, tag, notes, htmlUrl);
+            if (triggeredByUser)
+                showAvailableUpdateDialog();
+        } else {
+            emit self->updateCleared();
+            if (triggeredByUser) {
+                QMessageBox::information(priv->parent, tr("No Update Available"),
+                                         tr("You are running the latest version (%1).").arg(BuildConfig.printableVersionString()));
+            }
+        }
+    });
 }
 
 bool PrismExternalUpdater::getAutomaticallyChecksForUpdates()
@@ -132,7 +272,7 @@ void PrismExternalUpdater::setUpdateCheckInterval(double seconds)
 void PrismExternalUpdater::setBetaAllowed(bool allowed)
 {
     priv->allowBeta = allowed;
-    priv->settings->setValue("auto_beta", allowed);
+    priv->settings->setValue("allow_beta", allowed);
     priv->settings->sync();
 }
 
@@ -196,7 +336,7 @@ void PrismExternalUpdater::offerUpdate(const QString& versionName,
         return;
     }
 
-    UpdateAvailableDialog dlg(BuildConfig.printableVersionString(), versionName, releaseNotes);
+    UpdateAvailableDialog dlg(BuildConfig.printableVersionString(), versionName, releaseNotes, priv->parent);
 
     auto result = dlg.exec();
     qDebug() << "offer dlg result" << result;
@@ -204,9 +344,11 @@ void PrismExternalUpdater::offerUpdate(const QString& versionName,
     priv->settings->beginGroup("skip");
     if (result == UpdateAvailableDialog::Skip) {
         priv->settings->setValue(versionTag, true);
+        emit const_cast<PrismExternalUpdater*>(this)->updateCleared();
     } else {
         if (result == UpdateAvailableDialog::Install) {
             performUpdate(versionTag);
+            emit const_cast<PrismExternalUpdater*>(this)->updateCleared();
         }
         priv->settings->remove(versionTag);
     }
@@ -214,18 +356,36 @@ void PrismExternalUpdater::offerUpdate(const QString& versionName,
     priv->settings->sync();
 }
 
+void PrismExternalUpdater::showAvailableUpdateDialog() const
+{
+    if (priv->latestVersionTag.isEmpty())
+        return;
+    offerUpdate(priv->latestVersionName, priv->latestVersionTag, priv->latestReleaseNotes, true);
+}
+
 void PrismExternalUpdater::performUpdate(const QString& versionTag) const
 {
-    QProcess proc;
     auto exeName = QStringLiteral("%1_updater").arg(BuildConfig.LAUNCHER_APP_BINARY_NAME);
 #ifdef Q_OS_WIN32
     exeName.append(".exe");
+#else
+    exeName = QString("bin/%1").arg(exeName);
+#endif
 
+    const QString updaterPath = priv->appDir.absoluteFilePath(exeName);
+    if (!QFileInfo::exists(updaterPath)) {
+        const QString url = priv->latestReleaseUrl.isEmpty()
+                                ? QStringLiteral("%1/releases").arg(BuildConfig.UPDATER_GITHUB_REPO)
+                                : priv->latestReleaseUrl;
+        DesktopServices::openUrl(QUrl(url));
+        return;
+    }
+
+    QProcess proc;
+#ifdef Q_OS_WIN32
     auto env = QProcessEnvironment::systemEnvironment();
     env.insert("__COMPAT_LAYER", "RUNASINVOKER");
     proc.setProcessEnvironment(env);
-#else
-    exeName = QString("bin/%1").arg(exeName);
 #endif
 
     QStringList args = { "--dir", priv->dataDir.absolutePath(), "--install-version", versionTag };
@@ -233,7 +393,7 @@ void PrismExternalUpdater::performUpdate(const QString& versionTag) const
         args.append("--pre-release");
     }
 
-    proc.setProgram(priv->appDir.absoluteFilePath(exeName));
+    proc.setProgram(updaterPath);
     proc.setArguments(args);
     auto result = proc.startDetached();
     if (!result) {

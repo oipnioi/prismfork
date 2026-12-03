@@ -83,6 +83,7 @@ class PrismExternalUpdater : public ExternalUpdater {
 
     void offerUpdate(const QString& versionName, const QString& versionTag, const QString& releaseNotes, bool triggeredByUser) const;
     void performUpdate(const QString& versionTag) const;
+    void showAvailableUpdateDialog() const;
 
    public slots:
     void autoCheckTimerFired() const;

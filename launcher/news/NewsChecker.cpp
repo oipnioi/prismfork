@@ -40,20 +40,35 @@
 
 #include <QDebug>
 #include "Application.h"
+#include "net/Download.h"
+#include "net/HttpMetaCache.h"
 
 NewsChecker::NewsChecker(QNetworkAccessManager* network, const QString& feedUrl)
-{
-    m_network = network;
-    m_feedUrl = feedUrl;
-}
+    : m_feedUrl(feedUrl), m_loadedNews(false), m_network(network)
+{}
 
 void NewsChecker::reloadNews()
 {
-    // Prism Launcher RSS news is disabled in PrismFork.
-    m_newsNetJob.reset();
-    m_newsEntries.clear();
-    m_lastLoadError.clear();
-    succeed();
+    if (m_feedUrl.isEmpty()) {
+        m_newsEntries.clear();
+        m_lastLoadError.clear();
+        succeed();
+        return;
+    }
+    if (isLoadingNews()) {
+        return;
+    }
+
+    qDebug() << "Reloading news from" << m_feedUrl;
+    m_entry = APPLICATION->metacache()->resolveEntry("news", "prismfork_releases.atom");
+    m_entry->setStale(true);
+
+    m_newsNetJob.reset(new NetJob("NewsRSS", m_network));
+    m_newsNetJob->addNetAction(Net::Download::makeCached(QUrl(m_feedUrl), m_entry));
+    m_newsNetJob->setAskRetry(false);
+    connect(m_newsNetJob.get(), &NetJob::succeeded, this, &NewsChecker::rssDownloadFinished);
+    connect(m_newsNetJob.get(), &NetJob::failed, this, &NewsChecker::rssDownloadFailed);
+    m_newsNetJob->start();
 }
 
 void NewsChecker::rssDownloadFinished()

@@ -1299,7 +1299,7 @@ bool Application::createSetupWizard()
 
 bool Application::updaterEnabled()
 {
-    return false;
+    return !BuildConfig.UPDATER_GITHUB_REPO.isEmpty();
 }
 
 QString Application::updaterBinaryName()
@@ -1388,13 +1388,13 @@ void Application::performMainStartupAction()
     // initialize the updater
     if (updaterEnabled()) {
         qDebug() << "Initializing updater";
-#ifdef Q_OS_MAC
-#if defined(SPARKLE_ENABLED)
+#if defined(Q_OS_MAC) && defined(SPARKLE_ENABLED)
         m_updater.reset(new MacSparkleUpdater());
-#endif
 #else
         m_updater.reset(new PrismExternalUpdater(m_mainWindow, m_rootPath, m_dataPath));
 #endif
+        if (m_mainWindow)
+            m_mainWindow->attachUpdater(m_updater.get());
         qDebug() << "<> Updater started.";
     }
 
@@ -2022,7 +2022,9 @@ bool Application::handleDataMigration(const QString& currentData,
 
 void Application::triggerUpdateCheck()
 {
-    // Updater disabled in PrismFork so Prism Launcher updates are never shown.
+    if (m_updater) {
+        m_updater->checkForUpdates();
+    }
 }
 
 QUrl Application::normalizeImportUrl(const QString& url)

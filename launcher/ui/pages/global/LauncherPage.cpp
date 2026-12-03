@@ -79,6 +79,7 @@ LauncherPage::LauncherPage(QWidget* parent) : QWidget(parent), ui(new Ui::Launch
     loadSettings();
 
     ui->updateSettingsBox->setHidden(!APPLICATION->updater());
+    connect(ui->checkUpdatesBtn, &QPushButton::clicked, APPLICATION, &Application::triggerUpdateCheck);
 }
 
 LauncherPage::~LauncherPage()

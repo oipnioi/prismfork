@@ -99,6 +99,7 @@
 #include <news/NewsChecker.h>
 #include <tools/BaseProfiler.h>
 #include <updater/ExternalUpdater.h>
+#include <updater/PrismExternalUpdater.h>
 #include "InstanceWindow.h"
 
 #include "ui/GuiUtil.h"
@@ -473,7 +474,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
 
         ui->actionHelpButton->setMenu(new QMenu(this));
         ui->actionHelpButton->menu()->addActions(ui->helpMenu->actions());
-        ui->actionHelpButton->menu()->removeAction(ui->actionCheckUpdate);
         ui->actionHelpButton->menu()->removeAction(ui->actionMoreNews);
         helpMenuButton = nullptr;
 
@@ -511,6 +511,20 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         topSpacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         ui->mainToolBar->addWidget(topSpacer);
 
+        m_updateAvailableBtn = new QToolButton(this);
+        m_updateAvailableBtn->setObjectName(QStringLiteral("pfUpdateBtn"));
+        m_updateAvailableBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        m_updateAvailableBtn->setIcon(makePfIcon(PfIcon::Update, QColor(52, 211, 153)));
+        m_updateAvailableBtn->setVisible(false);
+        connect(m_updateAvailableBtn, &QToolButton::clicked, this, [this] {
+            if (auto* prismUpdater = qobject_cast<PrismExternalUpdater*>(APPLICATION->updater())) {
+                prismUpdater->showAvailableUpdateDialog();
+            } else {
+                checkForUpdates();
+            }
+        });
+        ui->mainToolBar->addWidget(m_updateAvailableBtn);
+
         auto* topCreateBtn = new QToolButton(this);
         topCreateBtn->setObjectName(QStringLiteral("pfTopCreateBtn"));
         topCreateBtn->setText(tr("+ Create / Download"));
@@ -532,8 +546,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         ui->actionDISCORD->setVisible(!BuildConfig.DISCORD_URL.isEmpty());
         ui->actionREDDIT->setVisible(!BuildConfig.SUBREDDIT_URL.isEmpty());
 
-        ui->actionCheckUpdate->setVisible(false);
-        ui->actionCheckUpdate->setEnabled(false);
+        ui->actionCheckUpdate->setVisible(APPLICATION->updaterEnabled());
+        ui->actionCheckUpdate->setEnabled(APPLICATION->updaterEnabled());
 
 #ifndef Q_OS_MAC
         ui->actionAddToPATH->setVisible(false);
@@ -880,13 +894,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         updatesAllowedChanged(updatesAllowed);
 
         connect(ui->actionCheckUpdate, &QAction::triggered, this, &MainWindow::checkForUpdates);
-
-        // set up the updater object.
-        auto updater = APPLICATION->updater();
-
-        if (updater) {
-            connect(updater, &ExternalUpdater::canCheckForUpdatesChanged, this, &MainWindow::updatesAllowedChanged);
-        }
+        attachUpdater(APPLICATION->updater());
     }
 
     connect(ui->actionUndoTrashInstance, &QAction::triggered, this, &MainWindow::undoTrashInstance);
@@ -2077,6 +2085,30 @@ void MainWindow::on_actionViewTemplateFolder_triggered()
 void MainWindow::refreshInstances()
 {
     APPLICATION->instances()->loadList();
+}
+
+void MainWindow::attachUpdater(ExternalUpdater* updater)
+{
+    if (!updater)
+        return;
+
+    connect(updater, &ExternalUpdater::canCheckForUpdatesChanged, this, &MainWindow::updatesAllowedChanged, Qt::UniqueConnection);
+    connect(
+        updater, &ExternalUpdater::updateAvailable, this,
+        [this](const QString&, const QString& tag, const QString&, const QString&) {
+            if (!m_updateAvailableBtn)
+                return;
+            m_updateAvailableBtn->setText(tr("Update Available (%1)").arg(tag));
+            m_updateAvailableBtn->setVisible(true);
+        },
+        Qt::UniqueConnection);
+    connect(
+        updater, &ExternalUpdater::updateCleared, this,
+        [this]() {
+            if (m_updateAvailableBtn)
+                m_updateAvailableBtn->setVisible(false);
+        },
+        Qt::UniqueConnection);
 }
 
 void MainWindow::checkForUpdates()

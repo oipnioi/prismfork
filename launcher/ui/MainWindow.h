@@ -51,6 +51,7 @@
 
 class LaunchController;
 class NewsChecker;
+class ExternalUpdater;
 class QToolButton;
 class InstanceProxyModel;
 class LabeledToolButton;
@@ -244,6 +245,7 @@ class MainWindow : public QMainWindow {
     void updateHeroCard();
     void switchMainTab(int tabIndex);
     void openDownloadTab(const QString& url = QString(), const QMap<QString, QString>& extra_info = {});
+    void attachUpdater(ExternalUpdater* updater);
     void ensureSettingsTab();
 
     void runModalTask(Task* task);
@@ -277,6 +279,7 @@ class MainWindow : public QMainWindow {
     QLineEdit* m_instanceSearchEdit = nullptr;
     QLabel* m_brandTitle = nullptr;
     QLabel* m_brandBadge = nullptr;
+    QToolButton* m_updateAvailableBtn = nullptr;
     QFrame* m_rightInstCard = nullptr;
     QToolButton* m_rightIconBtn = nullptr;
     QLabel* m_rightInstName = nullptr;

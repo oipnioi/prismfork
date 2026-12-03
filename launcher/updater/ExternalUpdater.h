@@ -81,6 +81,8 @@ class ExternalUpdater : public QObject {
      * This property is suitable to use for menu item validation for seeing if checkForUpdates can be invoked."
      */
     void canCheckForUpdatesChanged(bool canCheck);
+    void updateAvailable(const QString& versionName, const QString& versionTag, const QString& releaseNotes, const QString& releaseUrl);
+    void updateCleared();
 };
 
 #endif  // LAUNCHER_EXTERNALUPDATER_H
