@@ -81,6 +81,7 @@
 #include "ui/themes/ThemeManager.h"
 
 #include "ApplicationMessage.h"
+#include "Json.h"
 
 #include <iostream>
 #include <mutex>
@@ -99,6 +100,7 @@
 #include <QStringLiteral>
 #include <QStyle>
 #include <QStyleFactory>
+#include <QStyleHints>
 #include <QTranslator>
 #include <QWindow>
 
