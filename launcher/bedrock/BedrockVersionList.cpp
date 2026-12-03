@@ -2,10 +2,12 @@
 
 #include "BedrockVersionList.h"
 
+#include <QDateTime>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -19,6 +21,7 @@
 #include <QUrl>
 #include <QUuid>
 #include <QXmlStreamReader>
+#include <QtConcurrent>
 #include <algorithm>
 #include <array>
 #include <tuple>
@@ -68,6 +71,7 @@ constexpr std::array<const char*, 3> kGdkCatalogUrls = {
     "https://gh.bibk.top/https://raw.githubusercontent.com/LiteLDev/minecraft-windows-gdk-version-db/refs/heads/main/historical_versions.json",
 };
 inline constexpr int kGdkFetchTimeoutMs = 7000;
+inline constexpr qint64 kGdkCacheTtlSecs = 6 * 3600;
 
 struct NumericVersion {
     int major = 0;
@@ -886,7 +890,7 @@ Task::Ptr BedrockVersionList::getLoadTask(bool forceReload)
 
     m_status = Status::InProgress;
     auto task = makeShared<BedrockListLoadTask>(
-        this, m_scanner, m_includeOnlineCatalog, m_catalogFetcher, m_network, m_dataRoot);
+        this, m_scanner, m_includeOnlineCatalog, m_catalogFetcher, m_network, m_dataRoot, forceReload);
     m_load_task = task;
 
     auto* rawTask = task.get();
@@ -1014,6 +1018,12 @@ BaseVersionList::RoleList BedrockVersionList::providesRoles() const
     return { VersionPointerRole, VersionIdRole, VersionRole, TypeRole, StatusRole, BranchRole, PathRole, RecommendedRole, LatestRole };
 }
 
+void BedrockVersionList::setPartialListData(QList<BaseVersion::Ptr> versions)
+{
+    m_vlist = std::move(versions);
+    sortVersions();
+}
+
 void BedrockVersionList::updateListData(QList<BaseVersion::Ptr> versions)
 {
     m_vlist = std::move(versions);
@@ -1022,20 +1032,47 @@ void BedrockVersionList::updateListData(QList<BaseVersion::Ptr> versions)
     m_load_task.reset();
 }
 
+void BedrockVersionList::refreshOnlineCatalogInBackground(QList<BedrockVersionPtr> installed, QList<BedrockVersionPtr> uwpCatalog)
+{
+    if (!m_includeOnlineCatalog || (m_bg_refresh_task && m_bg_refresh_task->isRunning()))
+        return;
+
+    auto task = makeShared<BedrockListLoadTask>(
+        this, m_scanner, true, m_catalogFetcher, m_network, m_dataRoot, true);
+    task->setPreloadedData(std::move(installed), std::move(uwpCatalog));
+    m_bg_refresh_task = task;
+
+    auto* rawTask = task.get();
+    connect(rawTask, &Task::finished, this, [this, rawTask]() {
+        if (m_bg_refresh_task.get() == rawTask)
+            m_bg_refresh_task.reset();
+    });
+    task->start();
+}
+
 BedrockListLoadTask::BedrockListLoadTask(BedrockVersionList* list,
                                          BedrockVersionList::ScannerFn scanner,
                                          bool includeOnlineCatalog,
                                          BedrockVersionList::CatalogFetcherFn catalogFetcher,
                                          QNetworkAccessManager* network,
-                                         QString dataRoot)
+                                         QString dataRoot,
+                                         bool forceReload)
     : Task()
     , m_list(list)
     , m_scanner(std::move(scanner))
     , m_includeOnlineCatalog(includeOnlineCatalog)
+    , m_forceReload(forceReload)
     , m_catalogFetcher(std::move(catalogFetcher))
     , m_network(network)
     , m_dataRoot(std::move(dataRoot))
 {}
+
+void BedrockListLoadTask::setPreloadedData(QList<BedrockVersionPtr> installed, QList<BedrockVersionPtr> uwpCatalog)
+{
+    m_onlineOnly = true;
+    m_installed = std::move(installed);
+    m_uwpCatalog = std::move(uwpCatalog);
+}
 
 BedrockListLoadTask::~BedrockListLoadTask()
 {
@@ -1057,6 +1094,13 @@ bool BedrockListLoadTask::abort()
 
 void BedrockListLoadTask::executeTask()
 {
+    if (m_onlineOnly) {
+        setStatus(tr("Fetching online Minecraft Bedrock version catalog..."));
+        setProgress(25, 100);
+        tryNextGdkMirror(0);
+        return;
+    }
+
     setStatus(tr("Scanning installed Minecraft Bedrock packages..."));
 
     QStringList extraRoots;
@@ -1064,7 +1108,33 @@ void BedrockListLoadTask::executeTask()
         extraRoots.append(QDir(m_dataRoot).filePath(QStringLiteral("bedrock/versions")));
     }
 
-    m_installed = m_scanner ? m_scanner() : BedrockVersionList::scanInstalledPackages(extraRoots);
+    auto scanner = m_scanner;
+    auto* watcher = new QFutureWatcher<QList<BedrockVersionPtr>>(this);
+    connect(watcher, &QFutureWatcher<QList<BedrockVersionPtr>>::finished, this, [this, watcher]() {
+        watcher->deleteLater();
+        if (getState() == State::AbortedByUser)
+            return;
+        onInstalledScanFinished(watcher->result());
+    });
+    watcher->setFuture(QtConcurrent::run([scanner, extraRoots]() {
+        return scanner ? scanner() : BedrockVersionList::scanInstalledPackages(extraRoots);
+    }));
+}
+
+namespace {
+QList<BaseVersion::Ptr> toBaseVersionList(const QList<BedrockVersionPtr>& entries)
+{
+    QList<BaseVersion::Ptr> out;
+    out.reserve(entries.size());
+    for (const auto& item : entries)
+        out.append(std::static_pointer_cast<BaseVersion>(item));
+    return out;
+}
+}  // namespace
+
+void BedrockListLoadTask::onInstalledScanFinished(QList<BedrockVersionPtr> installed)
+{
+    m_installed = std::move(installed);
 
     if (!m_includeOnlineCatalog) {
         QList<BaseVersion::Ptr> filtered;
@@ -1088,6 +1158,39 @@ void BedrockListLoadTask::executeTask()
         customCatalog.append(m_uwpCatalog);
         finalizeWithCatalog(std::move(customCatalog));
         return;
+    }
+
+    QList<BedrockVersionPtr> cachedGdk;
+    bool cacheExpired = true;
+    const QString cachePath = gdkCacheFilePath(m_dataRoot);
+    if (!cachePath.isEmpty()) {
+        QFile cacheFile(cachePath);
+        if (cacheFile.open(QIODevice::ReadOnly)) {
+            cachedGdk = BedrockVersionList::parseGdkCatalogJson(cacheFile.readAll());
+            if (!cachedGdk.isEmpty()) {
+                const QDateTime modified = QFileInfo(cachePath).lastModified().toUTC();
+                cacheExpired = !modified.isValid() || modified.secsTo(QDateTime::currentDateTimeUtc()) > kGdkCacheTtlSecs;
+            }
+        }
+    }
+
+    if (!cachedGdk.isEmpty()) {
+        cachedGdk.append(m_uwpCatalog);
+        auto merged = toBaseVersionList(BedrockVersionList::mergeInstalledAndCatalog(m_installed, cachedGdk));
+        if (!m_forceReload) {
+            if (m_list) {
+                m_list->updateListData(std::move(merged));
+                if (cacheExpired)
+                    m_list->refreshOnlineCatalogInBackground(m_installed, m_uwpCatalog);
+            }
+            setProgress(100, 100);
+            emitSucceeded();
+            return;
+        }
+        if (m_list)
+            m_list->setPartialListData(std::move(merged));
+    } else if (m_list) {
+        m_list->setPartialListData(toBaseVersionList(BedrockVersionList::mergeInstalledAndCatalog(m_installed, m_uwpCatalog)));
     }
 
     setStatus(tr("Fetching online Minecraft Bedrock version catalog..."));
@@ -1167,11 +1270,7 @@ void BedrockListLoadTask::tryNextGdkMirror(int index)
 void BedrockListLoadTask::finalizeWithCatalog(QList<BedrockVersionPtr> catalogEntries)
 {
     setProgress(90, 100);
-    const QList<BedrockVersionPtr> merged = BedrockVersionList::mergeInstalledAndCatalog(m_installed, catalogEntries);
-    QList<BaseVersion::Ptr> out;
-    out.reserve(merged.size());
-    for (const auto& item : merged)
-        out.append(std::static_pointer_cast<BaseVersion>(item));
+    auto out = toBaseVersionList(BedrockVersionList::mergeInstalledAndCatalog(m_installed, catalogEntries));
 
     if (m_list)
         m_list->updateListData(std::move(out));

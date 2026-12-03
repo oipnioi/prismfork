@@ -38,7 +38,6 @@ class BedrockPage : public QWidget, public BasePage {
     void suggestCurrent();
 
     NewInstanceDialog* m_dialog = nullptr;
-    BedrockVersionList m_versions;
     BedrockVersionPtr m_selectedVersion;
     bool m_initialized = false;
 

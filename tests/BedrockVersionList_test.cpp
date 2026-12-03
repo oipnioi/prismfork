@@ -23,9 +23,9 @@ BedrockVersionPtr makePkg(const QString& family, const QString& fullName, const 
     return pkg;
 }
 
-bool runLoadTask(BedrockVersionList& list, int timeoutMs = 4000)
+bool runLoadTask(BedrockVersionList& list, int timeoutMs = 4000, bool forceReload = true)
 {
-    auto task = list.getLoadTask(true);
+    auto task = list.getLoadTask(forceReload);
     if (!task)
         return false;
 
@@ -293,6 +293,34 @@ class BedrockVersionListTest : public QObject {
         QVERIFY(list.data(list.index(1, 0), BaseVersionList::StatusRole).toString().contains(QLatin1String("Installed")));
         QCOMPARE(list.getRecommended(), list.at(1));
         QVERIFY(list.data(list.index(1, 0), BaseVersionList::RecommendedRole).toBool());
+    }
+
+    void test_cacheFirstUsesFreshGdkCacheWithoutNetwork()
+    {
+        QTemporaryDir tempRoot;
+        QVERIFY(tempRoot.isValid());
+        const QString cachePath = QDir(tempRoot.path()).filePath(QStringLiteral("bedrock/gdk_historical_versions.json"));
+        QVERIFY(QDir().mkpath(QFileInfo(cachePath).absolutePath()));
+
+        QFile cacheFile(cachePath);
+        QVERIFY(cacheFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        cacheFile.write(
+            "{\"file_version\":1,\"releaseVersions\":[{\"version\":\"Release 1.99.88.77\","
+            "\"urls\":[\"https://example.invalid/cached.msixvc\"]}],\"previewVersions\":[]}");
+        cacheFile.close();
+
+        BedrockVersionList list(nullptr, []() -> QList<BedrockVersionPtr> { return {}; });
+        list.setIncludeOnlineCatalog(true);
+        list.setDataRoot(tempRoot.path());
+
+        QVERIFY(runLoadTask(list, 4000, false));
+        QVERIFY(list.isLoaded());
+        QVERIFY(list.count() > 100);
+        auto top = std::dynamic_pointer_cast<BedrockVersion>(list.at(0));
+        QVERIFY(top != nullptr);
+        QCOMPARE(top->version.toString(), QStringLiteral("1.99.88.77"));
+        QVERIFY(top->isGDK);
+        QVERIFY(!top->isInstalled);
     }
 };
 

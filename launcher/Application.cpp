@@ -119,6 +119,7 @@
 #include "settings/INISettingsObject.h"
 #include "settings/Setting.h"
 
+#include "bedrock/BedrockVersionList.h"
 #include "meta/Index.h"
 #include "translations/TranslationsModel.h"
 
@@ -1834,6 +1835,17 @@ Meta::Index* Application::metadataIndex()
         m_metadataIndex.reset(new Meta::Index());
     }
     return m_metadataIndex.get();
+}
+
+BedrockVersionList* Application::bedrockVersions()
+{
+    if (!m_bedrockVersions) {
+        m_bedrockVersions.reset(new BedrockVersionList());
+        m_bedrockVersions->setIncludeOnlineCatalog(true);
+        m_bedrockVersions->setNetwork(network());
+        m_bedrockVersions->setDataRoot(dataRoot());
+    }
+    return m_bedrockVersions.get();
 }
 
 void Application::updateCapabilities()

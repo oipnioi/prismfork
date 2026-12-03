@@ -39,6 +39,8 @@
 #include "Application.h"
 #include "Json.h"
 #ifdef Q_OS_WIN
+#include <QFutureWatcher>
+#include <QtConcurrent>
 #include "StringUtils.h"
 #endif
 #include "ui/pages/modplatform/ModpackProviderBasePage.h"
@@ -102,14 +104,9 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
 
     QStringList groups = APPLICATION->instances()->getGroups();
     groups.prepend("");
-    int index = groups.indexOf(initialGroup);
-    if (index == -1) {
-        index = 1;
-        groups.insert(index, initialGroup);
-    }
     ui->groupBox->addItems(groups);
-    ui->groupBox->setCurrentIndex(index);
     ui->groupBox->lineEdit()->setPlaceholderText(tr("No group"));
+    applyGroup(initialGroup);
 
     // NOTE: m_buttons must be initialized before PageContainer, because it indirectly accesses m_buttons through setSuggestedPack! Do not
     // move this below.
@@ -134,21 +131,24 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
         m_copyTemplateDirCheckbox->setEnabled(true);
 
 #ifdef Q_OS_WIN
-        // iterate over files in template directory to only show symlink disclaimer when symlinks are actually present
-        bool containsSymlink = false;
-        auto flags = QDirListing::IteratorFlag::Recursive | QDirListing::IteratorFlag::IncludeHidden;
-        for (const auto& entry : QDirListing(templateDir, flags)) {
-            auto path = entry.absoluteFilePath();
-            std::error_code ec;
-            if (std::filesystem::is_symlink(StringUtils::toStdString(path), ec) && !ec) {
-                containsSymlink = true;
-                break;
+        // Check symlinks asynchronously to avoid blocking UI thread on large template directories.
+        auto* watcher = new QFutureWatcher<bool>(this);
+        connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher]() {
+            watcher->deleteLater();
+            if (watcher->result() && m_copyTemplateDirCheckbox) {
+                m_copyTemplateDirCheckbox->setIcon(style()->standardIcon(QStyle::SP_VistaShield));
+                m_copyTemplateDirCheckbox->setToolTip(tr("On Windows, symbolic links may require admin permission to create."));
             }
-        }
-        if (containsSymlink) {
-            m_copyTemplateDirCheckbox->setIcon(style()->standardIcon(QStyle::SP_VistaShield));
-            m_copyTemplateDirCheckbox->setToolTip(tr("On Windows, symbolic links may require admin permission to create."));
-        }
+        });
+        watcher->setFuture(QtConcurrent::run([templateDir]() {
+            const auto flags = QDirListing::IteratorFlag::Recursive | QDirListing::IteratorFlag::IncludeHidden;
+            for (const auto& entry : QDirListing(templateDir, flags)) {
+                std::error_code ec;
+                if (std::filesystem::is_symlink(StringUtils::toStdString(entry.absoluteFilePath()), ec) && !ec)
+                    return true;
+            }
+            return false;
+        }));
 #endif
     }
 
@@ -183,20 +183,7 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
     connect(HelpButton, &QPushButton::clicked, m_container, &PageContainer::help);
 
     if (!url.isEmpty()) {
-        QUrl actualUrl(url);
-        const auto packId = extra_info.value("pack_id");
-        if (actualUrl.scheme().compare("modrinth", Qt::CaseInsensitive) == 0 && !packId.isEmpty()) {
-            auto* page = dynamic_cast<ModrinthPage*>(m_container->getPage("modrinth"));
-            if (page) {
-                m_searchTerm = "#" + packId;
-                page->setSearchTerm(m_searchTerm);
-                m_container->selectPage(page->id());
-            }
-        } else {
-            m_container->selectPage("import");
-            importPage->setUrl(url);
-            importPage->setExtraInfo(extra_info);
-        }
+        applyUrl(url, extra_info);
     }
 
     updateDialogState();
@@ -462,6 +449,70 @@ bool NewInstanceDialog::eventFilter(QObject* watched, QEvent* event)
         QTimer::singleShot(0, ui->instNameTextBox, &QLineEdit::selectAll);
     }
     return QDialog::eventFilter(watched, event);
+}
+
+void NewInstanceDialog::applyGroup(const QString& group)
+{
+    int index = ui->groupBox->findText(group);
+    if (index == -1) {
+        index = 1;
+        ui->groupBox->insertItem(index, group);
+    }
+    ui->groupBox->setCurrentIndex(index);
+}
+
+void NewInstanceDialog::applyUrl(const QString& url, const QMap<QString, QString>& extra_info)
+{
+    QUrl actualUrl(url);
+    const auto packId = extra_info.value("pack_id");
+    if (actualUrl.scheme().compare("modrinth", Qt::CaseInsensitive) == 0 && !packId.isEmpty()) {
+        auto* page = dynamic_cast<ModrinthPage*>(m_container->getPage("modrinth"));
+        if (page) {
+            m_searchTerm = "#" + packId;
+            page->setSearchTerm(m_searchTerm);
+            m_container->selectPage(page->id());
+        }
+    } else {
+        m_container->selectPage("import");
+        importPage->setUrl(url);
+        importPage->setExtraInfo(extra_info);
+    }
+}
+
+void NewInstanceDialog::applyTarget(const QString& initialGroup, const QString& url, const QMap<QString, QString>& extra_info)
+{
+    refreshInstDirBox();
+    if (!initialGroup.isEmpty()) {
+        applyGroup(initialGroup);
+    }
+    if (!url.isEmpty()) {
+        applyUrl(url, extra_info);
+    }
+    updateDialogState();
+}
+
+void NewInstanceDialog::resetForm()
+{
+    creationTask.reset();
+    m_suggestedName.clear();
+    importVersion.clear();
+    importIcon = false;
+    importIconPath.clear();
+    importIconName.clear();
+    m_nameFieldEditedByUser = false;
+    m_nameFieldSelectedOnce = false;
+    m_searchTerm.clear();
+
+    InstIconKey = QStringLiteral("default");
+    ui->iconButton->setIcon(APPLICATION->icons()->getIcon(InstIconKey));
+
+    {
+        const QSignalBlocker blocker(ui->instNameTextBox);
+        ui->instNameTextBox->clear();
+    }
+
+    m_container->selectPage(QStringLiteral("vanilla"));
+    updateDialogState();
 }
 
 void NewInstanceDialog::selectedPageChanged(BasePage* previous, BasePage* selected)

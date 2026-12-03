@@ -101,10 +101,15 @@ class BedrockVersionList : public BaseVersionList {
     void updateListData(QList<BaseVersion::Ptr> versions) override;
 
    private:
+    friend class BedrockListLoadTask;
+    void setPartialListData(QList<BaseVersion::Ptr> versions);
+    void refreshOnlineCatalogInBackground(QList<BedrockVersionPtr> installed, QList<BedrockVersionPtr> uwpCatalog);
+
     enum class Status { NotDone, InProgress, Done };
 
     Status m_status = Status::NotDone;
     shared_qobject_ptr<BedrockListLoadTask> m_load_task;
+    shared_qobject_ptr<BedrockListLoadTask> m_bg_refresh_task;
     QList<BaseVersion::Ptr> m_vlist;
     int m_recommendedRow = -1;
     ScannerFn m_scanner;
@@ -123,8 +128,11 @@ class BedrockListLoadTask : public Task {
                                  bool includeOnlineCatalog = false,
                                  BedrockVersionList::CatalogFetcherFn catalogFetcher = {},
                                  QNetworkAccessManager* network = nullptr,
-                                 QString dataRoot = {});
+                                 QString dataRoot = {},
+                                 bool forceReload = false);
     ~BedrockListLoadTask() override;
+
+    void setPreloadedData(QList<BedrockVersionPtr> installed, QList<BedrockVersionPtr> uwpCatalog);
 
     bool canAbort() const override { return true; }
     bool abort() override;
@@ -133,12 +141,15 @@ class BedrockListLoadTask : public Task {
     void executeTask() override;
 
    private:
+    void onInstalledScanFinished(QList<BedrockVersionPtr> installed);
     void tryNextGdkMirror(int index);
     void finalizeWithCatalog(QList<BedrockVersionPtr> catalogEntries);
 
     QPointer<BedrockVersionList> m_list;
     BedrockVersionList::ScannerFn m_scanner;
     bool m_includeOnlineCatalog = false;
+    bool m_forceReload = false;
+    bool m_onlineOnly = false;
     BedrockVersionList::CatalogFetcherFn m_catalogFetcher;
     QNetworkAccessManager* m_network = nullptr;
     QNetworkAccessManager* m_ownedNetwork = nullptr;

@@ -36,6 +36,8 @@
 #include "CustomPage.h"
 #include "ui_CustomPage.h"
 
+#include <QDir>
+#include <QFile>
 #include <QTabBar>
 
 #include "Application.h"
@@ -44,6 +46,7 @@
 #include "meta/Index.h"
 #include "meta/VersionList.h"
 #include "minecraft/VanillaInstanceCreationTask.h"
+#include "net/Mode.h"
 #include "ui/dialogs/NewInstanceDialog.h"
 
 CustomPage::CustomPage(NewInstanceDialog* dialog, QWidget* parent) : QWidget(parent), dialog(dialog), ui(new Ui::CustomPage)
@@ -70,7 +73,17 @@ CustomPage::CustomPage(NewInstanceDialog* dialog, QWidget* parent) : QWidget(par
 void CustomPage::openedImpl()
 {
     if (!initialized) {
-        auto vlist = APPLICATION->metadataIndex()->get("net.minecraft");
+        auto* metaIndex = APPLICATION->metadataIndex();
+        auto vlist = metaIndex->get("net.minecraft");
+        if (!vlist->isLoaded() && vlist->count() == 0) {
+            if (QFile::exists(QDir("meta").absoluteFilePath(metaIndex->localFilename()))) {
+                metaIndex->loadTask(Net::Mode::Offline)->start();
+                vlist = metaIndex->get("net.minecraft");
+            }
+            if (vlist && QFile::exists(QDir("meta").absoluteFilePath(vlist->localFilename()))) {
+                vlist->loadTask(Net::Mode::Offline)->start();
+            }
+        }
         ui->versionList->initialize(vlist.get());
         initialized = true;
     } else {

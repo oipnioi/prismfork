@@ -1553,29 +1553,32 @@ void MainWindow::openDownloadTab(const QString& url, const QMap<QString, QString
     if (groupName.isEmpty())
         groupName = APPLICATION->settings()->get("LastUsedGroupForNewInstance").toString();
 
-    if (m_embeddedNewInst) {
-        m_downloadLayout->removeWidget(m_embeddedNewInst);
-        m_embeddedNewInst->deleteLater();
-        m_embeddedNewInst = nullptr;
+    if (!m_embeddedNewInst) {
+        m_embeddedNewInst = new NewInstanceDialog(groupName, url, extra_info, m_downloadTab);
+        m_embeddedNewInst->setWindowFlags(Qt::Widget);
+        m_downloadLayout->addWidget(m_embeddedNewInst);
+
+        connect(m_embeddedNewInst, &QDialog::accepted, this, [this] {
+            if (!m_embeddedNewInst)
+                return;
+            APPLICATION->settings()->set("LastUsedGroupForNewInstance", m_embeddedNewInst->instGroup());
+            APPLICATION->settings()->set("LastUsedInstDirForNewInstance", m_embeddedNewInst->instDir());
+            InstanceTask* creationTask = m_embeddedNewInst->extractTask();
+            m_embeddedNewInst->resetForm();
+            switchMainTab(0);
+            if (creationTask)
+                instanceFromInstanceTask(creationTask);
+        });
+        connect(m_embeddedNewInst, &QDialog::rejected, this, [this] {
+            if (m_embeddedNewInst)
+                m_embeddedNewInst->resetForm();
+            switchMainTab(0);
+        });
+    } else {
+        m_embeddedNewInst->applyTarget(groupName, url, extra_info);
     }
 
-    m_embeddedNewInst = new NewInstanceDialog(groupName, url, extra_info, m_downloadTab);
-    m_embeddedNewInst->setWindowFlags(Qt::Widget);
-    m_downloadLayout->addWidget(m_embeddedNewInst);
     m_embeddedNewInst->show();
-
-    connect(m_embeddedNewInst, &QDialog::accepted, this, [this] {
-        if (!m_embeddedNewInst)
-            return;
-        APPLICATION->settings()->set("LastUsedGroupForNewInstance", m_embeddedNewInst->instGroup());
-        APPLICATION->settings()->set("LastUsedInstDirForNewInstance", m_embeddedNewInst->instDir());
-        InstanceTask* creationTask = m_embeddedNewInst->extractTask();
-        switchMainTab(0);
-        if (creationTask)
-            instanceFromInstanceTask(creationTask);
-    });
-    connect(m_embeddedNewInst, &QDialog::rejected, this, [this] { switchMainTab(0); });
-
     switchMainTab(1);
 }
 

@@ -62,6 +62,7 @@ class HttpMetaCache;
 class SettingsObject;
 class InstanceList;
 class AccountList;
+class BedrockVersionList;
 class IconList;
 class QNetworkAccessManager;
 class JavaInstallList;
@@ -148,6 +149,8 @@ class Application : public QApplication {
     HttpMetaCache* metacache();
 
     Meta::Index* metadataIndex();
+
+    BedrockVersionList* bedrockVersions();
 
     void updateCapabilities();
 
@@ -251,6 +254,7 @@ class Application : public QApplication {
 
     std::unique_ptr<HttpMetaCache> m_metacache;
     std::unique_ptr<Meta::Index> m_metadataIndex;
+    std::unique_ptr<BedrockVersionList> m_bedrockVersions;
 
     std::unique_ptr<SettingsObject> m_settings;
     std::unique_ptr<InstanceList> m_instances;

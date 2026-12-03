@@ -113,6 +113,8 @@ void VersionSelectWidget::initialize(BaseVersionList* vlist, bool forceLoad)
     listView->header()->setSectionResizeMode(resizeOnColumn, QHeaderView::Stretch);
 
     if (!m_vlist->isLoaded() || forceLoad) {
+        if (m_proxyModel->rowCount() > 0)
+            preselect();
         loadList();
     } else {
         if (m_proxyModel->rowCount() == 0) {

@@ -61,6 +61,8 @@ class NewInstanceDialog : public QDialog, public BasePageProvider {
     ~NewInstanceDialog();
 
     void updateDialogState();
+    void applyTarget(const QString& initialGroup, const QString& url = QString(), const QMap<QString, QString>& extra_info = {});
+    void resetForm();
 
     void setSuggestedPack(const QString& name = QString(), InstanceTask* task = nullptr);
     void setSuggestedPack(const QString& name, QString version, InstanceTask* task = nullptr);
@@ -111,5 +113,7 @@ class NewInstanceDialog : public QDialog, public BasePageProvider {
     QString m_searchTerm;
 
     void importIconNow();
+    void applyGroup(const QString& group);
+    void applyUrl(const QString& url, const QMap<QString, QString>& extra_info);
     bool eventFilter(QObject* watched, QEvent* event) override;
 };

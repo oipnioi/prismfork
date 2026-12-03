@@ -20,12 +20,8 @@
 #include "ui/widgets/VersionSelectWidget.h"
 
 BedrockPage::BedrockPage(NewInstanceDialog* dialog, QWidget* parent)
-    : QWidget(parent), m_dialog(dialog), m_versions(this)
+    : QWidget(parent), m_dialog(dialog)
 {
-    m_versions.setIncludeOnlineCatalog(true);
-    m_versions.setNetwork(APPLICATION->network());
-    m_versions.setDataRoot(APPLICATION->dataRoot());
-
     auto* rootLayout = new QVBoxLayout(this);
 
     auto* headerLayout = new QHBoxLayout();
@@ -115,7 +111,7 @@ BedrockPage::BedrockPage(NewInstanceDialog* dialog, QWidget* parent)
 void BedrockPage::openedImpl()
 {
     if (!m_initialized) {
-        m_versionList->initialize(&m_versions);
+        m_versionList->initialize(APPLICATION->bedrockVersions());
         // Hide raw PackageFamilyName column and present Version | Type | Status | Path cleanly
         if (auto* view = m_versionList->view()) {
             view->setColumnHidden(2, true);
