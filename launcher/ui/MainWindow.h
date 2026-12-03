@@ -89,6 +89,7 @@ class MainWindow : public QMainWindow {
     void updatesAllowedChanged(bool allowed);
 
     void processURLs(QList<QUrl> urls);
+    void attachUpdater(ExternalUpdater* updater);
    signals:
     void isClosing();
 
@@ -245,7 +246,6 @@ class MainWindow : public QMainWindow {
     void updateHeroCard();
     void switchMainTab(int tabIndex);
     void openDownloadTab(const QString& url = QString(), const QMap<QString, QString>& extra_info = {});
-    void attachUpdater(ExternalUpdater* updater);
     void ensureSettingsTab();
 
     void runModalTask(Task* task);

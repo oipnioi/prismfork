@@ -145,10 +145,8 @@
 #include <sys/types.h>
 #endif
 
-#if defined(Q_OS_MAC)
-#if defined(SPARKLE_ENABLED)
+#if defined(Q_OS_MAC) && defined(SPARKLE_ENABLED)
 #include "updater/MacSparkleUpdater.h"
-#endif
 #else
 #include "updater/PrismExternalUpdater.h"
 #endif
