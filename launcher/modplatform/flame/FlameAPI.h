@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QList>
+#include <algorithm>
 #include <cstdint>
 #include "BuildConfig.h"
 #include "Json.h"

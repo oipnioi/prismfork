@@ -23,6 +23,7 @@
 #include <QMetaType>
 #include <QString>
 #include <QVariant>
+#include <algorithm>
 #include <compare>
 #include <cstdint>
 #include <memory>

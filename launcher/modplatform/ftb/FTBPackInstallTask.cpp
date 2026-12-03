@@ -38,6 +38,8 @@
 
 #include "FTBPackInstallTask.h"
 
+#include <algorithm>
+
 #include "FileSystem.h"
 #include "Json.h"
 #include "minecraft/MinecraftInstance.h"

@@ -36,6 +36,7 @@
  */
 
 #include "MinecraftInstance.h"
+#include <algorithm>
 #include "Application.h"
 #include "BuildConfig.h"
 #include "Json.h"

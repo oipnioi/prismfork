@@ -37,6 +37,7 @@
 #include "TranslationsModel.h"
 
 #include <QDebug>
+#include <algorithm>
 #include <memory>
 #include <utility>
 

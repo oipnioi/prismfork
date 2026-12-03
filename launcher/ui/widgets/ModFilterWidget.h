@@ -39,6 +39,7 @@
 #include <QList>
 #include <QListWidgetItem>
 #include <QTabWidget>
+#include <algorithm>
 
 #include "Version.h"
 
