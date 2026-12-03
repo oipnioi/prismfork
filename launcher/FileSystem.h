@@ -505,11 +505,6 @@ bool canCloneOnFS(FilesystemType type);
  */
 bool canClone(const QString& src, const QString& dst);
 
-struct LinkPair {
-    QString src;
-    QString dst;
-};
-
 /**
  * @brief Copies a directory and it's contents from src to dest
  */
