@@ -63,7 +63,9 @@ class V1 {
         // Different providers can use different names for the same thing
         // Modrinth-specific
         auto mod_id() -> QVariant& { return project_id; }
+        auto mod_id() const -> const QVariant& { return project_id; }
         auto version() -> QVariant& { return file_id; }
+        auto version() const -> const QVariant& { return file_id; }
     };
 
     /* Generates the object representing the information in a mod.pw.toml file via
