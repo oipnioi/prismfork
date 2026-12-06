@@ -128,41 +128,6 @@ int channelSortRank(const QString& channel)
     return 3;
 }
 
-QStringList normalizeDownloadUrls(const QJsonValue& urlsVal, const QJsonValue& singleUrlVal)
-{
-    QStringList raw;
-    if (urlsVal.isArray()) {
-        for (const QJsonValue& item : urlsVal.toArray())
-            raw.append(item.toString());
-    }
-    if (singleUrlVal.isString())
-        raw.append(singleUrlVal.toString());
-
-    QStringList globalUrls;
-    QStringList cnUrls;
-    QSet<QString> seen;
-    for (QString candidate : raw) {
-        candidate = candidate.trimmed();
-        if (candidate.startsWith(QLatin1Char('`')) && candidate.endsWith(QLatin1Char('`')) && candidate.size() >= 2)
-            candidate = candidate.mid(1, candidate.size() - 2).trimmed();
-        if (candidate.isEmpty())
-            continue;
-        const QUrl parsed(candidate, QUrl::StrictMode);
-        if (!parsed.isValid() || parsed.host().isEmpty() ||
-            (parsed.scheme() != QLatin1String("http") && parsed.scheme() != QLatin1String("https")))
-            continue;
-        if (seen.contains(candidate))
-            continue;
-        seen.insert(candidate);
-        if (parsed.host().endsWith(QLatin1String(".cn"), Qt::CaseInsensitive))
-            cnUrls.append(candidate);
-        else
-            globalUrls.append(candidate);
-    }
-    globalUrls.append(cnUrls);
-    return globalUrls;
-}
-
 QString gdkCacheFilePath(const QString& dataRoot)
 {
     QString base = dataRoot.trimmed();

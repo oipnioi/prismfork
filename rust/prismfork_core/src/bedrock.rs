@@ -242,7 +242,7 @@ pub fn scan_winrt_packages() -> Vec<WinrtScannedPackage> {
     let did_init = hr.is_ok();
 
     if let Ok(pm) = PackageManager::new() {
-        if let Ok(pkgs) = pm.FindPackagesForUser(&windows::core::HSTRING::new()) {
+        if let Ok(pkgs) = pm.FindPackagesByUserSecurityId(&windows::core::HSTRING::new()) {
             for pkg in pkgs {
                 let Ok(id) = pkg.Id() else {
                     continue;
