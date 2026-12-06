@@ -1,5 +1,6 @@
 pub mod bedrock;
 pub mod gzip;
+pub mod logs;
 pub mod murmur2;
 pub mod qdcss;
 pub mod updater;

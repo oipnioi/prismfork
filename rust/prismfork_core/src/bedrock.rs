@@ -288,6 +288,202 @@ pub fn scan_winrt_packages() -> Vec<WinrtScannedPackage> {
     Vec::new()
 }
 
+fn is_minecraft_exe_name(raw: &str) -> bool {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
+    base.eq_ignore_ascii_case("Minecraft.Windows.exe") || base.eq_ignore_ascii_case("Minecraft.Win10.DX11.exe")
+}
+
+fn extract_xml_attr<'a>(tag_body: &'a str, attr_name: &str) -> Option<&'a str> {
+    let mut i = 0;
+    let bytes = tag_body.as_bytes();
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let name_start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' && bytes[i] != b'>' && bytes[i] != b'/' {
+            i += 1;
+        }
+        let name = &tag_body[name_start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || (bytes[i] != b'"' && bytes[i] != b'\'') {
+            continue;
+        }
+        let quote = bytes[i];
+        i += 1;
+        let val_start = i;
+        while i < bytes.len() && bytes[i] != quote {
+            i += 1;
+        }
+        let val = &tag_body[val_start..i];
+        if i < bytes.len() {
+            i += 1;
+        }
+        if name == attr_name {
+            return Some(val);
+        }
+    }
+    None
+}
+
+pub fn parse_manifest_app_id(xml: &str) -> Result<String, String> {
+    if xml.trim().is_empty() {
+        return Err("AppxManifest.xml is empty.".to_string());
+    }
+    let mut fallback_id = String::new();
+    let mut pos = 0;
+    while let Some(rel) = xml[pos..].find("<Application") {
+        let tag_start = pos + rel + "<Application".len();
+        let next_ch = xml.as_bytes().get(tag_start).copied().unwrap_or(b' ');
+        if !next_ch.is_ascii_whitespace() && next_ch != b'>' && next_ch != b'/' {
+            pos = tag_start;
+            continue;
+        }
+        let Some(end_rel) = xml[tag_start..].find('>') else {
+            return Err("Failed to parse AppxManifest.xml: unclosed <Application> tag.".to_string());
+        };
+        let attrs = &xml[tag_start..tag_start + end_rel];
+        pos = tag_start + end_rel + 1;
+
+        let id = extract_xml_attr(attrs, "Id").unwrap_or("").trim();
+        if id.is_empty() || id.contains('!') || id.contains('\\') || id.contains('/') {
+            continue;
+        }
+        let exe = extract_xml_attr(attrs, "Executable").unwrap_or("").trim();
+        if !exe.is_empty() && is_minecraft_exe_name(exe) {
+            return Ok(id.to_string());
+        }
+        if fallback_id.is_empty() {
+            fallback_id = id.to_string();
+        }
+    }
+    if fallback_id.is_empty() {
+        return Err("No valid <Application Id=\"...\"> found in AppxManifest.xml.".to_string());
+    }
+    Ok(fallback_id)
+}
+
+#[cfg(windows)]
+fn canonical_win_path(path: &str) -> String {
+    let mut p = path.trim().replace('\\', "/");
+    if let Some(stripped) = p.strip_prefix("//?/") {
+        p = stripped.to_string();
+    }
+    while p.ends_with('/') {
+        p.pop();
+    }
+    p.to_ascii_lowercase()
+}
+
+#[cfg(windows)]
+pub fn find_running_game_pids(install_location: &str) -> Vec<u32> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    let mut pids = Vec::new();
+    let clean_dir = canonical_win_path(install_location);
+    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return pids;
+    };
+
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    if unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok() {
+        loop {
+            let nul = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+            let exe_name = String::from_utf16_lossy(&entry.szExeFile[..nul]);
+            if is_minecraft_exe_name(&exe_name) {
+                if clean_dir.is_empty() {
+                    pids.push(entry.th32ProcessID);
+                } else if let Ok(proc) = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, entry.th32ProcessID) } {
+                    let mut buf = [0u16; 1024];
+                    let mut size = buf.len() as u32;
+                    if unsafe { QueryFullProcessImageNameW(proc, PROCESS_NAME_FORMAT(0), windows::core::PWSTR(buf.as_mut_ptr()), &mut size) }.is_ok()
+                        && size > 0
+                    {
+                        let full = canonical_win_path(&String::from_utf16_lossy(&buf[..size as usize]));
+                        if full.starts_with(&(clean_dir.clone() + "/")) {
+                            pids.push(entry.th32ProcessID);
+                        }
+                    }
+                    unsafe { let _ = CloseHandle(proc); }
+                }
+            }
+            if unsafe { Process32NextW(snapshot, &mut entry) }.is_err() {
+                break;
+            }
+        }
+    }
+    unsafe { let _ = CloseHandle(snapshot); }
+    pids
+}
+
+#[cfg(not(windows))]
+pub fn find_running_game_pids(_install_location: &str) -> Vec<u32> {
+    Vec::new()
+}
+
+#[cfg(windows)]
+pub fn activate_by_aumid(aumid: &str, args: &str) -> Result<u32, String> {
+    use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+    use windows::Win32::System::Com::{
+        CoAllowSetForegroundWindow, CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::{ApplicationActivationManager, IApplicationActivationManager, AO_NONE};
+
+    if aumid.trim().is_empty() {
+        return Err("Cannot activate Bedrock with an empty AUMID.".to_string());
+    }
+
+    let hr_init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let should_uninit = hr_init.is_ok();
+    if hr_init.is_err() && hr_init != RPC_E_CHANGED_MODE {
+        return Err(format!("CoInitializeEx failed: 0x{:08X}", hr_init.0 as u32));
+    }
+
+    let res = (|| -> Result<u32, String> {
+        let manager: IApplicationActivationManager =
+            unsafe { CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER) }
+                .map_err(|e| format!("CoCreateInstance(ApplicationActivationManager) failed: {}", e.message()))?;
+        let _ = unsafe { CoAllowSetForegroundWindow(&manager, None) };
+        let aumid_w = windows::core::HSTRING::from(aumid);
+        let args_w = windows::core::HSTRING::from(args);
+        let args_ptr = if args.is_empty() {
+            windows::core::PCWSTR::null()
+        } else {
+            windows::core::PCWSTR(args_w.as_ptr())
+        };
+        unsafe { manager.ActivateApplication(&aumid_w, args_ptr, AO_NONE) }
+            .map_err(|e| format!("ActivateApplication({}) failed: {}", aumid, e.message()))
+    })();
+
+    if should_uninit {
+        unsafe { CoUninitialize() };
+    }
+    res
+}
+
+#[cfg(not(windows))]
+pub fn activate_by_aumid(_aumid: &str, _args: &str) -> Result<u32, String> {
+    Err("Bedrock COM activation is only supported on Windows.".to_string())
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn pf_bedrock_canonical_version_key(
     version: *const u8,
@@ -347,6 +543,76 @@ pub unsafe extern "C" fn pf_bedrock_scan_winrt_packages(out: *mut PfByteBuffer) 
     true
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn pf_bedrock_parse_manifest_app_id(
+    xml: *const u8,
+    len: usize,
+    out: *mut PfByteBuffer,
+    err_out: *mut PfByteBuffer,
+) -> bool {
+    if out.is_null() || (xml.is_null() && len > 0) {
+        return false;
+    }
+    let slice = if len == 0 { &[] } else { std::slice::from_raw_parts(xml, len) };
+    let text = String::from_utf8_lossy(slice);
+    match parse_manifest_app_id(&text) {
+        Ok(id) => {
+            *out = PfByteBuffer::from_vec(id.into_bytes());
+            true
+        }
+        Err(err) => {
+            if !err_out.is_null() {
+                *err_out = PfByteBuffer::from_vec(err.into_bytes());
+            }
+            false
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn pf_bedrock_find_running_pids(install_dir: *const u8, len: usize, out: *mut PfByteBuffer) -> bool {
+    if out.is_null() || (install_dir.is_null() && len > 0) {
+        return false;
+    }
+    let slice = if len == 0 { &[] } else { std::slice::from_raw_parts(install_dir, len) };
+    let pids = find_running_game_pids(&String::from_utf8_lossy(slice));
+    let Ok(bytes) = serde_json::to_vec(&pids) else {
+        return false;
+    };
+    *out = PfByteBuffer::from_vec(bytes);
+    true
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn pf_bedrock_activate_application(
+    aumid: *const u8,
+    aumid_len: usize,
+    args: *const u8,
+    args_len: usize,
+    pid_out: *mut u32,
+    err_out: *mut PfByteBuffer,
+) -> bool {
+    if (aumid.is_null() && aumid_len > 0) || (args.is_null() && args_len > 0) {
+        return false;
+    }
+    let aumid_s = String::from_utf8_lossy(if aumid_len == 0 { &[] } else { std::slice::from_raw_parts(aumid, aumid_len) });
+    let args_s = String::from_utf8_lossy(if args_len == 0 { &[] } else { std::slice::from_raw_parts(args, args_len) });
+    match activate_by_aumid(&aumid_s, &args_s) {
+        Ok(pid) => {
+            if !pid_out.is_null() {
+                *pid_out = pid;
+            }
+            true
+        }
+        Err(err) => {
+            if !err_out.is_null() {
+                *err_out = PfByteBuffer::from_vec(err.into_bytes());
+            }
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,5 +635,12 @@ mod tests {
         let parsed_uwp = parse_uwp_catalog_json(uwp);
         assert_eq!(parsed_uwp.len(), 1);
         assert_eq!(parsed_uwp[0].channel, "Release");
+    }
+
+    #[test]
+    fn test_parse_manifest_app_id() {
+        let xml = r#"<Package><Applications><Application Id="Helper" Executable="Helper.exe" /><Application Id="App" Executable="Minecraft.Windows.exe" /></Applications></Package>"#;
+        assert_eq!(parse_manifest_app_id(xml).unwrap(), "App");
+        assert!(parse_manifest_app_id("   ").is_err());
     }
 }

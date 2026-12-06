@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "BedrockLaunch.h"
+#include "prismfork_rust.h"
 
 #include <QDir>
 #include <QFile>
@@ -232,42 +233,20 @@ bool BedrockLaunch::isMinecraftExecutable(const QString& exeName)
 
 QString BedrockLaunch::parseApplicationIdFromManifestXml(const QString& xmlContent, QString* errorOut)
 {
-    if (xmlContent.trimmed().isEmpty()) {
-        if (errorOut)
-            *errorOut = QObject::tr("AppxManifest.xml is empty.");
-        return {};
+    const QByteArray xmlUtf8 = xmlContent.toUtf8();
+    PfByteBuffer out{};
+    PfByteBuffer errOut{};
+    if (pf_bedrock_parse_manifest_app_id(reinterpret_cast<const uint8_t*>(xmlUtf8.constData()), static_cast<size_t>(xmlUtf8.size()), &out,
+                                         &errOut)) {
+        QString id = QString::fromUtf8(reinterpret_cast<const char*>(out.ptr), static_cast<qsizetype>(out.len));
+        pf_free_buffer(out);
+        return id;
     }
-
-    QXmlStreamReader xml(xmlContent);
-    QString fallbackId;
-
-    while (!xml.atEnd()) {
-        xml.readNext();
-        if (!xml.isStartElement() || xml.name() != QLatin1String("Application"))
-            continue;
-
-        const QString id = xml.attributes().value(QLatin1String("Id")).toString().trimmed();
-        if (id.isEmpty() || id.contains('!') || id.contains('\\') || id.contains('/'))
-            continue;
-
-        const QString executable = xml.attributes().value(QLatin1String("Executable")).toString().trimmed();
-        if (!executable.isEmpty() && isMinecraftExecutable(executable))
-            return id;
-
-        if (fallbackId.isEmpty())
-            fallbackId = id;
+    if (errorOut && errOut.ptr) {
+        *errorOut = QString::fromUtf8(reinterpret_cast<const char*>(errOut.ptr), static_cast<qsizetype>(errOut.len));
     }
-
-    if (xml.hasError()) {
-        if (errorOut)
-            *errorOut = QObject::tr("Failed to parse AppxManifest.xml: %1").arg(xml.errorString());
-        return {};
-    }
-
-    if (fallbackId.isEmpty() && errorOut)
-        *errorOut = QObject::tr("AppxManifest.xml does not declare a valid Application Id.");
-
-    return fallbackId;
+    pf_free_buffer(errOut);
+    return {};
 }
 
 QString BedrockLaunch::resolveAumid(const QString& packageFamilyName, const QString& installLocation, QString* errorOut)
@@ -307,111 +286,37 @@ QString BedrockLaunch::resolveAumid(const QString& packageFamilyName, const QStr
 QList<qint64> BedrockLaunch::findRunningGamePids(const QString& installLocation)
 {
     QList<qint64> pids;
-#ifdef Q_OS_WIN
-    const QString cleanDir = canonicalWinPath(installLocation);
-
-    // Microsoft Learn: CreateToolhelp32Snapshot + Process32FirstW + QueryFullProcessImageNameW
-    // https://learn.microsoft.com/en-us/windows/win32/api/tlhelp32/nf-tlhelp32-createtoolhelp32snapshot
-    HANDLE snapshot = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE)
-        return pids;
-
-    PROCESSENTRY32W entry{};
-    entry.dwSize = sizeof(entry);
-    if (::Process32FirstW(snapshot, &entry)) {
-        do {
-            const QString exeName = QString::fromWCharArray(entry.szExeFile);
-            if (!isMinecraftExecutable(exeName))
-                continue;
-
-            if (cleanDir.isEmpty()) {
-                pids.append(static_cast<qint64>(entry.th32ProcessID));
-                continue;
-            }
-
-            HANDLE proc = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
-            if (!proc)
-                continue;
-
-            wchar_t pathBuf[1024]{};
-            DWORD size = static_cast<DWORD>(std::size(pathBuf));
-            if (::QueryFullProcessImageNameW(proc, 0, pathBuf, &size) && size > 0) {
-                const QString exePath = canonicalWinPath(QString::fromWCharArray(pathBuf, static_cast<qsizetype>(size)));
-                if (exePath.startsWith(cleanDir + QLatin1Char('/')))
-                    pids.append(static_cast<qint64>(entry.th32ProcessID));
-            }
-            ::CloseHandle(proc);
-        } while (::Process32NextW(snapshot, &entry));
+    const QByteArray dirUtf8 = installLocation.toUtf8();
+    PfByteBuffer out{};
+    if (pf_bedrock_find_running_pids(reinterpret_cast<const uint8_t*>(dirUtf8.constData()), static_cast<size_t>(dirUtf8.size()), &out)) {
+        const QByteArray json(reinterpret_cast<const char*>(out.ptr), static_cast<qsizetype>(out.len));
+        pf_free_buffer(out);
+        const QJsonDocument doc = QJsonDocument::fromJson(json);
+        for (const QJsonValue& val : doc.array()) {
+            pids.append(static_cast<qint64>(val.toInteger()));
+        }
     }
-
-    ::CloseHandle(snapshot);
-#else
-    Q_UNUSED(installLocation);
-#endif
     return pids;
 }
 
 bool BedrockLaunch::activateByAumid(const QString& aumid, qint64* pidOut, QString* errorOut, const QString& arguments)
 {
-#ifdef Q_OS_WIN
-    if (aumid.trimmed().isEmpty()) {
-        if (errorOut)
-            *errorOut = QObject::tr("Cannot activate Bedrock with an empty AUMID.");
-        return false;
+    const QByteArray aumidUtf8 = aumid.toUtf8();
+    const QByteArray argsUtf8 = arguments.toUtf8();
+    uint32_t pid = 0;
+    PfByteBuffer errOut{};
+    if (pf_bedrock_activate_application(reinterpret_cast<const uint8_t*>(aumidUtf8.constData()), static_cast<size_t>(aumidUtf8.size()),
+                                        reinterpret_cast<const uint8_t*>(argsUtf8.constData()), static_cast<size_t>(argsUtf8.size()),
+                                        &pid, &errOut)) {
+        if (pidOut)
+            *pidOut = static_cast<qint64>(pid);
+        return true;
     }
-
-    // Matches LeviLauncher internal/uwp/activate_windows.go CoInitializeEx STA handling:
-    // S_OK / S_FALSE need matching CoUninitialize; RPC_E_CHANGED_MODE reuses existing COM apartment.
-    const HRESULT hrInit = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    const bool shouldUninit = (hrInit == S_OK || hrInit == S_FALSE);
-    if (FAILED(hrInit) && hrInit != RPC_E_CHANGED_MODE) {
-        if (errorOut)
-            *errorOut = formatHResultError(QObject::tr("CoInitializeEx failed"), hrInit);
-        return false;
+    if (errorOut && errOut.ptr) {
+        *errorOut = QString::fromUtf8(reinterpret_cast<const char*>(errOut.ptr), static_cast<qsizetype>(errOut.len));
     }
-
-    auto uninitCom = [shouldUninit]() {
-        if (shouldUninit)
-            ::CoUninitialize();
-    };
-
-    // Microsoft Learn: IApplicationActivationManager::ActivateApplication + CoAllowSetForegroundWindow
-    // https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-iapplicationactivationmanager-activateapplication
-    // https://learn.microsoft.com/en-us/windows/win32/api/objbase/nf-objbase-coallowsetforegroundwindow
-    IApplicationActivationManager* manager = nullptr;
-    HRESULT hr = ::CoCreateInstance(CLSID_ApplicationActivationManager, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&manager));
-    if (FAILED(hr) || !manager) {
-        if (errorOut)
-            *errorOut = formatHResultError(QObject::tr("CoCreateInstance(ApplicationActivationManager) failed"), hr);
-        uninitCom();
-        return false;
-    }
-
-    ::CoAllowSetForegroundWindow(manager, nullptr);
-
-    DWORD pid = 0;
-    const LPCWSTR argsPtr = arguments.isEmpty() ? nullptr : reinterpret_cast<LPCWSTR>(arguments.utf16());
-    hr = manager->ActivateApplication(reinterpret_cast<LPCWSTR>(aumid.utf16()), argsPtr, AO_NONE, &pid);
-    manager->Release();
-    uninitCom();
-
-    if (FAILED(hr)) {
-        if (errorOut)
-            *errorOut = formatHResultError(QObject::tr("ActivateApplication(%1) failed").arg(aumid), hr);
-        return false;
-    }
-
-    if (pidOut)
-        *pidOut = static_cast<qint64>(pid);
-    return true;
-#else
-    Q_UNUSED(aumid);
-    Q_UNUSED(pidOut);
-    Q_UNUSED(arguments);
-    if (errorOut)
-        *errorOut = QObject::tr("Bedrock COM activation is only supported on Windows.");
+    pf_free_buffer(errOut);
     return false;
-#endif
 }
 
 void BedrockLaunch::failWithLog(const QString& reason)
