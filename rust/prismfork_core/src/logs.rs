@@ -46,7 +46,8 @@ pub fn anonymize_log(input: &str) -> String {
         {
             let is_home = starts_with_ci(b, i, b"/home/");
             let prefix_len = if is_home { 6 } else { 7 };
-            if let Some(sep_rel) = input[i + prefix_len..].find('/') {
+            let line_end = input[i + prefix_len..].find(['\r', '\n']).map(|p| i + prefix_len + p).unwrap_or(n);
+            if let Some(sep_rel) = input[i + prefix_len..line_end].find('/') {
                 if sep_rel > 0 {
                     out.push_str(if is_home { "/home/********/" } else { "/Users/********/" });
                     i = i + prefix_len + sep_rel + 1;
@@ -54,7 +55,8 @@ pub fn anonymize_log(input: &str) -> String {
                 }
             }
         } else if starts_with_ci(b, i, b"(Session ID is ") {
-            if let Some(end_rel) = input[i + 15..].find(')') {
+            let line_end = input[i + 15..].find(['\r', '\n']).map(|p| i + 15 + p).unwrap_or(n);
+            if let Some(end_rel) = input[i + 15..line_end].find(')') {
                 if end_rel > 0 {
                     out.push_str("(Session ID is <SESSION_TOKEN>)");
                     i = i + 15 + end_rel + 1;
@@ -62,7 +64,8 @@ pub fn anonymize_log(input: &str) -> String {
                 }
             }
         } else if starts_with_ci(b, i, b"new refresh token: \"") {
-            if let Some(end_rel) = input[i + 20..].find('"') {
+            let line_end = input[i + 20..].find(['\r', '\n']).map(|p| i + 20 + p).unwrap_or(n);
+            if let Some(end_rel) = input[i + 20..line_end].find('"') {
                 if end_rel > 0 {
                     out.push_str("new refresh token: \"<TOKEN>\"");
                     i = i + 20 + end_rel + 1;
@@ -71,17 +74,18 @@ pub fn anonymize_log(input: &str) -> String {
             }
         } else if starts_with_ci(b, i, b"\"device_code\"") {
             let mut p = i + 13;
-            while p < n && b[p].is_ascii_whitespace() {
+            while p < n && (b[p] == b' ' || b[p] == b'\t') {
                 p += 1;
             }
             if p < n && b[p] == b':' {
                 p += 1;
-                while p < n && b[p].is_ascii_whitespace() {
+                while p < n && (b[p] == b' ' || b[p] == b'\t') {
                     p += 1;
                 }
                 if p < n && b[p] == b'"' {
                     p += 1;
-                    if let Some(end_rel) = input[p..].find('"') {
+                    let line_end = input[p..].find(['\r', '\n']).map(|e| p + e).unwrap_or(n);
+                    if let Some(end_rel) = input[p..line_end].find('"') {
                         if end_rel > 0 {
                             out.push_str(&input[i..p]);
                             out.push_str("<DEVICE_CODE>\"");

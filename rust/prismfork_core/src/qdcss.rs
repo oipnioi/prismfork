@@ -123,6 +123,26 @@ pub fn parse_qdcss(input: &str) -> Vec<u8> {
         i += 1; // skip '{'
         let block_start = i;
         while i < n && bytes[i] != b'}' {
+            if i + 1 < n && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                i += 2;
+                while i + 1 < n && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(n);
+                continue;
+            }
+            if bytes[i] == b'"' || bytes[i] == b'\'' {
+                let q = bytes[i];
+                i += 1;
+                while i < n {
+                    if bytes[i] == q && bytes[i - 1] != b'\\' {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                continue;
+            }
             i += 1;
         }
         if i >= n {

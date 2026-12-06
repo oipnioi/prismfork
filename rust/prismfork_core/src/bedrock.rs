@@ -485,17 +485,9 @@ pub fn activate_by_aumid(_aumid: &str, _args: &str) -> Result<u32, String> {
 }
 
 #[cfg(windows)]
-pub fn query_aumid_by_family(family: &str) -> String {
+fn query_aumid_body(family: &str) -> String {
     use windows::Management::Deployment::PackageManager;
-    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
-
-    if family.trim().is_empty() {
-        return String::new();
-    }
-    let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-    let did_init = hr.is_ok();
     let mut result = String::new();
-
     if let Ok(pm) = PackageManager::new() {
         if let Ok(pkgs) = pm.FindPackagesByUserSecurityId(&windows::core::HSTRING::new()) {
             for pkg in pkgs {
@@ -525,7 +517,34 @@ pub fn query_aumid_by_family(family: &str) -> String {
             }
         }
     }
+    result
+}
 
+#[cfg(windows)]
+pub fn query_aumid_by_family(family: &str) -> String {
+    use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+
+    if family.trim().is_empty() {
+        return String::new();
+    }
+    let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    if hr == RPC_E_CHANGED_MODE {
+        let fam_owned = family.to_string();
+        return std::thread::spawn(move || {
+            let hr_w = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            let did_w = hr_w.is_ok();
+            let res = query_aumid_body(&fam_owned);
+            if did_w {
+                unsafe { CoUninitialize() };
+            }
+            res
+        })
+        .join()
+        .unwrap_or_default();
+    }
+    let did_init = hr.is_ok();
+    let result = query_aumid_body(family);
     if did_init {
         unsafe { CoUninitialize() };
     }

@@ -1490,46 +1490,51 @@ void MainWindow::switchMainTab(int tabIndex)
 
 void MainWindow::ensureSettingsTab()
 {
-    if (m_settingsContainer || !m_settingsTab || !APPLICATION->globalSettingsProvider())
+    if (!m_settingsTab || !APPLICATION->globalSettingsProvider())
         return;
-    auto* settingsLayout = new QVBoxLayout(m_settingsTab);
-    settingsLayout->setContentsMargins(12, 12, 12, 12);
-    settingsLayout->setSpacing(10);
 
-    m_settingsContainer = new PageContainer(APPLICATION->globalSettingsProvider(), QStringLiteral("launcher"), m_settingsTab);
-    connect(m_settingsContainer, &PageContainer::selectedPageChanged, this, [this](BasePage*, BasePage*) {
-        if (m_mainStack && m_mainStack->currentIndex() == 2)
-            switchMainTab(2);
-    });
-    settingsLayout->addWidget(m_settingsContainer, 1);
+    auto* settingsLayout = qobject_cast<QVBoxLayout*>(m_settingsTab->layout());
+    if (!settingsLayout) {
+        settingsLayout = new QVBoxLayout(m_settingsTab);
+        settingsLayout->setContentsMargins(12, 12, 12, 12);
+        settingsLayout->setSpacing(10);
 
-    auto* footerRow = new QHBoxLayout();
-    footerRow->setContentsMargins(0, 4, 0, 0);
-    footerRow->setSpacing(8);
-    footerRow->addStretch(1);
+        auto* footerRow = new QHBoxLayout();
+        footerRow->setContentsMargins(0, 4, 0, 0);
+        footerRow->setSpacing(8);
+        footerRow->addStretch(1);
 
-    auto* backBtn = new QPushButton(tr("Back to Instances"), m_settingsTab);
-    connect(backBtn, &QPushButton::clicked, this, [this] {
-        if (m_settingsContainer) {
-            m_settingsContainer->deleteLater();
-            m_settingsContainer = nullptr;
-        }
-        switchMainTab(0);
-    });
-    footerRow->addWidget(backBtn);
-
-    auto* applyBtn = new QPushButton(tr("Apply Settings"), m_settingsTab);
-    applyBtn->setObjectName(QStringLiteral("pfPrimaryBtn"));
-    connect(applyBtn, &QPushButton::clicked, this, [this] {
-        if (m_settingsContainer && m_settingsContainer->prepareToClose()) {
-            emit APPLICATION->globalSettingsApplied();
-            globalSettingsClosed();
+        auto* backBtn = new QPushButton(tr("Back to Instances"), m_settingsTab);
+        connect(backBtn, &QPushButton::clicked, this, [this] {
+            if (m_settingsContainer) {
+                m_settingsContainer->deleteLater();
+                m_settingsContainer = nullptr;
+            }
             switchMainTab(0);
-        }
-    });
-    footerRow->addWidget(applyBtn);
+        });
+        footerRow->addWidget(backBtn);
 
-    settingsLayout->addLayout(footerRow);
+        auto* applyBtn = new QPushButton(tr("Apply Settings"), m_settingsTab);
+        applyBtn->setObjectName(QStringLiteral("pfPrimaryBtn"));
+        connect(applyBtn, &QPushButton::clicked, this, [this] {
+            if (m_settingsContainer && m_settingsContainer->prepareToClose()) {
+                emit APPLICATION->globalSettingsApplied();
+                switchMainTab(0);
+            }
+        });
+        footerRow->addWidget(applyBtn);
+
+        settingsLayout->addLayout(footerRow);
+    }
+
+    if (!m_settingsContainer) {
+        m_settingsContainer = new PageContainer(APPLICATION->globalSettingsProvider(), QStringLiteral("launcher"), m_settingsTab);
+        connect(m_settingsContainer, &PageContainer::selectedPageChanged, this, [this](BasePage*, BasePage*) {
+            if (m_mainStack && m_mainStack->currentIndex() == 2)
+                switchMainTab(2);
+        });
+        settingsLayout->insertWidget(0, m_settingsContainer, 1);
+    }
 }
 
 void MainWindow::openDownloadTab(const QString& url, const QMap<QString, QString>& extra_info)

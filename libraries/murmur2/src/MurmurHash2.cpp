@@ -15,17 +15,37 @@ namespace Murmur2 {
 uint32_t hash(Reader* file_stream, std::size_t buffer_size, std::function<bool(char)> filter_out)
 {
     std::vector<char> buffer(buffer_size);
-    std::vector<uint8_t> filtered;
+    char data[4]{};
 
+    uint32_t size = 0;
     do {
         int read = file_stream->read(buffer.data(), static_cast<int>(buffer_size));
         for (int i = 0; i < read; i++) {
             if (!filter_out(buffer[i]))
-                filtered.push_back(static_cast<uint8_t>(buffer[i]));
+                size += 1;
         }
     } while (!file_stream->eof());
 
-    return pf_murmur2_hash_bytes(filtered.data(), filtered.size());
+    file_stream->goToBeginning();
+
+    int index = 0;
+    IncrementalHashInfo info{ static_cast<uint32_t>(1) ^ size, size };
+    do {
+        int read = file_stream->read(buffer.data(), static_cast<int>(buffer_size));
+        for (int i = 0; i < read; i++) {
+            char c = buffer[i];
+            if (filter_out(c))
+                continue;
+
+            data[index] = c;
+            index = (index + 1) % 4;
+            if (index == 0)
+                FourBytes_MurmurHash2(reinterpret_cast<const unsigned char*>(data), info);
+        }
+    } while (!file_stream->eof());
+
+    FourBytes_MurmurHash2(reinterpret_cast<const unsigned char*>(data), info);
+    return info.h;
 }
 
 void FourBytes_MurmurHash2(const unsigned char* data, IncrementalHashInfo& prev)

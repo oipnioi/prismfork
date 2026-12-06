@@ -62,7 +62,8 @@
     <release version="@Launcher_VERSION_NAME@" date="@Launcher_BUILD_TIMESTAMP@"></release>
   </releases>
   <url type="homepage">https://github.com/oipnioi/prismfork</url>
-  <url type="bugtracker">https://github.com/PrismLauncher/PrismLauncher/issues</url>
+  <url type="bugtracker">https://github.com/oipnioi/prismfork/issues</url>
+  <url type="vcs-browser">https://github.com/oipnioi/prismfork</url>
   <url type="faq">https://prismlauncher.org/wiki/overview/faq/</url>
   <url type="help">https://prismlauncher.org/wiki/</url>
   <url type="donation">https://opencollective.com/prismlauncher</url>

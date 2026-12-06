@@ -94,13 +94,9 @@ mod tests {
 
     #[test]
     fn test_murmur2_known_curseforge_vectors() {
+        // Empty input: seed = 1 ^ 0 = 1 -> 0x5bd15e36
+        assert_eq!(murmur2_hash_bytes(b""), 0x5bd15e36);
         assert_eq!(murmur2_hash_bytes(b"hello"), murmur2_hash_bytes(b"hello"));
         assert_ne!(murmur2_hash_bytes(b"hello"), murmur2_hash_bytes(b"hellp"));
-        // Seed = 1 ^ 4 = 5, 4-byte chunk "abcd" (0x64636261 LE)
-        let mut h = 1u32 ^ 4;
-        let mut len = 4u32;
-        four_bytes_murmur2(b"abcd", &mut h, &mut len);
-        four_bytes_murmur2(&[0; 4], &mut h, &mut len);
-        assert_eq!(murmur2_hash_bytes(b"abcd"), h);
     }
 }

@@ -539,7 +539,7 @@ file(GLOB_RECURSE PRISMFORK_RUST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOUR
 add_custom_command(
     OUTPUT "${PRISMFORK_RUST_LIB}"
     COMMAND "${CARGO_EXECUTABLE}" build --release --manifest-path "${PRISMFORK_RUST_MANIFEST}" --target-dir "${PRISMFORK_RUST_TARGET_DIR}"
-    DEPENDS "${PRISMFORK_RUST_MANIFEST}" "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/Cargo.toml" ${PRISMFORK_RUST_SOURCES}
+    DEPENDS "${PRISMFORK_RUST_MANIFEST}" "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/Cargo.toml" "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/include/prismfork_rust.h" ${PRISMFORK_RUST_SOURCES}
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust"
     COMMENT "Building Rust staticlib prismfork_core"
     VERBATIM

@@ -283,7 +283,6 @@ class MainWindow : public QMainWindow {
     QLabel* m_rightSectionLabel = nullptr;
     QLabel* m_rightPlaytimeLabel = nullptr;
     QLabel* m_rightPlaytimeValue = nullptr;
-    QToolButton* newsLabel = nullptr;
     QLabel* m_statusLeft = nullptr;
     QLabel* m_statusCenter = nullptr;
     LabeledToolButton* changeIconButton = nullptr;
