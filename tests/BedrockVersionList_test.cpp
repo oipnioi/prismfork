@@ -322,6 +322,27 @@ class BedrockVersionListTest : public QObject {
         QVERIFY(top->isGDK);
         QVERIFY(!top->isInstalled);
     }
+
+#ifndef Q_OS_WIN
+    void test_selectBestPackageAcceptsLinuxRunners()
+    {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString runnerPath = tempDir.filePath(QStringLiteral("mcpelauncher-client"));
+        QFile runnerFile(runnerPath);
+        QVERIFY(runnerFile.open(QIODevice::WriteOnly));
+        runnerFile.write("#!/bin/sh\nexit 0\n");
+        runnerFile.close();
+        QVERIFY(runnerFile.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+
+        auto pkg = makePkg(BedrockVersionList::releaseFamilyName(), QString(), QStringLiteral("1.0.0"), runnerPath, false);
+        pkg->isGDK = true;
+        pkg->isInstalled = true;
+
+        auto picked = BedrockVersionList::selectBestPackage({ pkg }, BedrockVersionList::releaseFamilyName(), runnerPath, true, false);
+        QVERIFY(picked == pkg);
+    }
+#endif
 };
 
 QTEST_GUILESS_MAIN(BedrockVersionListTest)

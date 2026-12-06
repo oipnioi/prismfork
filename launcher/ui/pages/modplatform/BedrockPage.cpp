@@ -228,6 +228,7 @@ void BedrockPage::suggestCurrent()
     }
 
     if (toInstall) {
+#ifdef Q_OS_WIN
         if (toInstall->isUWP) {
             m_selectionHintLabel->setText(
                 tr("Selected %1 (%2, UWP) is not installed. Clicking OK will download and register it (requires Windows Developer Mode).")
@@ -237,6 +238,12 @@ void BedrockPage::suggestCurrent()
                 tr("Selected %1 (%2, GDK) is not installed. Clicking OK will download the .msixvc installer and install it via Windows AppX.")
                     .arg(toInstall->name(), toInstall->channel));
         }
+#else
+        m_selectionHintLabel->setText(
+            tr("Selected %1 (%2) is not installed. Automatic download/install requires Windows "
+               "(Linux uses mcpelauncher; macOS supports pre-extracted GDK folders via Wine/MetalSharp).")
+                .arg(toInstall->name(), toInstall->channel));
+#endif
     } else if (!installPath.isEmpty()) {
         m_selectionHintLabel->setText(tr("Using installed Bedrock folder: %1").arg(installPath));
     } else {

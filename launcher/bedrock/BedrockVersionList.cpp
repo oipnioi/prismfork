@@ -212,7 +212,12 @@ DirDiskState probeInstallDirectory(const QString& rawDir)
     }
     return DirDiskState::ExistsNoExe;
 #else
+    if (dir.startsWith(QLatin1String("flatpak:"))) {
+        return QStandardPaths::findExecutable(QStringLiteral("flatpak")).isEmpty() ? DirDiskState::Missing : DirDiskState::ValidWithExe;
+    }
     const QFileInfo fi(dir);
+    if (fi.exists() && fi.isFile() && fi.isExecutable())
+        return DirDiskState::ValidWithExe;
     if (!fi.exists() || !fi.isDir())
         return DirDiskState::Missing;
     return BedrockVersionList::findExecutableInDir(dir).isEmpty() ? DirDiskState::ExistsNoExe : DirDiskState::ValidWithExe;

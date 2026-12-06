@@ -307,6 +307,12 @@ void BedrockInstanceCreationTask::executeTask()
         return;
     }
 
+#ifndef Q_OS_WIN
+    emitFailed(tr("Downloading and installing Minecraft Bedrock packages is only supported on Windows. "
+                  "On Linux use mcpelauncher; on macOS use a pre-extracted GDK folder with Wine/MetalSharp."));
+    return;
+#endif
+
     if (!m_network) {
         m_ownedNetwork = new QNetworkAccessManager(this);
         m_network = m_ownedNetwork;
