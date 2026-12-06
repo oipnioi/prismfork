@@ -1519,6 +1519,8 @@ void MainWindow::ensureSettingsTab()
         connect(applyBtn, &QPushButton::clicked, this, [this] {
             if (m_settingsContainer && m_settingsContainer->prepareToClose()) {
                 emit APPLICATION->globalSettingsApplied();
+                m_settingsContainer->deleteLater();
+                m_settingsContainer = nullptr;
                 switchMainTab(0);
             }
         });

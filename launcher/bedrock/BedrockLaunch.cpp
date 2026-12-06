@@ -9,9 +9,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QStandardPaths>
-#include <QXmlStreamReader>
 #include <memory>
-#include <thread>
 
 #include "bedrock/BedrockInstance.h"
 #include "bedrock/BedrockLaunchTask.h"

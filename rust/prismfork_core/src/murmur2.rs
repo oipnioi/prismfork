@@ -64,19 +64,6 @@ pub unsafe extern "C" fn pf_murmur2_four_bytes(data: *const u8, h: *mut u32, len
     four_bytes_murmur2(slice, &mut *h, &mut *len);
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn pf_murmur2_hash_bytes(data: *const u8, len: usize) -> u32 {
-    if data.is_null() && len > 0 {
-        return 0;
-    }
-    let slice = if len == 0 {
-        &[]
-    } else {
-        std::slice::from_raw_parts(data, len)
-    };
-    murmur2_hash_bytes(slice)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,8 +81,9 @@ mod tests {
 
     #[test]
     fn test_murmur2_known_curseforge_vectors() {
-        // Empty input: seed = 1 ^ 0 = 1 -> 0x5bd15e36
+        // Empty input: seed = 1 ^ 0 = 1 -> 0x5bd15e36; "abcd" -> 0xc93f7a16
         assert_eq!(murmur2_hash_bytes(b""), 0x5bd15e36);
+        assert_eq!(murmur2_hash_bytes(b"abcd"), 0xc93f7a16);
         assert_eq!(murmur2_hash_bytes(b"hello"), murmur2_hash_bytes(b"hello"));
         assert_ne!(murmur2_hash_bytes(b"hello"), murmur2_hash_bytes(b"hellp"));
     }

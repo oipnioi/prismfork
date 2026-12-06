@@ -4,15 +4,31 @@ fn is_word_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
+fn skip_ws_and_comments(bytes: &[u8], mut i: usize) -> usize {
+    let n = bytes.len();
+    while i < n {
+        if bytes[i].is_ascii_whitespace() {
+            i += 1;
+        } else if i + 1 < n && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < n && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(n);
+        } else {
+            break;
+        }
+    }
+    i
+}
+
 fn parse_rules_block(selector: &str, block: &str, out: &mut Vec<u8>) {
     let bytes = block.as_bytes();
     let mut i = 0;
     let n = bytes.len();
 
     while i < n {
-        while i < n && bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
+        i = skip_ws_and_comments(bytes, i);
         if i >= n {
             break;
         }
@@ -176,7 +192,7 @@ mod tests {
         let css = r#"
             /* comment with { braces } */
             @theme {
-                name: "PrismFork Dark";
+                /* note: inside block */ name: "PrismFork Dark";
                 accent: '#10B981';
             }
             .button { color: #fff; }
