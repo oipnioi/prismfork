@@ -223,24 +223,16 @@ bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("WINEPREFIX"), winePrefix);
     env.insert(QStringLiteral("LEVI_WINE_INPUT_FIX"), QStringLiteral("1"));
+    env.insert(QStringLiteral("WINEDLLOVERRIDES"), QStringLiteral("xgameruntime,mcwinrt=n"));
+    const QString sys32 = QDir(winePrefix).filePath(QStringLiteral("drive_c/windows/system32"));
+    QDir().mkpath(sys32);
+    for (const char* name : { "xgameruntime.dll", "mcwinrt.dll" }) {
+        const QString dst = QDir(sys32).filePath(QLatin1String(name));
+        if (!QFileInfo::exists(dst))
+            QFile::copy(QStringLiteral(":/bedrock/compat/%1").arg(QLatin1String(name)), dst);
+    }
     proc.setProcessEnvironment(env);
 
-#ifdef Q_OS_MACOS
-    if (!winePrefix.isEmpty()) {
-        const QString sys32 = QDir(winePrefix).filePath(QStringLiteral("drive_c/windows/system32"));
-        QDir().mkpath(sys32);
-        auto copyCompat = [&sys32](const QString& name) {
-            const QString dst = QDir(sys32).filePath(name);
-            if (!QFileInfo::exists(dst)) {
-                QFile::copy(QStringLiteral(":/bedrock/compat/%1").arg(name), dst);
-            }
-        };
-        copyCompat(QStringLiteral("xgameruntime.dll"));
-        copyCompat(QStringLiteral("mcwinrt.dll"));
-        env.insert(QStringLiteral("LEVI_WINE_INPUT_FIX"), QStringLiteral("1"));
-        env.insert(QStringLiteral("WINEDLLOVERRIDES"), QStringLiteral("xgameruntime,mcwinrt=n"));
-    }
-#endif
     qint64 pid = 0;
     if (!proc.startDetached(&pid)) {
         if (errorOut)
@@ -251,22 +243,6 @@ bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString
         *pidOut = pid;
     return true;
 #elif defined(Q_OS_LINUX)
-#ifdef Q_OS_MACOS
-    if (!winePrefix.isEmpty()) {
-        const QString sys32 = QDir(winePrefix).filePath(QStringLiteral("drive_c/windows/system32"));
-        QDir().mkpath(sys32);
-        auto copyCompat = [&sys32](const QString& name) {
-            const QString dst = QDir(sys32).filePath(name);
-            if (!QFileInfo::exists(dst)) {
-                QFile::copy(QStringLiteral(":/bedrock/compat/%1").arg(name), dst);
-            }
-        };
-        copyCompat(QStringLiteral("xgameruntime.dll"));
-        copyCompat(QStringLiteral("mcwinrt.dll"));
-        env.insert(QStringLiteral("LEVI_WINE_INPUT_FIX"), QStringLiteral("1"));
-        env.insert(QStringLiteral("WINEDLLOVERRIDES"), QStringLiteral("xgameruntime,mcwinrt=n"));
-    }
-#endif
     qint64 pid = 0;
     if (exePath.startsWith(QLatin1String("flatpak:"))) {
         const QString appId = exePath.mid(8);
@@ -300,22 +276,6 @@ bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString
     QProcess proc;
     proc.setProgram(exePath);
     proc.setWorkingDirectory(workingDir);
-#ifdef Q_OS_MACOS
-    if (!winePrefix.isEmpty()) {
-        const QString sys32 = QDir(winePrefix).filePath(QStringLiteral("drive_c/windows/system32"));
-        QDir().mkpath(sys32);
-        auto copyCompat = [&sys32](const QString& name) {
-            const QString dst = QDir(sys32).filePath(name);
-            if (!QFileInfo::exists(dst)) {
-                QFile::copy(QStringLiteral(":/bedrock/compat/%1").arg(name), dst);
-            }
-        };
-        copyCompat(QStringLiteral("xgameruntime.dll"));
-        copyCompat(QStringLiteral("mcwinrt.dll"));
-        env.insert(QStringLiteral("LEVI_WINE_INPUT_FIX"), QStringLiteral("1"));
-        env.insert(QStringLiteral("WINEDLLOVERRIDES"), QStringLiteral("xgameruntime,mcwinrt=n"));
-    }
-#endif
     qint64 pid = 0;
     if (!proc.startDetached(&pid)) {
         if (errorOut)
@@ -465,23 +425,7 @@ void BedrockLaunch::executeTask()
 #endif
         emit logLine(QStringLiteral("Launching Minecraft Bedrock GDK (%1)...\n").arg(QDir::toNativeSeparators(exePath)),
                      MessageLevel::Launcher);
-    #ifdef Q_OS_MACOS
-    if (!winePrefix.isEmpty()) {
-        const QString sys32 = QDir(winePrefix).filePath(QStringLiteral("drive_c/windows/system32"));
-        QDir().mkpath(sys32);
-        auto copyCompat = [&sys32](const QString& name) {
-            const QString dst = QDir(sys32).filePath(name);
-            if (!QFileInfo::exists(dst)) {
-                QFile::copy(QStringLiteral(":/bedrock/compat/%1").arg(name), dst);
-            }
-        };
-        copyCompat(QStringLiteral("xgameruntime.dll"));
-        copyCompat(QStringLiteral("mcwinrt.dll"));
-        env.insert(QStringLiteral("LEVI_WINE_INPUT_FIX"), QStringLiteral("1"));
-        env.insert(QStringLiteral("WINEDLLOVERRIDES"), QStringLiteral("xgameruntime,mcwinrt=n"));
-    }
-#endif
-    qint64 pid = 0;
+        qint64 pid = 0;
         QString error;
         const bool ok = m_directLauncher ? m_directLauncher(exePath, installLoc, &pid, &error)
                                          : launchExecutableDirect(exePath, installLoc, &pid, &error);
@@ -505,23 +449,7 @@ void BedrockLaunch::executeTask()
     emit logLine(QStringLiteral("Activating Minecraft Bedrock (%1)...\n").arg(aumid), MessageLevel::Launcher);
 
     if (m_activator) {
-    #ifdef Q_OS_MACOS
-    if (!winePrefix.isEmpty()) {
-        const QString sys32 = QDir(winePrefix).filePath(QStringLiteral("drive_c/windows/system32"));
-        QDir().mkpath(sys32);
-        auto copyCompat = [&sys32](const QString& name) {
-            const QString dst = QDir(sys32).filePath(name);
-            if (!QFileInfo::exists(dst)) {
-                QFile::copy(QStringLiteral(":/bedrock/compat/%1").arg(name), dst);
-            }
-        };
-        copyCompat(QStringLiteral("xgameruntime.dll"));
-        copyCompat(QStringLiteral("mcwinrt.dll"));
-        env.insert(QStringLiteral("LEVI_WINE_INPUT_FIX"), QStringLiteral("1"));
-        env.insert(QStringLiteral("WINEDLLOVERRIDES"), QStringLiteral("xgameruntime,mcwinrt=n"));
-    }
-#endif
-    qint64 pid = 0;
+        qint64 pid = 0;
         const bool ok = m_activator(aumid, &pid, &error);
         finishActivation(ok, pid, error, installLoc);
         return;
@@ -529,23 +457,7 @@ void BedrockLaunch::executeTask()
 
     struct ActivationResult {
         bool ok = false;
-    #ifdef Q_OS_MACOS
-    if (!winePrefix.isEmpty()) {
-        const QString sys32 = QDir(winePrefix).filePath(QStringLiteral("drive_c/windows/system32"));
-        QDir().mkpath(sys32);
-        auto copyCompat = [&sys32](const QString& name) {
-            const QString dst = QDir(sys32).filePath(name);
-            if (!QFileInfo::exists(dst)) {
-                QFile::copy(QStringLiteral(":/bedrock/compat/%1").arg(name), dst);
-            }
-        };
-        copyCompat(QStringLiteral("xgameruntime.dll"));
-        copyCompat(QStringLiteral("mcwinrt.dll"));
-        env.insert(QStringLiteral("LEVI_WINE_INPUT_FIX"), QStringLiteral("1"));
-        env.insert(QStringLiteral("WINEDLLOVERRIDES"), QStringLiteral("xgameruntime,mcwinrt=n"));
-    }
-#endif
-    qint64 pid = 0;
+        qint64 pid = 0;
         QString error;
     };
     auto result = std::make_shared<ActivationResult>();
