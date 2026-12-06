@@ -1564,7 +1564,9 @@ void MainWindow::openDownloadTab(const QString& url, const QMap<QString, QString
     if (!m_embeddedNewInst) {
         m_embeddedNewInst = new NewInstanceDialog(groupName, url, extra_info, m_downloadTab);
         m_embeddedNewInst->setWindowFlags(Qt::Widget);
-        m_downloadLayout->addWidget(m_embeddedNewInst);
+        m_embeddedNewInst->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        m_embeddedNewInst->setMinimumSize(0, 0);
+        m_downloadLayout->addWidget(m_embeddedNewInst, 1);
 
         connect(m_embeddedNewInst, &QDialog::accepted, this, [this] {
             if (!m_embeddedNewInst)
