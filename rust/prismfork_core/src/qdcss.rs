@@ -1,0 +1,159 @@
+use crate::PfByteBuffer;
+
+fn is_word_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn parse_rules_block(selector: &str, block: &str, out: &mut Vec<u8>) {
+    let bytes = block.as_bytes();
+    let mut i = 0;
+    let n = bytes.len();
+
+    while i < n {
+        while i < n && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= n {
+            break;
+        }
+
+        let prop_start = i;
+        while i < n && !bytes[i].is_ascii_whitespace() && bytes[i] != b':' {
+            i += 1;
+        }
+        let prop = &block[prop_start..i];
+        while i < n && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= n || bytes[i] != b':' {
+            while i < n && bytes[i] != b';' {
+                i += 1;
+            }
+            if i < n {
+                i += 1;
+            }
+            continue;
+        }
+        i += 1; // skip ':'
+        while i < n && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= n {
+            break;
+        }
+
+        let value: &str;
+        if bytes[i] == b'"' || bytes[i] == b'\'' {
+            let quote = bytes[i];
+            i += 1;
+            let val_start = i;
+            while i < n {
+                if bytes[i] == quote && (i == val_start || bytes[i - 1] != b'\\') {
+                    break;
+                }
+                i += 1;
+            }
+            value = &block[val_start..i];
+            if i < n && bytes[i] == quote {
+                i += 1;
+            }
+        } else {
+            let val_start = i;
+            while i < n && !bytes[i].is_ascii_whitespace() && bytes[i] != b';' {
+                i += 1;
+            }
+            value = &block[val_start..i];
+        }
+
+        if !prop.is_empty() {
+            out.extend_from_slice(selector.as_bytes());
+            out.push(b'.');
+            out.extend_from_slice(prop.as_bytes());
+            out.push(0);
+            out.extend_from_slice(value.as_bytes());
+            out.push(0);
+        }
+
+        while i < n && bytes[i] != b';' {
+            i += 1;
+        }
+        if i < n {
+            i += 1;
+        }
+    }
+}
+
+pub fn parse_qdcss(input: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    let n = bytes.len();
+
+    while i < n {
+        if bytes[i] == b'#' || bytes[i] == b'.' {
+            i += 1;
+        }
+        let sel_start = i;
+        if i < n && bytes[i] == b'@' {
+            i += 1;
+        }
+        let word_start = i;
+        while i < n && is_word_char(bytes[i]) {
+            i += 1;
+        }
+        if i == word_start {
+            i = sel_start + 1;
+            continue;
+        }
+        let selector = &input[sel_start..i];
+        while i < n && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= n || bytes[i] != b'{' {
+            continue;
+        }
+        i += 1; // skip '{'
+        let block_start = i;
+        while i < n && bytes[i] != b'}' {
+            i += 1;
+        }
+        if i >= n {
+            break;
+        }
+        let block = &input[block_start..i];
+        i += 1; // skip '}'
+        parse_rules_block(selector, block, &mut out);
+    }
+
+    out
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn pf_qdcss_parse(css: *const u8, len: usize, out: *mut PfByteBuffer) -> bool {
+    if out.is_null() || (css.is_null() && len > 0) {
+        return false;
+    }
+    let slice = if len == 0 { &[] } else { std::slice::from_raw_parts(css, len) };
+    let text = String::from_utf8_lossy(slice);
+    *out = PfByteBuffer::from_vec(parse_qdcss(&text));
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_qdcss_basic() {
+        let css = r#"
+            @theme {
+                name: "PrismFork Dark";
+                accent: '#10B981';
+            }
+            .button { color: #fff; }
+        "#;
+        let raw = parse_qdcss(css);
+        let parts: Vec<&str> = raw.split(|&b| b == 0).filter(|s| !s.is_empty()).map(|s| std::str::from_utf8(s).unwrap()).collect();
+        assert_eq!(parts, vec!["@theme.name", "PrismFork Dark", "@theme.accent", "#10B981", "button.color", "#fff"]);
+    }
+}

@@ -12,4 +12,4 @@ set(QDCSS_SOURCES
 
 add_library(qdcss STATIC ${QDCSS_SOURCES})
 target_include_directories(qdcss PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(qdcss Qt${QT_VERSION_MAJOR}::Core ${qdcss_LIBS})
+target_link_libraries(qdcss Qt${QT_VERSION_MAJOR}::Core ${qdcss_LIBS} prismfork_core)

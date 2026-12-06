@@ -7,8 +7,27 @@
 extern "C" {
 #endif
 
+typedef struct PfByteBuffer {
+    uint8_t* ptr;
+    size_t len;
+    size_t cap;
+} PfByteBuffer;
+
+void pf_free_buffer(PfByteBuffer buf);
+
 void pf_murmur2_four_bytes(const uint8_t* data, uint32_t* h, uint32_t* len);
 uint32_t pf_murmur2_hash_bytes(const uint8_t* data, size_t len);
+
+bool pf_gzip_unzip(const uint8_t* data, size_t len, PfByteBuffer* out);
+bool pf_gzip_zip(const uint8_t* data, size_t len, PfByteBuffer* out);
+bool pf_qdcss_parse(const uint8_t* css, size_t len, PfByteBuffer* out);
+
+bool pf_bedrock_canonical_version_key(const uint8_t* version, size_t version_len, const uint8_t* channel, size_t channel_len, PfByteBuffer* out);
+bool pf_bedrock_parse_gdk_catalog(const uint8_t* json, size_t len, PfByteBuffer* out);
+bool pf_bedrock_parse_uwp_catalog(const uint8_t* json, size_t len, PfByteBuffer* out);
+bool pf_bedrock_scan_winrt_packages(PfByteBuffer* out);
+
+bool pf_updater_parse_github_release(const uint8_t* json, size_t len, const uint8_t* current_version, size_t current_len, PfByteBuffer* out);
 
 #ifdef __cplusplus
 }

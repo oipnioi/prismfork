@@ -28,6 +28,7 @@
 
 #include "FileSystem.h"
 #include "net/Download.h"
+#include "prismfork_rust.h"
 
 #ifdef Q_OS_WIN
 #ifndef WIN32_LEAN_AND_MEAN
@@ -523,101 +524,65 @@ BedrockVersionPtr BedrockVersionList::inspectInstallDirectory(const QString& raw
 
 QString BedrockVersionList::canonicalVersionKey(const QString& version, const QString& channel)
 {
-    const NumericVersion num = parseNumericVersion(stripChannelPrefix(version), 1000);
-    const QString verKey = num.valid ? formatCanonicalTuple(num) : stripChannelPrefix(version).toLower();
-    return QStringLiteral("%1:%2").arg(channel.trimmed().toLower(), verKey);
+    const QByteArray verUtf8 = version.toUtf8();
+    const QByteArray chanUtf8 = channel.toUtf8();
+    PfByteBuffer out{};
+    if (pf_bedrock_canonical_version_key(reinterpret_cast<const uint8_t*>(verUtf8.constData()), static_cast<size_t>(verUtf8.size()),
+                                         reinterpret_cast<const uint8_t*>(chanUtf8.constData()), static_cast<size_t>(chanUtf8.size()), &out)) {
+        QString key = QString::fromUtf8(reinterpret_cast<const char*>(out.ptr), static_cast<qsizetype>(out.len));
+        pf_free_buffer(out);
+        return key;
+    }
+    return QStringLiteral("%1:%2").arg(channel.trimmed().toLower(), stripChannelPrefix(version).toLower());
 }
+
+namespace {
+QList<BedrockVersionPtr> decodeRustBedrockCatalog(const QByteArray& rustJson)
+{
+    const QJsonDocument doc = QJsonDocument::fromJson(rustJson);
+    if (!doc.isArray())
+        return {};
+    QList<BedrockVersionPtr> result;
+    const QJsonArray arr = doc.array();
+    result.reserve(arr.size());
+    for (const QJsonValue& val : arr) {
+        const QJsonObject obj = val.toObject();
+        auto entry = std::make_shared<BedrockVersion>();
+        entry->version = Version(obj.value(QStringLiteral("version")).toString());
+        entry->channel = obj.value(QStringLiteral("channel")).toString();
+        entry->packageFamilyName = obj.value(QStringLiteral("package_family_name")).toString();
+        for (const QJsonValue& u : obj.value(QStringLiteral("download_urls")).toArray())
+            entry->downloadUrls.append(u.toString());
+        entry->md5 = obj.value(QStringLiteral("md5")).toString();
+        entry->updateId = obj.value(QStringLiteral("update_id")).toString();
+        entry->timestamp = obj.value(QStringLiteral("timestamp")).toInteger();
+        entry->isGDK = obj.value(QStringLiteral("is_gdk")).toBool();
+        entry->isUWP = obj.value(QStringLiteral("is_uwp")).toBool();
+        entry->isInstalled = false;
+        result.append(std::move(entry));
+    }
+    return result;
+}
+}  // namespace
 
 QList<BedrockVersionPtr> BedrockVersionList::parseGdkCatalogJson(const QByteArray& json)
 {
-    QJsonParseError err;
-    const QJsonDocument doc = QJsonDocument::fromJson(json, &err);
-    if (err.error != QJsonParseError::NoError || !doc.isObject())
+    PfByteBuffer out{};
+    if (!pf_bedrock_parse_gdk_catalog(reinterpret_cast<const uint8_t*>(json.constData()), static_cast<size_t>(json.size()), &out))
         return {};
-
-    const QJsonObject root = doc.object();
-    QList<BedrockVersionPtr> result;
-
-    auto parseChannel = [&result](const QJsonArray& arr, const QString& channel, const QString& family) {
-        for (const QJsonValue& val : arr) {
-            if (!val.isObject())
-                continue;
-            const QJsonObject obj = val.toObject();
-            const QString verStr = stripChannelPrefix(obj.value(QStringLiteral("version")).toString());
-            if (verStr.isEmpty())
-                continue;
-            const QStringList urls = normalizeDownloadUrls(obj.value(QStringLiteral("urls")), obj.value(QStringLiteral("url")));
-            if (urls.isEmpty())
-                continue;
-
-            auto entry = std::make_shared<BedrockVersion>();
-            entry->version = Version(verStr);
-            entry->channel = channel;
-            entry->packageFamilyName = family;
-            entry->downloadUrls = urls;
-            entry->md5 = obj.value(QStringLiteral("md5")).toString().trimmed().toLower();
-            entry->timestamp = obj.value(QStringLiteral("timestamp")).toInteger();
-            entry->isGDK = true;
-            entry->isUWP = false;
-            entry->isInstalled = false;
-            result.append(std::move(entry));
-        }
-    };
-
-    parseChannel(root.value(QStringLiteral("releaseVersions")).toArray(), QStringLiteral("Release"), releaseFamilyName());
-    parseChannel(root.value(QStringLiteral("previewVersions")).toArray(), QStringLiteral("Preview"), previewFamilyName());
-    return result;
+    const QByteArray rustJson(reinterpret_cast<const char*>(out.ptr), static_cast<qsizetype>(out.len));
+    pf_free_buffer(out);
+    return decodeRustBedrockCatalog(rustJson);
 }
 
 QList<BedrockVersionPtr> BedrockVersionList::parseUwpCatalogJson(const QByteArray& json)
 {
-    QJsonParseError err;
-    const QJsonDocument doc = QJsonDocument::fromJson(json, &err);
-    if (err.error != QJsonParseError::NoError || !doc.isArray())
+    PfByteBuffer out{};
+    if (!pf_bedrock_parse_uwp_catalog(reinterpret_cast<const uint8_t*>(json.constData()), static_cast<size_t>(json.size()), &out))
         return {};
-
-    static const QRegularExpression kVersionRe(QStringLiteral("^\\d{1,5}(?:\\.\\d{1,5}){2,3}$"));
-    const QJsonArray rows = doc.array();
-    QList<BedrockVersionPtr> result;
-    result.reserve(rows.size());
-    QSet<QString> seen;
-
-    for (const QJsonValue& rowVal : rows) {
-        const QJsonArray row = rowVal.toArray();
-        if (row.size() != 3 || !row[0].isString() || !row[1].isString() || !row[2].isDouble())
-            continue;
-
-        const QString verStr = row[0].toString().trimmed();
-        const QString rawId = row[1].toString().trimmed();
-        const int kind = row[2].toInt(-1);
-        const QUuid uuid = QUuid::fromString(rawId);
-        if (!kVersionRe.match(verStr).hasMatch() || uuid.isNull() || kind < 0 || kind > 2)
-            continue;
-
-        QString channel = QStringLiteral("Release");
-        if (kind == 1)
-            channel = QStringLiteral("Beta");
-        else if (kind == 2)
-            channel = QStringLiteral("Preview");
-
-        const QString dedupKey = channel.toLower() + QLatin1Char(':') + verStr;
-        if (seen.contains(dedupKey))
-            continue;
-        seen.insert(dedupKey);
-
-        auto entry = std::make_shared<BedrockVersion>();
-        entry->version = Version(verStr);
-        entry->channel = channel;
-        // Beta preserves the retail package family identity, matching LeviLauncher uwpdownload/catalog.go
-        entry->packageFamilyName = (kind == 2) ? previewFamilyName() : releaseFamilyName();
-        entry->updateId = uuid.toString(QUuid::WithoutBraces).toLower();
-        entry->isUWP = true;
-        entry->isGDK = false;
-        entry->isInstalled = false;
-        result.append(std::move(entry));
-    }
-
-    return result;
+    const QByteArray rustJson(reinterpret_cast<const char*>(out.ptr), static_cast<qsizetype>(out.len));
+    pf_free_buffer(out);
+    return decodeRustBedrockCatalog(rustJson);
 }
 
 QList<BedrockVersionPtr> BedrockVersionList::loadEmbeddedUwpCatalog()
@@ -759,69 +724,29 @@ QList<BedrockVersionPtr> BedrockVersionList::scanInstalledPackages(const QString
 {
     QList<BedrockVersionPtr> packages;
     QSet<QString> seenPaths;
-#if defined(Q_OS_WIN) && __has_include(<winrt/Windows.Management.Deployment.h>)
-    bool didInit = false;
-    try {
-        winrt::init_apartment(winrt::apartment_type::multi_threaded);
-        didInit = true;
-    } catch (const winrt::hresult_error& err) {
-        // RPC_E_CHANGED_MODE (0x80010106): thread already initialized COM/WinRT (e.g. Qt GUI STA); reuse existing apartment.
-        if (err.code() != winrt::hresult{ static_cast<int32_t>(0x80010106) })
-            qWarning() << "BedrockVersionList init_apartment failed:" << static_cast<uint32_t>(err.code()) << toQString(err.message());
-    }
-
-    try {
-        winrt::Windows::Management::Deployment::PackageManager pm;
-        for (const auto& pkg : pm.FindPackagesForUser(L"")) {
-            const auto id = pkg.Id();
-            const QString familyName = toQString(id.FamilyName());
-            if (!isSupportedPackageFamily(familyName))
-                continue;
-
-            QString installLocation;
-            if constexpr (requires { pkg.InstalledPath(); }) {
-                try {
-                    installLocation = toQString(pkg.InstalledPath());
-                } catch (const winrt::hresult_error&) {
-                }
-            }
-            if (installLocation.isEmpty()) {
-                if constexpr (requires { pkg.EffectivePath(); }) {
-                    try {
-                        installLocation = toQString(pkg.EffectivePath());
-                    } catch (const winrt::hresult_error&) {
-                    }
-                }
-            }
-            if (installLocation.isEmpty()) {
-                try {
-                    if (auto loc = pkg.InstalledLocation())
-                        installLocation = toQString(loc.Path());
-                } catch (const winrt::hresult_error&) {
-                    // Staged or broken registrations may lack an accessible folder path.
-                }
-            }
-
-            const bool devMode = pkg.IsDevelopmentMode();
-            // Reject ghost registrations whose install directory does not exist on disk (e.g. deleted DevMode folder).
+#ifdef Q_OS_WIN
+    PfByteBuffer winrtOut{};
+    if (pf_bedrock_scan_winrt_packages(&winrtOut)) {
+        const QByteArray winrtJson(reinterpret_cast<const char*>(winrtOut.ptr), static_cast<qsizetype>(winrtOut.len));
+        pf_free_buffer(winrtOut);
+        const QJsonDocument doc = QJsonDocument::fromJson(winrtJson);
+        for (const QJsonValue& val : doc.array()) {
+            const QJsonObject obj = val.toObject();
+            const QString familyName = obj.value(QStringLiteral("family_name")).toString();
+            const QString installLocation = obj.value(QStringLiteral("install_location")).toString();
+            const bool devMode = obj.value(QStringLiteral("dev_mode")).toBool();
             if (!isValidInstallDirectory(installLocation, !devMode))
                 continue;
 
             auto entry = std::make_shared<BedrockVersion>();
             entry->packageFamilyName = familyName;
-            entry->packageFullName = toQString(id.FullName());
+            entry->packageFullName = obj.value(QStringLiteral("full_name")).toString();
             entry->channel = channelForFamily(familyName);
             entry->isDevelopmentMode = devMode;
             entry->installLocation = QDir::cleanPath(installLocation);
             entry->isInstalled = true;
             entry->isRegistered = true;
-
-            const auto ver = id.Version();
-            entry->version = Version(QStringLiteral("%1.%2.%3.%4")
-                                         .arg(ver.Major)
-                                         .arg(ver.Minor)
-                                         .arg(ver.Build)
-                                         .arg(ver.Revision));
+            entry->version = Version(obj.value(QStringLiteral("version")).toString());
 
             const bool hasGdkConfig = !findCaseInsensitiveFile(entry->installLocation, QStringLiteral("MicrosoftGame.Config")).isEmpty();
             entry->isGDK = hasGdkConfig;
@@ -830,12 +755,7 @@ QList<BedrockVersionPtr> BedrockVersionList::scanInstalledPackages(const QString
             seenPaths.insert(canonicalPathKey(entry->installLocation));
             packages.append(std::move(entry));
         }
-    } catch (const winrt::hresult_error& err) {
-        qWarning() << "BedrockVersionList WinRT scan failed:" << static_cast<uint32_t>(err.code()) << toQString(err.message());
     }
-
-    if (didInit)
-        winrt::uninit_apartment();
 #endif
 
     for (const QString& candidateDir : collectLocalCandidateDirs(extraRoots)) {

@@ -47,6 +47,7 @@
 #include "Version.h"
 
 #include "BuildConfig.h"
+#include "prismfork_rust.h"
 
 #include "ui/dialogs/UpdateAvailableDialog.h"
 
@@ -180,22 +181,12 @@ void PrismExternalUpdater::checkForUpdates(bool triggeredByUser) const
             return;
         }
 
-        const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
-        QJsonObject releaseObj;
-        if (doc.isObject()) {
-            releaseObj = doc.object();
-        } else if (doc.isArray()) {
-            for (const auto& val : doc.array()) {
-                const auto obj = val.toObject();
-                if (!obj.value("draft").toBool()) {
-                    releaseObj = obj;
-                    break;
-                }
-            }
-        }
-
-        const QString tag = releaseObj.value("tag_name").toString().trimmed();
-        if (tag.isEmpty()) {
+        const QByteArray payload = reply->readAll();
+        const QByteArray curVerUtf8 = BuildConfig.printableVersionString().toUtf8();
+        PfByteBuffer parsedOut{};
+        if (!pf_updater_parse_github_release(reinterpret_cast<const uint8_t*>(payload.constData()), static_cast<size_t>(payload.size()),
+                                             reinterpret_cast<const uint8_t*>(curVerUtf8.constData()), static_cast<size_t>(curVerUtf8.size()),
+                                             &parsedOut)) {
             if (triggeredByUser) {
                 QMessageBox::information(priv->parent, tr("No Update Available"),
                                          tr("You are running the latest version (%1).").arg(BuildConfig.printableVersionString()));
@@ -203,14 +194,15 @@ void PrismExternalUpdater::checkForUpdates(bool triggeredByUser) const
             return;
         }
 
-        QString cleanLatest = tag;
-        if (cleanLatest.startsWith(QLatin1Char('v'), Qt::CaseInsensitive))
-            cleanLatest.remove(0, 1);
+        const QByteArray parsedJson(reinterpret_cast<const char*>(parsedOut.ptr), static_cast<qsizetype>(parsedOut.len));
+        pf_free_buffer(parsedOut);
+        const QJsonObject releaseObj = QJsonDocument::fromJson(parsedJson).object();
+        const QString tag = releaseObj.value("tag").toString();
 
-        if (Version(cleanLatest) > Version(BuildConfig.printableVersionString())) {
-            const QString name = releaseObj.value("name").toString().trimmed().isEmpty() ? tag : releaseObj.value("name").toString().trimmed();
-            const QString notes = releaseObj.value("body").toString();
-            QString htmlUrl = releaseObj.value("html_url").toString().trimmed();
+        if (releaseObj.value("is_newer").toBool()) {
+            const QString name = releaseObj.value("name").toString();
+            const QString notes = releaseObj.value("notes").toString();
+            QString htmlUrl = releaseObj.value("html_url").toString();
             if (htmlUrl.isEmpty())
                 htmlUrl = QStringLiteral("%1/releases/tag/%2").arg(BuildConfig.UPDATER_GITHUB_REPO, tag);
 
