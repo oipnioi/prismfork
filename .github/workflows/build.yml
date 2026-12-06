@@ -108,11 +108,12 @@ jobs:
         with:
           workspaces: rust
 
-      - name: Setup MSVC environment
+      - name: Set Cargo MSVC linker
         if: ${{ matrix.os == 'windows-2022' }}
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: ${{ matrix.vcvars-arch }}
+        shell: pwsh
+        run: |
+          $linker = Join-Path $env:VCToolsInstallDir "bin\Hostx64\x64\link.exe"
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       ##
       # BUILD
