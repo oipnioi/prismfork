@@ -26,6 +26,11 @@ void BedrockInstance::saveNow()
     m_settings->set("BedrockEnvVars", m_envVars);
     m_settings->set("BedrockEnableEditorMode", m_enableEditorMode);
     m_settings->set("BedrockEnableConsole", m_enableConsole);
+    m_settings->set("BedrockInjectorDllPath", m_injectorDllPath);
+    m_settings->set("BedrockInjectorAutoEnable", m_injectorAutoEnable);
+    m_settings->set("BedrockInjectorDelaySec", m_injectorDelaySec);
+    m_settings->set("BedrockInjectorCustomTarget", m_injectorCustomTarget);
+    m_settings->set("BedrockInjectorTargetProcess", m_injectorTargetProcess);
 }
 
 void BedrockInstance::loadSpecificSettings()
@@ -41,6 +46,11 @@ void BedrockInstance::loadSpecificSettings()
     m_settings->registerSetting("BedrockEnvVars", QString());
     m_settings->registerSetting("BedrockEnableEditorMode", false);
     m_settings->registerSetting("BedrockEnableConsole", false);
+    m_settings->registerSetting("BedrockInjectorDllPath", QString());
+    m_settings->registerSetting("BedrockInjectorAutoEnable", false);
+    m_settings->registerSetting("BedrockInjectorDelaySec", 5);
+    m_settings->registerSetting("BedrockInjectorCustomTarget", false);
+    m_settings->registerSetting("BedrockInjectorTargetProcess", QStringLiteral("Minecraft.Windows.exe"));
 
     m_packageFamilyName = m_settings->get("BedrockPackageFamilyName").toString();
     m_installPath = m_settings->get("BedrockInstallPath").toString();
@@ -50,6 +60,11 @@ void BedrockInstance::loadSpecificSettings()
     m_envVars = m_settings->get("BedrockEnvVars").toString();
     m_enableEditorMode = m_settings->get("BedrockEnableEditorMode").toBool();
     m_enableConsole = m_settings->get("BedrockEnableConsole").toBool();
+    m_injectorDllPath = m_settings->get("BedrockInjectorDllPath").toString();
+    m_injectorAutoEnable = m_settings->get("BedrockInjectorAutoEnable").toBool();
+    m_injectorDelaySec = qBound(0, m_settings->get("BedrockInjectorDelaySec").toInt(), 60);
+    m_injectorCustomTarget = m_settings->get("BedrockInjectorCustomTarget").toBool();
+    m_injectorTargetProcess = m_settings->get("BedrockInjectorTargetProcess").toString();
 
     if (m_settings->get("InstanceType").toString() != QStringLiteral("Bedrock")) {
         m_settings->set("InstanceType", QStringLiteral("Bedrock"));
@@ -167,6 +182,53 @@ void BedrockInstance::setEnableConsole(bool enabled)
         return;
     m_enableConsole = enabled;
     m_settings->set("BedrockEnableConsole", m_enableConsole);
+    emit propertiesChanged(this);
+}
+
+void BedrockInstance::setInjectorDllPath(const QString& path)
+{
+    if (m_injectorDllPath == path)
+        return;
+    m_injectorDllPath = path;
+    m_settings->set("BedrockInjectorDllPath", m_injectorDllPath);
+    emit propertiesChanged(this);
+}
+
+void BedrockInstance::setInjectorAutoEnable(bool enabled)
+{
+    if (m_injectorAutoEnable == enabled)
+        return;
+    m_injectorAutoEnable = enabled;
+    m_settings->set("BedrockInjectorAutoEnable", m_injectorAutoEnable);
+    emit propertiesChanged(this);
+}
+
+void BedrockInstance::setInjectorDelaySec(int sec)
+{
+    const int clamped = qBound(0, sec, 60);
+    if (m_injectorDelaySec == clamped)
+        return;
+    m_injectorDelaySec = clamped;
+    m_settings->set("BedrockInjectorDelaySec", m_injectorDelaySec);
+    emit propertiesChanged(this);
+}
+
+void BedrockInstance::setInjectorCustomTarget(bool custom)
+{
+    if (m_injectorCustomTarget == custom)
+        return;
+    m_injectorCustomTarget = custom;
+    m_settings->set("BedrockInjectorCustomTarget", m_injectorCustomTarget);
+    emit propertiesChanged(this);
+}
+
+void BedrockInstance::setInjectorTargetProcess(const QString& process)
+{
+    const QString clean = process.trimmed().isEmpty() ? QStringLiteral("Minecraft.Windows.exe") : process.trimmed();
+    if (m_injectorTargetProcess == clean)
+        return;
+    m_injectorTargetProcess = clean;
+    m_settings->set("BedrockInjectorTargetProcess", m_injectorTargetProcess);
     emit propertiesChanged(this);
 }
 

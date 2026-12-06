@@ -456,6 +456,8 @@ set(BEDROCK_SOURCES
     bedrock/BedrockInstance.cpp
     bedrock/BedrockInstanceCreationTask.h
     bedrock/BedrockInstanceCreationTask.cpp
+    bedrock/BedrockInjector.h
+    bedrock/BedrockInjector.cpp
     bedrock/BedrockLaunch.h
     bedrock/BedrockLaunch.cpp
     bedrock/BedrockLaunchTask.h

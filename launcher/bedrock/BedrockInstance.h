@@ -49,6 +49,21 @@ class BedrockInstance : public BaseInstance {
     bool enableConsole() const { return m_enableConsole; }
     void setEnableConsole(bool enabled);
 
+    QString injectorDllPath() const { return m_injectorDllPath; }
+    void setInjectorDllPath(const QString& path);
+
+    bool injectorAutoEnable() const { return m_injectorAutoEnable; }
+    void setInjectorAutoEnable(bool enabled);
+
+    int injectorDelaySec() const { return m_injectorDelaySec; }
+    void setInjectorDelaySec(int sec);
+
+    bool injectorCustomTarget() const { return m_injectorCustomTarget; }
+    void setInjectorCustomTarget(bool custom);
+
+    QString injectorTargetProcess() const { return m_injectorTargetProcess; }
+    void setInjectorTargetProcess(const QString& process);
+
     QString comMojangPath() const;
 
     QString modsRoot() const override { return {}; }
@@ -78,4 +93,9 @@ class BedrockInstance : public BaseInstance {
     bool m_isGDK = false;
     bool m_enableEditorMode = false;
     bool m_enableConsole = false;
+    QString m_injectorDllPath;
+    bool m_injectorAutoEnable = false;
+    int m_injectorDelaySec = 5;
+    bool m_injectorCustomTarget = false;
+    QString m_injectorTargetProcess = QStringLiteral("Minecraft.Windows.exe");
 };

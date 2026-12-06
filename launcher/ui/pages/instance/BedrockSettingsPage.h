@@ -13,6 +13,7 @@ class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
+class QSpinBox;
 
 class BedrockSettingsPage : public QWidget, public BasePage {
     Q_OBJECT
@@ -36,6 +37,8 @@ class BedrockSettingsPage : public QWidget, public BasePage {
     void importBedrockContent();
     void openComMojangFolder();
     void installLeviLoader();
+    void browseInjectorDll();
+    void injectNow();
 
    private:
     BedrockInstance* m_instance = nullptr;
@@ -46,6 +49,14 @@ class BedrockSettingsPage : public QWidget, public BasePage {
     QCheckBox* m_consoleCheck = nullptr;
     QLineEdit* m_launchArgsEdit = nullptr;
     QPlainTextEdit* m_envVarsEdit = nullptr;
+    QLineEdit* m_injectorDllEdit = nullptr;
+    QCheckBox* m_injectorCustomTargetCheck = nullptr;
+    QLineEdit* m_injectorTargetEdit = nullptr;
+    QCheckBox* m_injectorAutoCheck = nullptr;
+    QSpinBox* m_injectorDelaySpin = nullptr;
+    QPushButton* m_injectorBrowseBtn = nullptr;
+    QPushButton* m_injectorNowBtn = nullptr;
+    QLabel* m_injectorStatusLabel = nullptr;
     QLabel* m_familyLabel = nullptr;
     QLabel* m_modeLabel = nullptr;
     QLabel* m_pathTitleLabel = nullptr;

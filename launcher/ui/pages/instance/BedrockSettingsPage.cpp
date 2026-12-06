@@ -9,16 +9,21 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QFutureWatcher>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSpinBox>
+#include <QtConcurrent>
 #include <QVBoxLayout>
 
 #include "DesktopServices.h"
 #include "MMCZip.h"
+#include "bedrock/BedrockInjector.h"
 #include "bedrock/BedrockInstance.h"
 #include "bedrock/BedrockVersionList.h"
 
@@ -85,6 +90,50 @@ BedrockSettingsPage::BedrockSettingsPage(BedrockInstance* instance, QWidget* par
     formLayout->addRow(tr("Content & Tools:"), toolsRow);
 
     rootLayout->addLayout(formLayout);
+
+    auto* injectorBox = new QGroupBox(tr("Windows DLL Injector"), this);
+    auto* injLayout = new QFormLayout(injectorBox);
+
+    auto* dllRow = new QHBoxLayout();
+    m_injectorDllEdit = new QLineEdit(this);
+    m_injectorDllEdit->setPlaceholderText(tr("Path to .dll"));
+    m_injectorBrowseBtn = new QPushButton(tr("Browse..."), this);
+    dllRow->addWidget(m_injectorDllEdit, 1);
+    dllRow->addWidget(m_injectorBrowseBtn);
+    injLayout->addRow(tr("DLL Path:"), dllRow);
+
+    auto* targetRow = new QHBoxLayout();
+    m_injectorCustomTargetCheck = new QCheckBox(tr("Custom target process"), this);
+    m_injectorTargetEdit = new QLineEdit(this);
+    m_injectorTargetEdit->setPlaceholderText(QStringLiteral("Minecraft.Windows.exe"));
+    m_injectorTargetEdit->setEnabled(false);
+    targetRow->addWidget(m_injectorCustomTargetCheck);
+    targetRow->addWidget(m_injectorTargetEdit, 1);
+    injLayout->addRow(tr("Target:"), targetRow);
+
+    auto* autoRow = new QHBoxLayout();
+    m_injectorAutoCheck = new QCheckBox(tr("Auto-inject on launch"), this);
+    m_injectorDelaySpin = new QSpinBox(this);
+    m_injectorDelaySpin->setRange(0, 60);
+    m_injectorDelaySpin->setSuffix(tr(" s"));
+    m_injectorNowBtn = new QPushButton(tr("Inject Now"), this);
+    autoRow->addWidget(m_injectorAutoCheck);
+    autoRow->addWidget(new QLabel(tr("Delay:"), this));
+    autoRow->addWidget(m_injectorDelaySpin);
+    autoRow->addStretch(1);
+    autoRow->addWidget(m_injectorNowBtn);
+    injLayout->addRow(tr("Action:"), autoRow);
+
+    m_injectorStatusLabel = new QLabel(this);
+    m_injectorStatusLabel->setWordWrap(true);
+    injLayout->addRow(tr("Status:"), m_injectorStatusLabel);
+
+#ifndef Q_OS_WIN
+    injectorBox->setEnabled(false);
+    m_injectorStatusLabel->setText(tr("Windows DLL injection is only available on Windows."));
+#endif
+
+    rootLayout->addWidget(injectorBox);
     rootLayout->addStretch(1);
 
     connect(m_scanButton, &QPushButton::clicked, this, &BedrockSettingsPage::scanInstalled);
@@ -92,6 +141,9 @@ BedrockSettingsPage::BedrockSettingsPage(BedrockInstance* instance, QWidget* par
     connect(m_importContentBtn, &QPushButton::clicked, this, &BedrockSettingsPage::importBedrockContent);
     connect(m_openDataBtn, &QPushButton::clicked, this, &BedrockSettingsPage::openComMojangFolder);
     connect(m_installLoaderBtn, &QPushButton::clicked, this, &BedrockSettingsPage::installLeviLoader);
+    connect(m_injectorCustomTargetCheck, &QCheckBox::toggled, m_injectorTargetEdit, &QLineEdit::setEnabled);
+    connect(m_injectorBrowseBtn, &QPushButton::clicked, this, &BedrockSettingsPage::browseInjectorDll);
+    connect(m_injectorNowBtn, &QPushButton::clicked, this, &BedrockSettingsPage::injectNow);
 
     retranslate();
 }
@@ -109,6 +161,12 @@ void BedrockSettingsPage::openedImpl()
     m_envVarsEdit->setPlainText(m_instance->envVars());
     m_editorCheck->setChecked(m_instance->enableEditorMode());
     m_consoleCheck->setChecked(m_instance->enableConsole());
+    m_injectorDllEdit->setText(m_instance->injectorDllPath());
+    m_injectorCustomTargetCheck->setChecked(m_instance->injectorCustomTarget());
+    m_injectorTargetEdit->setText(m_instance->injectorTargetProcess());
+    m_injectorTargetEdit->setEnabled(m_instance->injectorCustomTarget());
+    m_injectorAutoCheck->setChecked(m_instance->injectorAutoEnable());
+    m_injectorDelaySpin->setValue(m_instance->injectorDelaySec());
     updateDetectedPath();
 }
 
@@ -124,6 +182,11 @@ bool BedrockSettingsPage::apply()
     m_instance->setEnvVars(m_envVarsEdit->toPlainText());
     m_instance->setEnableEditorMode(m_editorCheck->isChecked());
     m_instance->setEnableConsole(m_consoleCheck->isChecked());
+    m_instance->setInjectorDllPath(m_injectorDllEdit->text().trimmed());
+    m_instance->setInjectorCustomTarget(m_injectorCustomTargetCheck->isChecked());
+    m_instance->setInjectorTargetProcess(m_injectorTargetEdit->text().trimmed());
+    m_instance->setInjectorAutoEnable(m_injectorAutoCheck->isChecked());
+    m_instance->setInjectorDelaySec(m_injectorDelaySpin->value());
     m_instance->saveNow();
     return true;
 }
@@ -233,4 +296,48 @@ void BedrockSettingsPage::installLeviLoader()
         return;
     }
     QMessageBox::information(this, tr("Installed"), tr("Installed LeviLauncher.dll to:\n%1").arg(dst));
+}
+
+void BedrockSettingsPage::browseInjectorDll()
+{
+    const QString path = QFileDialog::getOpenFileName(this, tr("Select DLL to Inject"), QString(), tr("DLL Files (*.dll)"));
+    if (!path.isEmpty())
+        m_injectorDllEdit->setText(path);
+}
+
+void BedrockSettingsPage::injectNow()
+{
+    const QString dllPath = m_injectorDllEdit->text().trimmed();
+    if (dllPath.isEmpty()) {
+        m_injectorStatusLabel->setText(tr("Select a DLL file first."));
+        return;
+    }
+    const QString target = m_injectorCustomTargetCheck->isChecked() ? m_injectorTargetEdit->text().trimmed()
+                                                                    : QStringLiteral("Minecraft.Windows.exe");
+    m_injectorNowBtn->setEnabled(false);
+    m_injectorStatusLabel->setText(tr("Granting UWP access and injecting..."));
+
+    struct InjectResult {
+        bool ok = false;
+        quint32 pid = 0;
+        QString error;
+    };
+    auto* watcher = new QFutureWatcher<InjectResult>(this);
+    connect(watcher, &QFutureWatcher<InjectResult>::finished, this, [this, watcher]() {
+        watcher->deleteLater();
+        m_injectorNowBtn->setEnabled(true);
+        const InjectResult res = watcher->result();
+        if (res.ok) {
+            m_injectorStatusLabel->setText(tr("Injected into PID %1.").arg(res.pid));
+        } else {
+            m_injectorStatusLabel->setText(res.error);
+        }
+    });
+    watcher->setFuture(QtConcurrent::run([dllPath, target]() {
+        InjectResult res;
+        if (!BedrockInjector::grantUwpDllAccess(dllPath, &res.error))
+            return res;
+        res.ok = BedrockInjector::injectDll(target, 0, dllPath, &res.pid, &res.error);
+        return res;
+    }));
 }

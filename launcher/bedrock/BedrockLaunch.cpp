@@ -11,6 +11,7 @@
 #include <QStandardPaths>
 #include <memory>
 
+#include "bedrock/BedrockInjector.h"
 #include "bedrock/BedrockInstance.h"
 #include "bedrock/BedrockLaunchTask.h"
 #ifdef Q_OS_LINUX
@@ -360,6 +361,47 @@ void BedrockLaunch::finishActivation(bool ok, qint64 pid, const QString& error, 
     } else {
         emit logLine(QStringLiteral("Bedrock activated; waiting for game process...\n"), MessageLevel::Launcher);
     }
+
+#ifdef Q_OS_WIN
+    if (instance->injectorAutoEnable() && !instance->injectorDllPath().trimmed().isEmpty()) {
+        const QString dllPath = instance->injectorDllPath().trimmed();
+        const QString targetProc =
+            instance->injectorCustomTarget() ? instance->injectorTargetProcess() : QStringLiteral("Minecraft.Windows.exe");
+        const int delayMs = qBound(0, instance->injectorDelaySec(), 60) * 1000;
+        const quint32 explicitPid = (!instance->injectorCustomTarget() && pid > 0) ? static_cast<quint32>(pid) : 0;
+        QPointer<LaunchTask> launchTask = m_parent;
+        QTimer::singleShot(delayMs, qApp, [launchTask, dllPath, targetProc, explicitPid]() {
+            auto* worker = QThread::create([launchTask, dllPath, targetProc, explicitPid]() {
+                QString err;
+                quint32 injPid = 0;
+                if (!BedrockInjector::grantUwpDllAccess(dllPath, &err) ||
+                    !BedrockInjector::injectDll(targetProc, explicitPid, dllPath, &injPid, &err)) {
+                    if (launchTask) {
+                        QMetaObject::invokeMethod(
+                            launchTask,
+                            [launchTask, err]() {
+                                emit launchTask->logLine(QStringLiteral("Auto-inject failed: %1\n").arg(err), MessageLevel::Warning);
+                            },
+                            Qt::QueuedConnection);
+                    }
+                    return;
+                }
+                if (launchTask) {
+                    QMetaObject::invokeMethod(
+                        launchTask,
+                        [launchTask, injPid, dllPath]() {
+                            emit launchTask->logLine(
+                                QStringLiteral("Auto-injected %1 into PID %2\n").arg(QFileInfo(dllPath).fileName()).arg(injPid),
+                                MessageLevel::Launcher);
+                        },
+                        Qt::QueuedConnection);
+                }
+            });
+            QObject::connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+            worker->start();
+        });
+    }
+#endif
 
     emitSucceeded();
 }
