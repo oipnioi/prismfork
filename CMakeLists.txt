@@ -550,7 +550,7 @@ set_target_properties(prismfork_core PROPERTIES
 )
 add_dependencies(prismfork_core prismfork_core_build)
 if(WIN32)
-    target_link_libraries(prismfork_core INTERFACE ws2_32 userenv bcrypt ntdll advapi32)
+    target_link_libraries(prismfork_core INTERFACE ws2_32 userenv bcrypt ntdll advapi32 propsys)
 elseif(APPLE)
     target_link_libraries(prismfork_core INTERFACE "-framework Security" "-framework CoreFoundation")
 else()
