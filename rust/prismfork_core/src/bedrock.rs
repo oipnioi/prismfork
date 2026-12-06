@@ -484,6 +484,73 @@ pub fn activate_by_aumid(_aumid: &str, _args: &str) -> Result<u32, String> {
     Err("Bedrock COM activation is only supported on Windows.".to_string())
 }
 
+#[cfg(windows)]
+pub fn query_aumid_by_family(family: &str) -> String {
+    use windows::Management::Deployment::PackageManager;
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+
+    if family.trim().is_empty() {
+        return String::new();
+    }
+    let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    let did_init = hr.is_ok();
+    let mut result = String::new();
+
+    if let Ok(pm) = PackageManager::new() {
+        if let Ok(pkgs) = pm.FindPackagesByUserSecurityId(&windows::core::HSTRING::new()) {
+            for pkg in pkgs {
+                let Ok(id) = pkg.Id() else {
+                    continue;
+                };
+                let fam = id.FamilyName().map(|s| s.to_string_lossy()).unwrap_or_default();
+                if !fam.eq_ignore_ascii_case(family.trim()) {
+                    continue;
+                }
+                if let Ok(op) = pkg.GetAppListEntriesAsync() {
+                    if let Ok(entries) = op.get() {
+                        for entry in entries {
+                            if let Ok(aumid) = entry.AppUserModelId() {
+                                let s = aumid.to_string_lossy();
+                                if !s.is_empty() {
+                                    result = s;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                if !result.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+
+    if did_init {
+        unsafe { CoUninitialize() };
+    }
+    result
+}
+
+#[cfg(not(windows))]
+pub fn query_aumid_by_family(_family: &str) -> String {
+    String::new()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn pf_bedrock_query_aumid_by_family(family: *const u8, len: usize, out: *mut PfByteBuffer) -> bool {
+    if out.is_null() || (family.is_null() && len > 0) {
+        return false;
+    }
+    let slice = if len == 0 { &[] } else { std::slice::from_raw_parts(family, len) };
+    let aumid = query_aumid_by_family(&String::from_utf8_lossy(slice));
+    if aumid.is_empty() {
+        return false;
+    }
+    *out = PfByteBuffer::from_vec(aumid.into_bytes());
+    true
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn pf_bedrock_canonical_version_key(
     version: *const u8,

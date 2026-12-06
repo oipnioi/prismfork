@@ -604,7 +604,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         connect(secretEventFilter, &KonamiCode::triggered, this, &MainWindow::konamiTriggered);
     }
 
-    m_newsChecker.reset(new NewsChecker(APPLICATION->network(), BuildConfig.NEWS_RSS_URL));
 
     // Create the instance list widget
     {
@@ -1384,27 +1383,6 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* ev)
     return QMainWindow::eventFilter(obj, ev);
 }
 
-void MainWindow::updateNewsLabel()
-{
-    if (!newsLabel)
-        return;
-    if (m_newsChecker->isLoadingNews()) {
-        newsLabel->setText(tr("Loading news..."));
-        newsLabel->setEnabled(false);
-        ui->actionMoreNews->setVisible(false);
-    } else {
-        QList<NewsEntryPtr> entries = m_newsChecker->getNewsEntries();
-        if (entries.length() > 0) {
-            newsLabel->setText(entries[0]->title);
-            newsLabel->setEnabled(true);
-            ui->actionMoreNews->setVisible(true);
-        } else {
-            newsLabel->setText(tr("No news available."));
-            newsLabel->setEnabled(false);
-            ui->actionMoreNews->setVisible(false);
-        }
-    }
-}
 
 QList<int> stringToIntList(const QString& string)
 {
@@ -1531,7 +1509,13 @@ void MainWindow::ensureSettingsTab()
     footerRow->addStretch(1);
 
     auto* backBtn = new QPushButton(tr("Back to Instances"), m_settingsTab);
-    connect(backBtn, &QPushButton::clicked, this, [this] { switchMainTab(0); });
+    connect(backBtn, &QPushButton::clicked, this, [this] {
+        if (m_settingsContainer) {
+            m_settingsContainer->deleteLater();
+            m_settingsContainer = nullptr;
+        }
+        switchMainTab(0);
+    });
     footerRow->addWidget(backBtn);
 
     auto* applyBtn = new QPushButton(tr("Apply Settings"), m_settingsTab);
@@ -1539,6 +1523,7 @@ void MainWindow::ensureSettingsTab()
     connect(applyBtn, &QPushButton::clicked, this, [this] {
         if (m_settingsContainer && m_settingsContainer->prepareToClose()) {
             emit APPLICATION->globalSettingsApplied();
+            globalSettingsClosed();
             switchMainTab(0);
         }
     });
@@ -2225,21 +2210,6 @@ void MainWindow::on_actionAddToPATH_triggered()
 void MainWindow::on_actionOpenWiki_triggered()
 {
     DesktopServices::openUrl(QUrl(BuildConfig.WIKI_URL));
-}
-
-void MainWindow::on_actionMoreNews_triggered()
-{
-    auto entries = m_newsChecker->getNewsEntries();
-    NewsDialog news_dialog(entries, this);
-    news_dialog.exec();
-}
-
-void MainWindow::newsButtonClicked()
-{
-    auto entries = m_newsChecker->getNewsEntries();
-    NewsDialog news_dialog(entries, this);
-    news_dialog.toggleArticleList();
-    news_dialog.exec();
 }
 
 void MainWindow::onCatChanged(int)

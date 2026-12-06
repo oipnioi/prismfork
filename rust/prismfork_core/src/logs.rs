@@ -1,78 +1,103 @@
 use crate::PfByteBuffer;
 
-fn replace_path_segment(input: &str, prefix: &str, sep: char, replacement: &str, check_word_boundary: bool) -> String {
-    let lower = input.to_ascii_lowercase();
-    let prefix_lower = prefix.to_ascii_lowercase();
-    let mut out = String::with_capacity(input.len());
-    let mut i = 0;
-
-    while i < input.len() {
-        if let Some(rel_pos) = lower[i..].find(&prefix_lower) {
-            let pos = i + rel_pos;
-            if check_word_boundary && pos > 0 {
-                let prev = input[..pos].chars().next_back().unwrap_or('\0');
-                if prev.is_alphanumeric() || prev == '_' {
-                    let next_ch_len = input[pos..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
-                    out.push_str(&input[i..pos + next_ch_len]);
-                    i = pos + next_ch_len;
-                    continue;
-                }
-            }
-            let after_prefix = pos + prefix.len();
-            if let Some(sep_rel) = input[after_prefix..].find(sep) {
-                if sep_rel > 0 {
-                    out.push_str(&input[i..pos]);
-                    out.push_str(replacement);
-                    i = after_prefix + sep_rel + sep.len_utf8();
-                    continue;
-                }
-            }
-            out.push_str(&input[i..after_prefix]);
-            i = after_prefix;
-        } else {
-            out.push_str(&input[i..]);
-            break;
-        }
-    }
-    out
-}
-
-fn replace_delimited_ci(input: &str, prefix: &str, end_char: char, replacement: &str) -> String {
-    let lower = input.to_ascii_lowercase();
-    let prefix_lower = prefix.to_ascii_lowercase();
-    let mut out = String::with_capacity(input.len());
-    let mut i = 0;
-
-    while i < input.len() {
-        if let Some(rel_pos) = lower[i..].find(&prefix_lower) {
-            let pos = i + rel_pos;
-            let after_prefix = pos + prefix.len();
-            if let Some(end_rel) = input[after_prefix..].find(end_char) {
-                if end_rel > 0 {
-                    out.push_str(&input[i..pos]);
-                    out.push_str(replacement);
-                    i = after_prefix + end_rel + end_char.len_utf8();
-                    continue;
-                }
-            }
-            out.push_str(&input[i..after_prefix]);
-            i = after_prefix;
-        } else {
-            out.push_str(&input[i..]);
-            break;
-        }
-    }
-    out
+fn starts_with_ci(haystack: &[u8], pos: usize, needle: &[u8]) -> bool {
+    pos + needle.len() <= haystack.len() && haystack[pos..pos + needle.len()].eq_ignore_ascii_case(needle)
 }
 
 pub fn anonymize_log(input: &str) -> String {
-    let s = replace_path_segment(input, "C:\\Users\\", '\\', "C:\\Users\\********\\", false);
-    let s = replace_path_segment(&s, "C:/Users/", '/', "C:/Users/********/", false);
-    let s = replace_path_segment(&s, "/home/", '/', "/home/********/", true);
-    let s = replace_path_segment(&s, "/Users/", '/', "/Users/********/", true);
-    let s = replace_delimited_ci(&s, "(Session ID is ", ')', "(Session ID is <SESSION_TOKEN>)");
-    let s = replace_delimited_ci(&s, "new refresh token: \"", '"', "new refresh token: \"<TOKEN>\"");
-    replace_delimited_ci(&s, "\"device_code\" :  \"", '"', "\"device_code\" :  \"<DEVICE_CODE>\"")
+    let b = input.as_bytes();
+    let n = b.len();
+    let mut out = String::with_capacity(n);
+    let mut i = 0;
+
+    while i < n {
+        if starts_with_ci(b, i, b"C:\\Users\\") {
+            let mut end = i + 9;
+            while end < n && b[end] != b'\\' && b[end] != b'\r' && b[end] != b'\n' {
+                end += 1;
+            }
+            if end > i + 9 {
+                out.push_str("C:\\Users\\********");
+                if end < n && b[end] == b'\\' {
+                    out.push('\\');
+                    i = end + 1;
+                } else {
+                    i = end;
+                }
+                continue;
+            }
+        } else if starts_with_ci(b, i, b"C:/Users/") {
+            let mut end = i + 9;
+            while end < n && b[end] != b'/' && b[end] != b'\r' && b[end] != b'\n' {
+                end += 1;
+            }
+            if end > i + 9 {
+                out.push_str("C:/Users/********");
+                if end < n && b[end] == b'/' {
+                    out.push('/');
+                    i = end + 1;
+                } else {
+                    i = end;
+                }
+                continue;
+            }
+        } else if (starts_with_ci(b, i, b"/home/") || starts_with_ci(b, i, b"/Users/"))
+            && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_'))
+        {
+            let is_home = starts_with_ci(b, i, b"/home/");
+            let prefix_len = if is_home { 6 } else { 7 };
+            if let Some(sep_rel) = input[i + prefix_len..].find('/') {
+                if sep_rel > 0 {
+                    out.push_str(if is_home { "/home/********/" } else { "/Users/********/" });
+                    i = i + prefix_len + sep_rel + 1;
+                    continue;
+                }
+            }
+        } else if starts_with_ci(b, i, b"(Session ID is ") {
+            if let Some(end_rel) = input[i + 15..].find(')') {
+                if end_rel > 0 {
+                    out.push_str("(Session ID is <SESSION_TOKEN>)");
+                    i = i + 15 + end_rel + 1;
+                    continue;
+                }
+            }
+        } else if starts_with_ci(b, i, b"new refresh token: \"") {
+            if let Some(end_rel) = input[i + 20..].find('"') {
+                if end_rel > 0 {
+                    out.push_str("new refresh token: \"<TOKEN>\"");
+                    i = i + 20 + end_rel + 1;
+                    continue;
+                }
+            }
+        } else if starts_with_ci(b, i, b"\"device_code\"") {
+            let mut p = i + 13;
+            while p < n && b[p].is_ascii_whitespace() {
+                p += 1;
+            }
+            if p < n && b[p] == b':' {
+                p += 1;
+                while p < n && b[p].is_ascii_whitespace() {
+                    p += 1;
+                }
+                if p < n && b[p] == b'"' {
+                    p += 1;
+                    if let Some(end_rel) = input[p..].find('"') {
+                        if end_rel > 0 {
+                            out.push_str(&input[i..p]);
+                            out.push_str("<DEVICE_CODE>\"");
+                            i = p + end_rel + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 #[no_mangle]
@@ -94,23 +119,25 @@ mod tests {
     fn test_anonymize_all_rules() {
         let raw = concat!(
             "c:\\users\\Alice\\AppData\\Roaming\\.minecraft\n",
+            "User=C:\\Users\\Bob\n",
             "C:/Users/Bob/Desktop/log.txt\n",
             "/home/charlie/.local/share/PrismFork\n",
             "foo/home/not_matched/\n",
             "/Users/dave/Library/Application Support\n",
             "(Session ID is token:12345)\n",
             "new refresh token: \"secret-refresh\"\n",
-            "\"device_code\" :  \"dev-123\"\n"
+            "\"device_code\":\"dev-123\" and \"device_code\" :  \"dev-456\"\n"
         );
         let expected = concat!(
             "C:\\Users\\********\\AppData\\Roaming\\.minecraft\n",
+            "User=C:\\Users\\********\n",
             "C:/Users/********/Desktop/log.txt\n",
             "/home/********/.local/share/PrismFork\n",
             "foo/home/not_matched/\n",
             "/Users/********/Library/Application Support\n",
             "(Session ID is <SESSION_TOKEN>)\n",
             "new refresh token: \"<TOKEN>\"\n",
-            "\"device_code\" :  \"<DEVICE_CODE>\"\n"
+            "\"device_code\":\"<DEVICE_CODE>\" and \"device_code\" :  \"<DEVICE_CODE>\"\n"
         );
         assert_eq!(anonymize_log(raw), expected);
     }

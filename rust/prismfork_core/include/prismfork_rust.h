@@ -29,6 +29,7 @@ bool pf_bedrock_scan_winrt_packages(PfByteBuffer* out);
 bool pf_bedrock_parse_manifest_app_id(const uint8_t* xml, size_t len, PfByteBuffer* out, PfByteBuffer* err_out);
 bool pf_bedrock_find_running_pids(const uint8_t* install_dir, size_t len, PfByteBuffer* out);
 bool pf_bedrock_activate_application(const uint8_t* aumid, size_t aumid_len, const uint8_t* args, size_t args_len, uint32_t* pid_out, PfByteBuffer* err_out);
+bool pf_bedrock_query_aumid_by_family(const uint8_t* family, size_t len, PfByteBuffer* out);
 
 bool pf_updater_parse_github_release(const uint8_t* json, size_t len, const uint8_t* current_version, size_t current_len, PfByteBuffer* out);
 

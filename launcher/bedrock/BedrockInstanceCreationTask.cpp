@@ -6,6 +6,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFutureWatcher>
+#include <QtConcurrent>
 #include <QNetworkAccessManager>
 #include <QProcess>
 #include <QRegularExpression>
@@ -608,14 +610,20 @@ void BedrockInstanceCreationTask::registerGdkPackage(const QString& msixvcPath)
     runPowerShellAppxCommand(
         psScript,
         tr("Installing GDK package (%1)...").arg(QFileInfo(msixvcPath).fileName()),
-        [this]() {
-            const auto installed = BedrockVersionList::scanInstalledPackages();
-            if (auto best = BedrockVersionList::selectBestPackage(installed, m_packageFamilyName, {}, true, false))
-                m_installPath = best->installLocation;
-            m_isGDK = true;
-            m_isUWP = false;
-            if (finishWritingInstance())
-                emitSucceeded();
+        [this, msixvcPath]() {
+            QFile::remove(msixvcPath);
+            auto* watcher = new QFutureWatcher<QList<BedrockVersionPtr>>(this);
+            connect(watcher, &QFutureWatcher<QList<BedrockVersionPtr>>::finished, this, [this, watcher]() {
+                watcher->deleteLater();
+                const auto installed = watcher->result();
+                if (auto best = BedrockVersionList::selectBestPackage(installed, m_packageFamilyName, {}, true, false))
+                    m_installPath = best->installLocation;
+                m_isGDK = true;
+                m_isUWP = false;
+                if (finishWritingInstance())
+                    emitSucceeded();
+            });
+            watcher->setFuture(QtConcurrent::run([]() { return BedrockVersionList::scanInstalledPackages(); }));
         },
         [this, msixvcPath](const QString& err) {
             emitFailed(tr("%1\nDownloaded installer saved at: %2\nIf Windows rejected the retail .msixvc license, install "

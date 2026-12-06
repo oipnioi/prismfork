@@ -363,6 +363,8 @@ void NewInstanceDialog::setSuggestedIcon(const QString& key)
 InstanceTask* NewInstanceDialog::extractTask()
 {
     InstanceTask* extracted = creationTask.release();
+    if (!extracted)
+        return nullptr;
 
     InstanceName inst_name(m_suggestedName.trimmed(), importVersion);
     inst_name.setName(ui->instNameTextBox->text().trimmed());
@@ -512,6 +514,13 @@ void NewInstanceDialog::resetForm()
         const QSignalBlocker blocker(ui->instNameTextBox);
         ui->instNameTextBox->clear();
     }
+
+    refreshInstDirBox();
+    applyGroup(APPLICATION->settings()->get("LastUsedGroupForNewInstance").toString());
+    const QString templateDir = APPLICATION->settings()->get("TemplateDir").toString();
+    const bool hasTemplate = !templateDir.isEmpty() && QDir(templateDir).exists();
+    m_copyTemplateDirCheckbox->setEnabled(hasTemplate);
+    m_copyTemplateDirCheckbox->setChecked(hasTemplate);
 
     m_container->selectPage(QStringLiteral("vanilla"));
     updateDialogState();

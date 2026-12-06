@@ -3,7 +3,7 @@
   <id>@Launcher_AppID@</id>
   <name>@Launcher_DisplayName@</name>
   <summary>Custom Minecraft Launcher for Java and Bedrock Editions</summary>
-  <developer id="org.prismlauncher">
+  <developer id="io.github.oipnioi">
     <name>@Launcher_DisplayName@ Contributors</name>
   </developer>
   <metadata_license>CC0-1.0</metadata_license>
@@ -61,7 +61,7 @@
   <releases>
     <release version="@Launcher_VERSION_NAME@" date="@Launcher_BUILD_TIMESTAMP@"></release>
   </releases>
-  <url type="homepage">https://prismlauncher.org/</url>
+  <url type="homepage">https://github.com/oipnioi/prismfork</url>
   <url type="bugtracker">https://github.com/PrismLauncher/PrismLauncher/issues</url>
   <url type="faq">https://prismlauncher.org/wiki/overview/faq/</url>
   <url type="help">https://prismlauncher.org/wiki/</url>

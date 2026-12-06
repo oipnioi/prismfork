@@ -534,9 +534,12 @@ else()
     set(PRISMFORK_RUST_LIB "${PRISMFORK_RUST_TARGET_DIR}/release/libprismfork_core.a")
 endif()
 
+file(GLOB_RECURSE PRISMFORK_RUST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/src/*.rs")
+
 add_custom_command(
     OUTPUT "${PRISMFORK_RUST_LIB}"
     COMMAND "${CARGO_EXECUTABLE}" build --release --manifest-path "${PRISMFORK_RUST_MANIFEST}" --target-dir "${PRISMFORK_RUST_TARGET_DIR}"
+    DEPENDS "${PRISMFORK_RUST_MANIFEST}" "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/Cargo.toml" ${PRISMFORK_RUST_SOURCES}
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust"
     COMMENT "Building Rust staticlib prismfork_core"
     VERBATIM

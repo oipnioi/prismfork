@@ -270,7 +270,13 @@ QString BedrockLaunch::resolveAumid(const QString& packageFamilyName, const QStr
     }
 
 #ifdef Q_OS_WIN
-    const QString winrtAumid = queryAumidViaWinRT(packageFamilyName);
+    const QByteArray famUtf8 = packageFamilyName.toUtf8();
+    PfByteBuffer aumidOut{};
+    QString winrtAumid;
+    if (pf_bedrock_query_aumid_by_family(reinterpret_cast<const uint8_t*>(famUtf8.constData()), static_cast<size_t>(famUtf8.size()), &aumidOut)) {
+        winrtAumid = QString::fromUtf8(reinterpret_cast<const char*>(aumidOut.ptr), static_cast<qsizetype>(aumidOut.len));
+        pf_free_buffer(aumidOut);
+    }
     if (!winrtAumid.isEmpty())
         return winrtAumid;
 #endif
