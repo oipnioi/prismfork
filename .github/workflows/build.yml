@@ -108,6 +108,12 @@ jobs:
         with:
           workspaces: rust
 
+      - name: Setup MSVC environment
+        if: ${{ matrix.os == 'windows-2022' }}
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.vcvars-arch }}
+
       ##
       # BUILD
       ##
