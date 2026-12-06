@@ -223,13 +223,18 @@ QString LaunchController::askOfflineName(const QString& playerName, bool* ok)
             break;
         case LaunchMode::Offline:
             if (m_wantedLaunchMode == LaunchMode::Normal) {
-                auto netErr = m_accountToUse->accountData()->networkError;
-                if (Net::isServerError(netErr)) {
-                    title = tr("Auth servers offline");
-                    message = tr("The Minecraft authentication servers are currently unavailable, launching in offline mode.\n\n");
+                if (m_accountToUse) {
+                    auto netErr = m_accountToUse->accountData()->networkError;
+                    if (Net::isServerError(netErr)) {
+                        title = tr("Auth servers offline");
+                        message = tr("The Minecraft authentication servers are currently unavailable, launching in offline mode.\n\n");
+                    } else {
+                        title = tr("No internet connection");
+                        message = tr("You are not connected to the Internet, launching in offline mode.\n\n");
+                    }
                 } else {
-                    title = tr("No internet connection");
-                    message = tr("You are not connected to the Internet, launching in offline mode.\n\n");
+                    title = tr("Offline mode");
+                    message = tr("No account selected, launching in offline mode.\n\n");
                 }
             }
             message += tr("Choose your offline mode player name");

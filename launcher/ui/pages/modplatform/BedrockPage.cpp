@@ -45,6 +45,9 @@ BedrockPage::BedrockPage(NewInstanceDialog* dialog, QWidget* parent)
     m_statusFilterCombo->addItem(QString(), QString());
     m_statusFilterCombo->addItem(QString(), QStringLiteral("installed"));
     m_statusFilterCombo->addItem(QString(), QStringLiteral("not_installed"));
+#ifndef Q_OS_WIN
+    m_statusFilterCombo->setCurrentIndex(1);
+#endif
 
     m_packageFilterLabel = new QLabel(this);
     m_packageFilterCombo = new QComboBox(this);
@@ -241,8 +244,11 @@ void BedrockPage::suggestCurrent()
 #else
         m_selectionHintLabel->setText(
             tr("Selected %1 (%2) is not installed. Automatic download/install requires Windows "
-               "(Linux uses mcpelauncher; macOS supports pre-extracted GDK folders via Wine/MetalSharp).")
+               "(Linux: install mcpelauncher-client or Flatpak io.mrarm.mcpelauncher; "
+               "macOS: place a pre-extracted GDK folder in bedrock/versions with Wine/MetalSharp).")
                 .arg(toInstall->name(), toInstall->channel));
+        m_dialog->setSuggestedPack();
+        return;
 #endif
     } else if (!installPath.isEmpty()) {
         m_selectionHintLabel->setText(tr("Using installed Bedrock folder: %1").arg(installPath));

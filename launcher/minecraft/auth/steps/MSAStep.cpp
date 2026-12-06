@@ -114,7 +114,11 @@ class LoggingOAuthHttpServerReplyHandler final : public QOAuthHttpServerReplyHan
 MSAStep::MSAStep(AccountData* data, bool silent) : AuthStep(data), m_silent(silent)
 {
     m_clientId = APPLICATION->getMSAClientID();
-    if (QCoreApplication::applicationFilePath().startsWith("/tmp/.mount_") || APPLICATION->isPortable() || !isSchemeHandlerRegistered())
+    const bool useCustomScheme =
+        (BuildConfig.LAUNCHER_APP_BINARY_NAME == QLatin1String("prismlauncher") ||
+         m_clientId != QLatin1String("c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb"));
+    if (!useCustomScheme || QCoreApplication::applicationFilePath().startsWith("/tmp/.mount_") || APPLICATION->isPortable() ||
+        !isSchemeHandlerRegistered())
 
     {
         auto replyHandler = new LoggingOAuthHttpServerReplyHandler(this);
