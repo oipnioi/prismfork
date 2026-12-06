@@ -464,6 +464,8 @@ set(BEDROCK_SOURCES
     bedrock/BedrockProcessWatch.cpp
     bedrock/BedrockVersionList.h
     bedrock/BedrockVersionList.cpp
+    bedrock/LinuxBedrockRuntime.h
+    bedrock/LinuxBedrockRuntime.cpp
 )
 
 set(TRANSLATIONS_SOURCES

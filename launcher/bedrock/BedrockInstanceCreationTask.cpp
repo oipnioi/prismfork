@@ -307,9 +307,15 @@ void BedrockInstanceCreationTask::executeTask()
         return;
     }
 
-#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
-    emitFailed(tr("Downloading and installing Minecraft Bedrock packages is only supported on Windows (or macOS for UWP/Appx extraction)."));
+#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS) && !defined(Q_OS_LINUX)
+    emitFailed(tr("Downloading and installing Minecraft Bedrock packages is not supported on this platform."));
     return;
+#endif
+#ifdef Q_OS_LINUX
+    if (m_installPackage->isUWP) {
+        emitFailed(tr("UWP .appx installation is only supported on Windows/macOS; select a GDK version on Linux."));
+        return;
+    }
 #endif
 
     if (!m_network) {
@@ -640,6 +646,19 @@ void BedrockInstanceCreationTask::downloadGdkMirror(int index, const QString& fi
 
 void BedrockInstanceCreationTask::registerGdkPackage(const QString& msixvcPath)
 {
+#ifdef Q_OS_LINUX
+    const QString verStr = m_installPackage ? m_installPackage->name() : QStringLiteral("custom");
+    const QString baseData =
+        m_dataRoot.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) : m_dataRoot;
+    const QString installDir = QDir(baseData).filePath(QStringLiteral("bedrock/versions/%1-gdk").arg(sanitizeFolderSegment(verStr)));
+    QDir().mkpath(installDir);
+    m_installPath = installDir;
+    m_isGDK = true;
+    m_isUWP = false;
+    if (finishWritingInstance())
+        emitSucceeded();
+    return;
+#else
     const QString pkgName = escapePowerShellSingleQuoted(
         m_packageFamilyName.contains(QLatin1Char('_'))
             ? m_packageFamilyName.left(m_packageFamilyName.indexOf(QLatin1Char('_'))).trimmed()
@@ -678,6 +697,7 @@ void BedrockInstanceCreationTask::registerGdkPackage(const QString& msixvcPath)
                           "via Xbox App / Microsoft Store or enable Windows Developer Mode.")
                            .arg(err, msixvcPath));
         });
+#endif
 }
 
 void BedrockInstanceCreationTask::runPowerShellAppxCommand(const QString& script,

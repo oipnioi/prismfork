@@ -13,6 +13,9 @@
 
 #include "bedrock/BedrockInstance.h"
 #include "bedrock/BedrockLaunchTask.h"
+#ifdef Q_OS_LINUX
+#include "bedrock/LinuxBedrockRuntime.h"
+#endif
 
 namespace {
 
@@ -244,6 +247,43 @@ bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString
     return true;
 #elif defined(Q_OS_LINUX)
     qint64 pid = 0;
+    const QString protonDir = LinuxBedrockRuntime::findProtonDir(QString());
+    const QString umuRun = LinuxBedrockRuntime::findUmuRun(QString());
+    if (!protonDir.isEmpty() && !umuRun.isEmpty() && exePath.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive)) {
+        const QString compatData = LinuxBedrockRuntime::compatDataDir(QString());
+        QDir().mkpath(QDir(compatData).filePath(QStringLiteral("pfx")));
+        const QString deps = LinuxBedrockRuntime::depsDir(QString());
+        const QString gameDir = QFileInfo(exePath).absolutePath();
+        for (const char* dll : { "XCurl.dll", "libHttpClient.GDK.dll" }) {
+            const QString src = QDir(deps).filePath(QLatin1String(dll));
+            const QString dst = QDir(gameDir).filePath(QLatin1String(dll));
+            if (QFileInfo::exists(src) && !QFileInfo::exists(dst))
+                QFile::copy(src, dst);
+        }
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("WINEPREFIX"), QDir(compatData).filePath(QStringLiteral("pfx")));
+        env.insert(QStringLiteral("PROTONPATH"), protonDir);
+        env.insert(QStringLiteral("GAMEID"), QStringLiteral("umu-default"));
+        env.insert(QStringLiteral("WINEDLLOVERRIDES"), QStringLiteral("XCurl=n;libHttpClient.GDK=n;cryptbase=n,b"));
+        env.insert(QStringLiteral("XODUS_HOME"), LinuxBedrockRuntime::xodusHomeDir(QString()));
+        if (qEnvironmentVariableIsEmpty("DISPLAY") && !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY"))
+            env.insert(QStringLiteral("PROTON_ENABLE_WAYLAND"), QStringLiteral("1"));
+        QProcess proc;
+        proc.setProgram(umuRun);
+        proc.setArguments({ exePath });
+        proc.setWorkingDirectory(workingDir);
+        proc.setProcessEnvironment(env);
+        qint64 pid = 0;
+        if (!proc.startDetached(&pid)) {
+            if (errorOut)
+                *errorOut = QObject::tr("Failed to launch Bedrock via umu-run (%1).").arg(umuRun);
+            return false;
+        }
+        if (pidOut)
+            *pidOut = pid;
+        return true;
+    }
+
     if (exePath.startsWith(QLatin1String("flatpak:"))) {
         const QString appId = exePath.mid(8);
         if (!QProcess::startDetached(QStringLiteral("flatpak"), { QStringLiteral("run"), appId }, workingDir, &pid)) {
