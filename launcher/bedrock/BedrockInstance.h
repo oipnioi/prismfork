@@ -37,6 +37,20 @@ class BedrockInstance : public BaseInstance {
     bool isGDK() const { return m_isGDK; }
     void setIsGDK(bool gdk);
 
+    QString launchArgs() const { return m_launchArgs; }
+    void setLaunchArgs(const QString& args);
+
+    QString envVars() const { return m_envVars; }
+    void setEnvVars(const QString& envVars);
+
+    bool enableEditorMode() const { return m_enableEditorMode; }
+    void setEnableEditorMode(bool enabled);
+
+    bool enableConsole() const { return m_enableConsole; }
+    void setEnableConsole(bool enabled);
+
+    QString comMojangPath() const;
+
     QString modsRoot() const override { return {}; }
     QSet<QString> traits() const override { return {}; }
     QString instanceConfigFolder() const override { return instanceRoot(); }
@@ -44,8 +58,8 @@ class BedrockInstance : public BaseInstance {
     QList<Task::Ptr> createUpdateTask() override { return {}; }
     LaunchTask* createLaunchTask(AuthSessionPtr account, MinecraftTarget::Ptr targetToJoin) override;
 
-    QProcessEnvironment createEnvironment() override { return {}; }
-    QProcessEnvironment createLaunchEnvironment() override { return {}; }
+    QProcessEnvironment createEnvironment() override { return createLaunchEnvironment(); }
+    QProcessEnvironment createLaunchEnvironment() override;
     QStringList getLogFileSearchPaths() override { return { instanceRoot() }; }
     QMap<QString, QString> getVariables() override;
 
@@ -58,6 +72,10 @@ class BedrockInstance : public BaseInstance {
    private:
     QString m_packageFamilyName;
     QString m_installPath;
+    QString m_launchArgs;
+    QString m_envVars;
     bool m_isUWP = false;
     bool m_isGDK = false;
+    bool m_enableEditorMode = false;
+    bool m_enableConsole = false;
 };

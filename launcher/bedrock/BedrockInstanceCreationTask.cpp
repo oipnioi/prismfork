@@ -307,9 +307,8 @@ void BedrockInstanceCreationTask::executeTask()
         return;
     }
 
-#ifndef Q_OS_WIN
-    emitFailed(tr("Downloading and installing Minecraft Bedrock packages is only supported on Windows. "
-                  "On Linux use mcpelauncher; on macOS use a pre-extracted GDK folder with Wine/MetalSharp."));
+#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
+    emitFailed(tr("Downloading and installing Minecraft Bedrock packages is only supported on Windows (or macOS for UWP/Appx extraction)."));
     return;
 #endif
 
@@ -489,6 +488,14 @@ void BedrockInstanceCreationTask::extractAndRegisterUwp(const QString& installer
             return;
         }
 
+#ifdef Q_OS_MACOS
+        m_installPath = installDir;
+        m_isUWP = false;
+        m_isGDK = true;
+        if (finishWritingInstance())
+            emitSucceeded();
+        return;
+#endif
         const QString pkgName = escapePowerShellSingleQuoted(
             m_packageFamilyName.contains(QLatin1Char('_'))
                 ? m_packageFamilyName.left(m_packageFamilyName.indexOf(QLatin1Char('_'))).trimmed()

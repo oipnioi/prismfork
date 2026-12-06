@@ -10,6 +10,8 @@ class BedrockInstance;
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QLineEdit;
+class QPlainTextEdit;
 class QPushButton;
 
 class BedrockSettingsPage : public QWidget, public BasePage {
@@ -31,16 +33,26 @@ class BedrockSettingsPage : public QWidget, public BasePage {
    private slots:
     void scanInstalled();
     void updateDetectedPath();
+    void importBedrockContent();
+    void openComMojangFolder();
+    void installLeviLoader();
 
    private:
     BedrockInstance* m_instance = nullptr;
     QComboBox* m_familyCombo = nullptr;
     QCheckBox* m_uwpCheck = nullptr;
     QCheckBox* m_gdkCheck = nullptr;
+    QCheckBox* m_editorCheck = nullptr;
+    QCheckBox* m_consoleCheck = nullptr;
+    QLineEdit* m_launchArgsEdit = nullptr;
+    QPlainTextEdit* m_envVarsEdit = nullptr;
     QLabel* m_familyLabel = nullptr;
     QLabel* m_modeLabel = nullptr;
     QLabel* m_pathTitleLabel = nullptr;
     QLabel* m_installPathLabel = nullptr;
     QPushButton* m_scanButton = nullptr;
+    QPushButton* m_importContentBtn = nullptr;
+    QPushButton* m_openDataBtn = nullptr;
+    QPushButton* m_installLoaderBtn = nullptr;
     QMap<QString, QString> m_detectedPaths;
 };

@@ -2,5 +2,8 @@
 <RCC version="1.0">
     <qresource prefix="/bedrock">
         <file>uwp_versions.json</file>
+        <file>compat/xgameruntime.dll</file>
+        <file>compat/mcwinrt.dll</file>
+        <file>compat/winrt.reg</file>
     </qresource>
 </RCC>

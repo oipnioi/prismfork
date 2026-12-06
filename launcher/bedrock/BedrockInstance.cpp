@@ -2,6 +2,9 @@
 
 #include "BedrockInstance.h"
 
+#include <QDir>
+#include <QStandardPaths>
+
 #include "bedrock/BedrockLaunchTask.h"
 #include "settings/SettingsObject.h"
 
@@ -19,6 +22,10 @@ void BedrockInstance::saveNow()
     m_settings->set("BedrockInstallPath", m_installPath);
     m_settings->set("BedrockIsUWP", m_isUWP);
     m_settings->set("BedrockIsGDK", m_isGDK);
+    m_settings->set("BedrockLaunchArgs", m_launchArgs);
+    m_settings->set("BedrockEnvVars", m_envVars);
+    m_settings->set("BedrockEnableEditorMode", m_enableEditorMode);
+    m_settings->set("BedrockEnableConsole", m_enableConsole);
 }
 
 void BedrockInstance::loadSpecificSettings()
@@ -30,11 +37,19 @@ void BedrockInstance::loadSpecificSettings()
     m_settings->registerSetting("BedrockInstallPath", QString());
     m_settings->registerSetting("BedrockIsUWP", false);
     m_settings->registerSetting("BedrockIsGDK", false);
+    m_settings->registerSetting("BedrockLaunchArgs", QString());
+    m_settings->registerSetting("BedrockEnvVars", QString());
+    m_settings->registerSetting("BedrockEnableEditorMode", false);
+    m_settings->registerSetting("BedrockEnableConsole", false);
 
     m_packageFamilyName = m_settings->get("BedrockPackageFamilyName").toString();
     m_installPath = m_settings->get("BedrockInstallPath").toString();
     m_isUWP = m_settings->get("BedrockIsUWP").toBool();
     m_isGDK = m_settings->get("BedrockIsGDK").toBool();
+    m_launchArgs = m_settings->get("BedrockLaunchArgs").toString();
+    m_envVars = m_settings->get("BedrockEnvVars").toString();
+    m_enableEditorMode = m_settings->get("BedrockEnableEditorMode").toBool();
+    m_enableConsole = m_settings->get("BedrockEnableConsole").toBool();
 
     if (m_settings->get("InstanceType").toString() != QStringLiteral("Bedrock")) {
         m_settings->set("InstanceType", QStringLiteral("Bedrock"));
@@ -117,6 +132,78 @@ void BedrockInstance::setIsGDK(bool gdk)
     m_isGDK = gdk;
     m_settings->set("BedrockIsGDK", m_isGDK);
     emit propertiesChanged(this);
+}
+
+void BedrockInstance::setLaunchArgs(const QString& args)
+{
+    if (m_launchArgs == args)
+        return;
+    m_launchArgs = args;
+    m_settings->set("BedrockLaunchArgs", m_launchArgs);
+    emit propertiesChanged(this);
+}
+
+void BedrockInstance::setEnvVars(const QString& envVars)
+{
+    if (m_envVars == envVars)
+        return;
+    m_envVars = envVars;
+    m_settings->set("BedrockEnvVars", m_envVars);
+    emit propertiesChanged(this);
+}
+
+void BedrockInstance::setEnableEditorMode(bool enabled)
+{
+    if (m_enableEditorMode == enabled)
+        return;
+    m_enableEditorMode = enabled;
+    m_settings->set("BedrockEnableEditorMode", m_enableEditorMode);
+    emit propertiesChanged(this);
+}
+
+void BedrockInstance::setEnableConsole(bool enabled)
+{
+    if (m_enableConsole == enabled)
+        return;
+    m_enableConsole = enabled;
+    m_settings->set("BedrockEnableConsole", m_enableConsole);
+    emit propertiesChanged(this);
+}
+
+QProcessEnvironment BedrockInstance::createLaunchEnvironment()
+{
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    const QStringList lines = m_envVars.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (const QString& rawLine : lines) {
+        const QString line = rawLine.trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
+            continue;
+        const int eq = line.indexOf(QLatin1Char('='));
+        if (eq <= 0)
+            continue;
+        env.insert(line.left(eq).trimmed(), line.mid(eq + 1));
+    }
+    return env;
+}
+
+QString BedrockInstance::comMojangPath() const
+{
+    const QString isolated = QDir(instanceRoot()).filePath(QStringLiteral("games/com.mojang"));
+    if (QDir(isolated).exists())
+        return isolated;
+#ifdef Q_OS_WIN
+    if (m_isGDK) {
+        const QString appData = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+        if (!appData.isEmpty())
+            return QDir(appData).filePath(QStringLiteral("Minecraft Bedrock/Users/Shared/games/com.mojang"));
+    }
+    if (!m_packageFamilyName.isEmpty()) {
+        const QString localAppData = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+        if (!localAppData.isEmpty())
+            return QDir(localAppData).filePath(QStringLiteral("Packages/%1/LocalState/games/com.mojang").arg(m_packageFamilyName));
+    }
+#endif
+    return isolated;
 }
 
 LaunchTask* BedrockInstance::createLaunchTask(AuthSessionPtr /*account*/, MinecraftTarget::Ptr /*targetToJoin*/)
