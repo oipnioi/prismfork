@@ -7,13 +7,9 @@
 // such modifications hereby disclaims copyright to this source code.
 
 #include "MurmurHash2.h"
+#include "prismfork_rust.h"
 
 namespace Murmur2 {
-
-// 'm' and 'r' are mixing constants generated offline.
-// They're not really 'magic', they just happen to work well.
-const uint32_t m = 0x5bd1e995;
-const int r = 24;
 
 uint32_t hash(Reader* file_stream, std::size_t buffer_size, std::function<bool(char)> filter_out)
 {
@@ -66,43 +62,7 @@ uint32_t hash(Reader* file_stream, std::size_t buffer_size, std::function<bool(c
 
 void FourBytes_MurmurHash2(const unsigned char* data, IncrementalHashInfo& prev)
 {
-    if (prev.len >= 4) {
-        // Not the final mix
-        uint32_t k = *reinterpret_cast<const uint32_t*>(data);
-
-        k *= m;
-        k ^= k >> r;
-        k *= m;
-
-        prev.h *= m;
-        prev.h ^= k;
-
-        prev.len -= 4;
-    } else {
-        // The final mix
-
-        // Handle the last few bytes of the input array
-        switch (prev.len) {
-            case 3:
-                prev.h ^= data[2] << 16;
-                /* fall through */
-            case 2:
-                prev.h ^= data[1] << 8;
-                /* fall through */
-            case 1:
-                prev.h ^= data[0];
-                prev.h *= m;
-        };
-
-        // Do a few final mixes of the hash to ensure the last few
-        // bytes are well-incorporated.
-
-        prev.h ^= prev.h >> 13;
-        prev.h *= m;
-        prev.h ^= prev.h >> 15;
-
-        prev.len = 0;
-    }
+    pf_murmur2_four_bytes(data, &prev.h, &prev.len);
 }
 
 }  // namespace Murmur2

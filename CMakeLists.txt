@@ -525,6 +525,38 @@ add_subdirectory(libraries/javacheck) # java compatibility checker
 
 add_subdirectory(libraries/rainbow) # Qt extension for colors
 add_subdirectory(libraries/LocalPeer) # fork of a library from Qt solutions
+find_program(CARGO_EXECUTABLE cargo REQUIRED)
+set(PRISMFORK_RUST_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml")
+set(PRISMFORK_RUST_TARGET_DIR "${CMAKE_BINARY_DIR}/rust-target")
+if(WIN32)
+    set(PRISMFORK_RUST_LIB "${PRISMFORK_RUST_TARGET_DIR}/release/prismfork_core.lib")
+else()
+    set(PRISMFORK_RUST_LIB "${PRISMFORK_RUST_TARGET_DIR}/release/libprismfork_core.a")
+endif()
+
+add_custom_command(
+    OUTPUT "${PRISMFORK_RUST_LIB}"
+    COMMAND "${CARGO_EXECUTABLE}" build --release --manifest-path "${PRISMFORK_RUST_MANIFEST}" --target-dir "${PRISMFORK_RUST_TARGET_DIR}"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust"
+    COMMENT "Building Rust staticlib prismfork_core"
+    VERBATIM
+)
+add_custom_target(prismfork_core_build DEPENDS "${PRISMFORK_RUST_LIB}")
+
+add_library(prismfork_core STATIC IMPORTED GLOBAL)
+set_target_properties(prismfork_core PROPERTIES
+    IMPORTED_LOCATION "${PRISMFORK_RUST_LIB}"
+    INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/include"
+)
+add_dependencies(prismfork_core prismfork_core_build)
+if(WIN32)
+    target_link_libraries(prismfork_core INTERFACE ws2_32 userenv bcrypt ntdll advapi32)
+elseif(APPLE)
+    target_link_libraries(prismfork_core INTERFACE "-framework Security" "-framework CoreFoundation")
+else()
+    target_link_libraries(prismfork_core INTERFACE pthread dl m)
+endif()
+
 add_subdirectory(libraries/murmur2) # Hash for usage with the CurseForge API
 add_subdirectory(libraries/qdcss) # css parser
 

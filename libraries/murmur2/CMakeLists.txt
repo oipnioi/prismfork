@@ -8,5 +8,6 @@ set(MURMUR_SOURCES
 
 add_library(Launcher_murmur2 STATIC ${MURMUR_SOURCES})
 target_include_directories(Launcher_murmur2 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} "src" )
+target_link_libraries(Launcher_murmur2 PUBLIC prismfork_core)
 
 generate_export_header(Launcher_murmur2)
