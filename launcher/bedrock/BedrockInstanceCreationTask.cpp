@@ -483,9 +483,32 @@ void BedrockInstanceCreationTask::extractAndRegisterUwp(const QString& installer
             return;
         }
 
-        const QString psScript =
-            QStringLiteral("Add-AppxPackage -ForceApplicationShutdown -ForceUpdateFromAnyVersion -Register '%1'")
-                .arg(escapePowerShellSingleQuoted(QDir::toNativeSeparators(manifestPath)));
+        const QString pkgName = escapePowerShellSingleQuoted(
+            m_packageFamilyName.contains(QLatin1Char('_'))
+                ? m_packageFamilyName.left(m_packageFamilyName.indexOf(QLatin1Char('_'))).trimmed()
+                : (m_packageFamilyName.trimmed().isEmpty() ? QStringLiteral("Microsoft.MinecraftUWP") : m_packageFamilyName.trimmed()));
+        const QString escapedManifest = escapePowerShellSingleQuoted(QDir::toNativeSeparators(manifestPath));
+        const QString psScript = QStringLiteral(
+            "$ErrorActionPreference = 'Stop'; "
+            "try { Add-AppxPackage -ForceApplicationShutdown -ForceUpdateFromAnyVersion -Register '%1' } "
+            "catch { "
+            "  $msg = $_.Exception.Message; "
+            "  if ($msg -match '0x80073CFB|0x80073D06') { "
+            "    $devPkg = Get-AppxPackage -Name '%2' -ErrorAction SilentlyContinue | Where-Object { $_.IsDevelopmentMode } | Select-Object -First 1; "
+            "    if ($devPkg) { "
+            "      $oldManifest = if ($devPkg.InstallLocation) { Join-Path $devPkg.InstallLocation 'AppxManifest.xml' } else { $null }; "
+            "      Remove-AppxPackage -Package $devPkg.PackageFullName -PreserveApplicationData -ErrorAction Stop; "
+            "      try { Add-AppxPackage -ForceApplicationShutdown -ForceUpdateFromAnyVersion -Register '%1' } "
+            "      catch { "
+            "        if ($oldManifest -and (Test-Path -LiteralPath $oldManifest)) { "
+            "          Add-AppxPackage -ForceApplicationShutdown -ForceUpdateFromAnyVersion -Register $oldManifest -ErrorAction SilentlyContinue "
+            "        } "
+            "        throw "
+            "      } "
+            "    } else { throw } "
+            "  } else { throw } "
+            "}")
+            .arg(escapedManifest, pkgName);
 
         runPowerShellAppxCommand(
             psScript,
@@ -604,8 +627,20 @@ void BedrockInstanceCreationTask::downloadGdkMirror(int index, const QString& fi
 
 void BedrockInstanceCreationTask::registerGdkPackage(const QString& msixvcPath)
 {
-    const QString psScript = QStringLiteral("Add-AppxPackage -ForceApplicationShutdown -Path '%1'")
-                                 .arg(escapePowerShellSingleQuoted(QDir::toNativeSeparators(msixvcPath)));
+    const QString pkgName = escapePowerShellSingleQuoted(
+        m_packageFamilyName.contains(QLatin1Char('_'))
+            ? m_packageFamilyName.left(m_packageFamilyName.indexOf(QLatin1Char('_'))).trimmed()
+            : (m_packageFamilyName.trimmed().isEmpty() ? QStringLiteral("Microsoft.MinecraftUWP") : m_packageFamilyName.trimmed()));
+    const QString psScript = QStringLiteral(
+        "$ErrorActionPreference = 'Stop'; "
+        "$existing = Get-AppxPackage -Name '%1' -ErrorAction SilentlyContinue; "
+        "foreach ($pkg in @($existing)) { "
+        "  if ($pkg -and $pkg.IsDevelopmentMode) { "
+        "    Remove-AppxPackage -Package $pkg.PackageFullName -PreserveApplicationData -ErrorAction Stop "
+        "  } "
+        "} "
+        "Add-AppxPackage -ForceApplicationShutdown -ForceUpdateFromAnyVersion -Path '%2'")
+                                 .arg(pkgName, escapePowerShellSingleQuoted(QDir::toNativeSeparators(msixvcPath)));
 
     runPowerShellAppxCommand(
         psScript,
@@ -672,6 +707,12 @@ void BedrockInstanceCreationTask::runPowerShellAppxCommand(const QString& script
                 QString detail = !stdErr.isEmpty() ? stdErr : stdOut;
                 if (detail.contains(QLatin1String("0x80073CFF"), Qt::CaseInsensitive)) {
                     detail.append(tr("\nEnable Windows Developer Mode (Settings > Privacy & security > For developers) and retry."));
+                }
+                if (detail.contains(QLatin1String("0x80073CFB"), Qt::CaseInsensitive) ||
+                    detail.contains(QLatin1String("0x80073D06"), Qt::CaseInsensitive)) {
+                    detail.append(tr("\nA conflicting packaged or unpackaged Microsoft.MinecraftUWP / Microsoft.MinecraftWindowsBeta "
+                                     "installation is already registered. Uninstall or unregister the conflicting package "
+                                     "(back up LocalState\\games\\com.mojang first) and retry."));
                 }
                 onError(detail.isEmpty() ? tr("Windows package registration failed with exit code %1.").arg(exitCode) : detail);
             });
