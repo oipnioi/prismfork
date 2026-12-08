@@ -74,6 +74,9 @@ runs:
 
         mv "prismfork.app" "PrismFork.app"
         sudo codesign --sign "$APPLE_CODESIGN_ID" --deep --force --entitlements "$ENTITLEMENTS_FILE" --options runtime "PrismFork.app"
+        codesign --verify --deep --strict --verbose=2 "PrismFork.app"
+        lipo -info "PrismFork.app/Contents/MacOS/prismfork"
+        otool -l "PrismFork.app/Contents/MacOS/prismfork" | grep -A3 -E "LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX"
 
     - name: Notarize
       shell: bash
