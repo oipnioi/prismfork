@@ -333,11 +333,18 @@ void BedrockSettingsPage::injectNow()
             m_injectorStatusLabel->setText(res.error);
         }
     });
-    watcher->setFuture(QtConcurrent::run([dllPath, target]() {
+    const bool isUwpTarget = m_instance && m_instance->isUWP() && !m_injectorCustomTargetCheck->isChecked();
+    watcher->setFuture(QtConcurrent::run([dllPath, target, isUwpTarget]() {
         InjectResult res;
-        if (!BedrockInjector::grantUwpDllAccess(dllPath, &res.error))
-            return res;
+        QString aclWarn;
+        if (isUwpTarget) {
+            QString aclErr;
+            if (!BedrockInjector::grantUwpDllAccess(dllPath, &aclErr))
+                aclWarn = aclErr;
+        }
         res.ok = BedrockInjector::injectDll(target, 0, dllPath, &res.pid, &res.error);
+        if (!res.ok && !aclWarn.isEmpty())
+            res.error += QStringLiteral(" (UWP ACL warning: %1)").arg(aclWarn);
         return res;
     }));
 }

@@ -364,42 +364,67 @@ void BedrockLaunch::finishActivation(bool ok, qint64 pid, const QString& error, 
 
 #ifdef Q_OS_WIN
     if (instance->injectorAutoEnable() && !instance->injectorDllPath().trimmed().isEmpty()) {
-        const QString dllPath = instance->injectorDllPath().trimmed();
-        const QString targetProc =
-            instance->injectorCustomTarget() ? instance->injectorTargetProcess() : QStringLiteral("Minecraft.Windows.exe");
-        const int delayMs = qBound(0, instance->injectorDelaySec(), 60) * 1000;
-        const quint32 explicitPid = (!instance->injectorCustomTarget() && pid > 0) ? static_cast<quint32>(pid) : 0;
-        QPointer<LaunchTask> launchTask = m_parent;
-        QTimer::singleShot(delayMs, qApp, [launchTask, dllPath, targetProc, explicitPid]() {
-            auto* worker = QThread::create([launchTask, dllPath, targetProc, explicitPid]() {
-                QString err;
-                quint32 injPid = 0;
-                if (!BedrockInjector::grantUwpDllAccess(dllPath, &err) ||
-                    !BedrockInjector::injectDll(targetProc, explicitPid, dllPath, &injPid, &err)) {
-                    if (launchTask) {
+        QCoreApplication* app = QCoreApplication::instance();
+        if (app) {
+            const QString dllPath = instance->injectorDllPath().trimmed();
+            const bool isCustomTarget = instance->injectorCustomTarget();
+            const bool isUwpTarget = instance->isUWP() && !isCustomTarget;
+            const QString targetProc = isCustomTarget ? instance->injectorTargetProcess() : QStringLiteral("Minecraft.Windows.exe");
+            const int delayMs = qBound(0, instance->injectorDelaySec(), 60) * 1000;
+            const quint32 explicitPid = (!isCustomTarget && pid > 0) ? static_cast<quint32>(pid) : 0;
+            QPointer<LaunchTask> launchTask(m_parent);
+            QPointer<QCoreApplication> appPtr(app);
+            QTimer::singleShot(delayMs, app, [appPtr, launchTask, dllPath, targetProc, explicitPid, isUwpTarget]() {
+                auto* worker = QThread::create([appPtr, launchTask, dllPath, targetProc, explicitPid, isUwpTarget]() {
+                    QString aclWarn;
+                    if (isUwpTarget) {
+                        QString aclErr;
+                        if (!BedrockInjector::grantUwpDllAccess(dllPath, &aclErr))
+                            aclWarn = aclErr;
+                    }
+
+                    QString err;
+                    quint32 injPid = 0;
+                    bool injected = false;
+                    const int maxAttempts = (explicitPid == 0) ? 32 : 1;
+                    for (int attempt = 0; attempt < maxAttempts; ++attempt) {
+                        if (BedrockInjector::injectDll(targetProc, explicitPid, dllPath, &injPid, &err)) {
+                            injected = true;
+                            break;
+                        }
+                        if (attempt + 1 < maxAttempts)
+                            QThread::msleep(250);
+                    }
+
+                    if (!appPtr)
+                        return;
+                    if (!injected) {
+                        if (!aclWarn.isEmpty())
+                            err += QStringLiteral(" (UWP ACL warning: %1)").arg(aclWarn);
                         QMetaObject::invokeMethod(
-                            launchTask,
+                            appPtr,
                             [launchTask, err]() {
-                                emit launchTask->logLine(QStringLiteral("Auto-inject failed: %1\n").arg(err), MessageLevel::Warning);
+                                if (launchTask)
+                                    launchTask->onLogLine(QStringLiteral("Auto-inject failed: %1\n").arg(err), MessageLevel::Warning);
                             },
                             Qt::QueuedConnection);
+                        return;
                     }
-                    return;
-                }
-                if (launchTask) {
                     QMetaObject::invokeMethod(
-                        launchTask,
+                        appPtr,
                         [launchTask, injPid, dllPath]() {
-                            emit launchTask->logLine(
-                                QStringLiteral("Auto-injected %1 into PID %2\n").arg(QFileInfo(dllPath).fileName()).arg(injPid),
-                                MessageLevel::Launcher);
+                            if (launchTask) {
+                                launchTask->onLogLine(
+                                    QStringLiteral("Auto-injected %1 into PID %2\n").arg(QFileInfo(dllPath).fileName()).arg(injPid),
+                                    MessageLevel::Launcher);
+                            }
                         },
                         Qt::QueuedConnection);
-                }
+                });
+                QObject::connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+                worker->start();
             });
-            QObject::connect(worker, &QThread::finished, worker, &QObject::deleteLater);
-            worker->start();
-        });
+        }
     }
 #endif
 
