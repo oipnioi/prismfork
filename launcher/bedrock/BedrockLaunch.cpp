@@ -3,12 +3,14 @@
 #include "BedrockLaunch.h"
 #include "prismfork_rust.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QStandardPaths>
+#include <QTimer>
 #include <memory>
 
 #include "bedrock/BedrockInjector.h"
