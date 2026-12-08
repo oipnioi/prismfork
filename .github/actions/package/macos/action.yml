@@ -73,7 +73,7 @@ runs:
         fi
 
         mv "prismfork.app" "PrismFork.app"
-        sudo codesign --sign "$APPLE_CODESIGN_ID" --deep --force --entitlements "$ENTITLEMENTS_FILE" --options runtime "PrismFork.app/Contents/MacOS/prismfork"
+        sudo codesign --sign "$APPLE_CODESIGN_ID" --deep --force --entitlements "$ENTITLEMENTS_FILE" --options runtime "PrismFork.app"
 
     - name: Notarize
       shell: bash

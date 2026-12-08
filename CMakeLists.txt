@@ -536,14 +536,74 @@ endif()
 
 file(GLOB_RECURSE PRISMFORK_RUST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/src/*.rs")
 
-add_custom_command(
-    OUTPUT "${PRISMFORK_RUST_LIB}"
-    COMMAND "${CARGO_EXECUTABLE}" build --release --manifest-path "${PRISMFORK_RUST_MANIFEST}" --target-dir "${PRISMFORK_RUST_TARGET_DIR}"
-    DEPENDS "${PRISMFORK_RUST_MANIFEST}" "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/Cargo.toml" "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/include/prismfork_rust.h" ${PRISMFORK_RUST_SOURCES}
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust"
-    COMMENT "Building Rust staticlib prismfork_core"
-    VERBATIM
-)
+if(APPLE)
+    set(PRISMFORK_MACOS_MIN_VER "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    if(NOT PRISMFORK_MACOS_MIN_VER)
+        set(PRISMFORK_MACOS_MIN_VER "12.0")
+    endif()
+
+    set(PRISMFORK_RUST_APPLE_TRIPLES)
+    set(PRISMFORK_RUST_APPLE_LIBS)
+    set(PRISMFORK_RUST_APPLE_COMMANDS)
+    set(PRISMFORK_OSX_ARCHS "${CMAKE_OSX_ARCHITECTURES}")
+    if(NOT PRISMFORK_OSX_ARCHS)
+        if(CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
+            set(PRISMFORK_OSX_ARCHS "arm64")
+        else()
+            set(PRISMFORK_OSX_ARCHS "x86_64")
+        endif()
+    endif()
+
+    foreach(_osx_arch IN LISTS PRISMFORK_OSX_ARCHS)
+        if(_osx_arch STREQUAL "arm64")
+            set(_rust_triple "aarch64-apple-darwin")
+        elseif(_osx_arch STREQUAL "x86_64")
+            set(_rust_triple "x86_64-apple-darwin")
+        else()
+            message(FATAL_ERROR "Unsupported macOS architecture for prismfork_core: ${_osx_arch}")
+        endif()
+        list(APPEND PRISMFORK_RUST_APPLE_TRIPLES "${_rust_triple}")
+        list(APPEND PRISMFORK_RUST_APPLE_LIBS "${PRISMFORK_RUST_TARGET_DIR}/${_rust_triple}/release/libprismfork_core.a")
+        list(APPEND PRISMFORK_RUST_APPLE_COMMANDS
+            COMMAND "${CMAKE_COMMAND}" -E env "MACOSX_DEPLOYMENT_TARGET=${PRISMFORK_MACOS_MIN_VER}"
+                "${CARGO_EXECUTABLE}" build --release --target "${_rust_triple}"
+                --manifest-path "${PRISMFORK_RUST_MANIFEST}" --target-dir "${PRISMFORK_RUST_TARGET_DIR}"
+        )
+    endforeach()
+
+    list(LENGTH PRISMFORK_RUST_APPLE_LIBS PRISMFORK_RUST_APPLE_ARCH_COUNT)
+    if(PRISMFORK_RUST_APPLE_ARCH_COUNT GREATER 1)
+        set(PRISMFORK_RUST_LIPO_COMMAND
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${PRISMFORK_RUST_TARGET_DIR}/release"
+            COMMAND lipo -create ${PRISMFORK_RUST_APPLE_LIBS} -output "${PRISMFORK_RUST_LIB}"
+        )
+    else()
+        list(GET PRISMFORK_RUST_APPLE_LIBS 0 _single_rust_lib)
+        set(PRISMFORK_RUST_LIPO_COMMAND
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${PRISMFORK_RUST_TARGET_DIR}/release"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_single_rust_lib}" "${PRISMFORK_RUST_LIB}"
+        )
+    endif()
+
+    add_custom_command(
+        OUTPUT "${PRISMFORK_RUST_LIB}"
+        ${PRISMFORK_RUST_APPLE_COMMANDS}
+        ${PRISMFORK_RUST_LIPO_COMMAND}
+        DEPENDS "${PRISMFORK_RUST_MANIFEST}" "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/Cargo.toml" "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/include/prismfork_rust.h" ${PRISMFORK_RUST_SOURCES}
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust"
+        COMMENT "Building Rust staticlib prismfork_core (macOS ${PRISMFORK_OSX_ARCHS}, min ${PRISMFORK_MACOS_MIN_VER})"
+        VERBATIM
+    )
+else()
+    add_custom_command(
+        OUTPUT "${PRISMFORK_RUST_LIB}"
+        COMMAND "${CARGO_EXECUTABLE}" build --release --manifest-path "${PRISMFORK_RUST_MANIFEST}" --target-dir "${PRISMFORK_RUST_TARGET_DIR}"
+        DEPENDS "${PRISMFORK_RUST_MANIFEST}" "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/Cargo.toml" "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/include/prismfork_rust.h" ${PRISMFORK_RUST_SOURCES}
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust"
+        COMMENT "Building Rust staticlib prismfork_core"
+        VERBATIM
+    )
+endif()
 add_custom_target(prismfork_core_build DEPENDS "${PRISMFORK_RUST_LIB}")
 
 add_library(prismfork_core STATIC IMPORTED GLOBAL)
