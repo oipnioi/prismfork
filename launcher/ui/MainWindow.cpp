@@ -580,8 +580,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
 
     updateThemeMenu();
     updateMainToolBar();
-    // OSX magic.
-    setUnifiedTitleAndToolBarOnMac(true);
+    // Keep mainToolBar as a standard Qt toolbar on macOS so right-aligned actions and QSS render consistently.
+    setUnifiedTitleAndToolBarOnMac(false);
+    setMinimumSize(940, 620);
 
     // Global shortcuts
     {
@@ -743,6 +744,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         m_heroMetaLabel = new QLabel(m_heroCard);
         m_heroMetaLabel->setObjectName(QStringLiteral("pfHeroMeta"));
         m_heroMetaLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        m_heroMetaLabel->setWordWrap(true);
         heroMetaCol->addWidget(m_heroMetaLabel);
 
         heroLayout->addLayout(heroMetaCol, 1);
@@ -786,6 +788,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         m_editionTabs->setExpanding(false);
         m_editionTabs->setDocumentMode(true);
         m_editionTabs->setDrawBase(false);
+        m_editionTabs->setUsesScrollButtons(false);
+        m_editionTabs->setElideMode(Qt::ElideNone);
         m_editionTabs->addTab(tr("All Instances"));
         m_editionTabs->setTabData(0, static_cast<int>(InstanceProxyModel::EditionFilter::All));
         m_editionTabs->addTab(tr("Java Edition"));
@@ -803,6 +807,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         m_instanceSearchEdit = new QLineEdit(viewContainer);
         m_instanceSearchEdit->setPlaceholderText(tr("Search instances..."));
         m_instanceSearchEdit->setClearButtonEnabled(true);
+        m_instanceSearchEdit->setMinimumWidth(155);
         m_instanceSearchEdit->setMinimumWidth(180);
         m_instanceSearchEdit->setMaximumWidth(260);
         connect(m_instanceSearchEdit, &QLineEdit::textChanged, this, [this](const QString& text) {

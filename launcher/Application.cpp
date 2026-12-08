@@ -1245,21 +1245,18 @@ bool Application::createSetupWizard()
     bool themeInterventionRequired = !validWidgets || !validIcons;
     bool wizardRequired = javaRequired || languageRequired || pasteInterventionRequired || themeInterventionRequired || askjava;
     if (wizardRequired) {
-        const bool darkMode = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
-        // set default theme after going into theme wizard
+        // Default first-run installations to PrismFork's Dark Hero theme across all platforms.
         if (!validIcons) {
             QString defaultIconTheme;
             if (QApplication::style()->name() == "breeze") {
-                defaultIconTheme = darkMode ? QStringLiteral("breeze_dark") : QStringLiteral("breeze_light");
+                defaultIconTheme = QStringLiteral("breeze_dark");
             } else {
-                defaultIconTheme = darkMode ? QStringLiteral("flat_white") : QStringLiteral("flat");
+                defaultIconTheme = QStringLiteral("flat_white");
             }
             settings()->set("IconTheme", defaultIconTheme);
         }
         if (!validWidgets) {
-            const QString style = darkMode ? QStringLiteral("dark") : QStringLiteral("bright");
-
-            settings()->set("ApplicationTheme", style);
+            settings()->set("ApplicationTheme", QStringLiteral("dark"));
         }
 
         m_themeManager->applyCurrentlySelectedTheme(true);

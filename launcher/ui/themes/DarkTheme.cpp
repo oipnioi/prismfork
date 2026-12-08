@@ -158,7 +158,15 @@ QString DarkTheme::appStyleSheet()
         "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }\n"
         "QScrollBar::handle:vertical { background: #2C2C3A; border-radius: 4px; min-height: 24px; }\n"
         "QScrollBar::handle:vertical:hover { background: #3F3F52; }\n"
-        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; height: 0px; }\n");
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; height: 0px; }\n"
+        "QCheckBox, QRadioButton { color: #FAFAFA; spacing: 8px; }\n"
+        "QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #3A3A4A; border-radius: 4px; background-color: #14141A; }\n"
+        "QCheckBox::indicator:hover { border-color: #10B981; }\n"
+        "QCheckBox::indicator:checked { background-color: #10B981; border-color: #10B981; }\n"
+        "QCheckBox::indicator:disabled { background-color: #121218; border-color: #262632; }\n"
+        "QRadioButton::indicator { width: 16px; height: 16px; border: 1px solid #3A3A4A; border-radius: 8px; background-color: #14141A; }\n"
+        "QRadioButton::indicator:hover { border-color: #10B981; }\n"
+        "QRadioButton::indicator:checked { background-color: #10B981; border: 3px solid #14141A; }\n");
 }
 
 QString DarkTheme::tooltip()

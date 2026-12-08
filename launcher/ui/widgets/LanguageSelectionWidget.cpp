@@ -43,6 +43,7 @@ LanguageSelectionWidget::LanguageSelectionWidget(QWidget* parent) : QWidget(pare
     auto index = translations->selectedIndex();
     languageView->setModel(translations);
     languageView->setCurrentIndex(index);
+    languageView->header()->setMinimumSectionSize(120);
     languageView->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     languageView->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     connect(languageView->selectionModel(), &QItemSelectionModel::currentRowChanged, this, &LanguageSelectionWidget::languageRowChanged);
