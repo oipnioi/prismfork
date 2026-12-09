@@ -207,7 +207,7 @@ void BedrockLaunch::failWithLog(const QString& reason)
     emitFailed(reason);
 }
 
-bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString& workingDir, qint64* pidOut, QString* errorOut)
+bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString& workingDir, qint64* pidOut, QString* errorOut, const BedrockInstance* instance)
 {
 #ifdef Q_OS_MACOS
     if (exePath.trimmed().isEmpty() || !QFileInfo::exists(exePath)) {
@@ -226,7 +226,7 @@ bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString
     }
 
     QDir().mkpath(winePrefix);
-    QProcessEnvironment env = m_instance ? m_instance->createLaunchEnvironment() : QProcessEnvironment::systemEnvironment();
+    QProcessEnvironment env = instance ? instance->createLaunchEnvironment() : QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("WINEPREFIX"), winePrefix);
     env.insert(QStringLiteral("LEVI_WINE_INPUT_FIX"), QStringLiteral("1"));
     env.insert(QStringLiteral("WINEDLLOVERRIDES"), QStringLiteral("xgameruntime,mcwinrt=n"));
@@ -265,10 +265,10 @@ bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString
     }
 
     QStringList args{ exePath };
-    if (m_instance) {
-        if (m_instance->enableEditorMode())
+    if (instance) {
+        if (instance->enableEditorMode())
             args << QStringLiteral("-Editor") << QStringLiteral("true");
-        const QString extraArgs = m_instance->launchArgs().trimmed();
+        const QString extraArgs = instance->launchArgs().trimmed();
         if (!extraArgs.isEmpty())
             args << QProcess::splitCommand(extraArgs);
     }
@@ -577,7 +577,7 @@ void BedrockLaunch::executeTask()
         qint64 pid = 0;
         QString error;
         const bool ok = m_directLauncher ? m_directLauncher(exePath, installLoc, &pid, &error)
-                                         : launchExecutableDirect(exePath, installLoc, &pid, &error);
+                                         : launchExecutableDirect(exePath, installLoc, &pid, &error, m_instance);
         finishActivation(ok, pid, error, installLoc);
         return;
     }
