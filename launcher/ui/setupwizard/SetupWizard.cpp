@@ -72,10 +72,6 @@ SetupWizard::SetupWizard(QWidget* parent) : QWizard(parent)
         });
     }
 
-#ifdef Q_OS_MACOS
-    APPLICATION->themeManager()->setTitlebarColorOnMac(winId(), QColor(11, 11, 15));
-#endif
-
     connect(this, &QWizard::currentIdChanged, this, &SetupWizard::pageChanged);
 }
 
@@ -114,6 +110,17 @@ void SetupWizard::pageChanged(int id)
     } else {
         setButtonLayout({ QWizard::Stretch, QWizard::BackButton, QWizard::NextButton, QWizard::FinishButton });
     }
+}
+
+void SetupWizard::showEvent(QShowEvent* event)
+{
+    QWizard::showEvent(event);
+#ifdef Q_OS_MACOS
+    if (!m_titlebarStyled) {
+        m_titlebarStyled = true;
+        APPLICATION->themeManager()->setTitlebarColorOnMac(winId(), QColor(11, 11, 15));
+    }
+#endif
 }
 
 void SetupWizard::changeEvent(QEvent* event)

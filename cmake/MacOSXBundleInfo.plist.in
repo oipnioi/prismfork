@@ -85,6 +85,7 @@
             <key>CFBundleURLSchemes</key>
             <array>
             <string>curseforge</string>
+            <string>modrinth</string>
             </array>
         </dict>
         <dict>

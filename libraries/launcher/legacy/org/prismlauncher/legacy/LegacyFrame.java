@@ -132,7 +132,9 @@ final class LegacyFrame extends JFrame {
         launcher.setParameter("sessionid", session);
         launcher.setParameter("stand-alone", true); // Show the quit button. This often doesn't seem to work.
         launcher.setParameter("haspaid", true); // Some old versions need this for world saves to work.
-        launcher.setParameter("demo", demo);
+        if (demo) {
+            launcher.setParameter("demo", true);
+        }
         launcher.setParameter("fullscreen", false);
 
         add(launcher);

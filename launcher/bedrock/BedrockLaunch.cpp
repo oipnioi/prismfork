@@ -38,11 +38,13 @@ QString findMacOsWineRuntime(QString* prefixOut)
 
     const QString appSupport = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
     const QStringList appRoots{
+        QDir(appSupport).filePath(QStringLiteral("LeviLauncher/Runtimes/MetalSharp")),
         QDir(appSupport).filePath(QStringLiteral("LeviLauncher/runtime")),
         QStringLiteral("/Applications"),
         QDir(home).filePath(QStringLiteral("Applications")),
     };
     const QStringList innerLayouts{
+        QStringLiteral("Contents/MacOS/wine"),
         QStringLiteral("Contents/SharedSupport/wine/bin/wine"),
         QStringLiteral("Contents/SharedSupport/CrossOver/bin/wine"),
         QStringLiteral("Contents/Resources/wine/bin/wine"),
@@ -56,7 +58,9 @@ QString findMacOsWineRuntime(QString* prefixOut)
             for (const QString& rel : innerLayouts) {
                 const QString candidate = QDir(app.filePath()).filePath(rel);
                 if (isExec(candidate)) {
-                    if (rel.contains(QLatin1String("CrossOver")) && prefixOut) {
+                    if (app.filePath().contains(QLatin1String("MetalSharp")) && prefixOut) {
+                        *prefixOut = QDir(app.absolutePath()).filePath(QStringLiteral("prefix"));
+                    } else if (rel.contains(QLatin1String("CrossOver")) && prefixOut) {
                         const QDir bottlesDir(QDir(home).filePath(QStringLiteral("Library/Application Support/CrossOver/Bottles")));
                         const QFileInfoList bottles = bottlesDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
                         if (!bottles.isEmpty())
@@ -222,21 +226,57 @@ bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString
     }
 
     QDir().mkpath(winePrefix);
-    QProcess proc;
-    proc.setProgram(wineExe);
-    proc.setArguments({ exePath });
-    proc.setWorkingDirectory(workingDir);
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    QProcessEnvironment env = m_instance ? m_instance->createLaunchEnvironment() : QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("WINEPREFIX"), winePrefix);
     env.insert(QStringLiteral("LEVI_WINE_INPUT_FIX"), QStringLiteral("1"));
     env.insert(QStringLiteral("WINEDLLOVERRIDES"), QStringLiteral("xgameruntime,mcwinrt=n"));
     const QString sys32 = QDir(winePrefix).filePath(QStringLiteral("drive_c/windows/system32"));
     QDir().mkpath(sys32);
     for (const char* name : { "xgameruntime.dll", "mcwinrt.dll" }) {
+        const QString src = QStringLiteral(":/bedrock/compat/%1").arg(QLatin1String(name));
         const QString dst = QDir(sys32).filePath(QLatin1String(name));
-        if (!QFileInfo::exists(dst))
-            QFile::copy(QStringLiteral(":/bedrock/compat/%1").arg(QLatin1String(name)), dst);
+        if (QFileInfo::exists(src) && (!QFileInfo::exists(dst) || QFileInfo(src).size() != QFileInfo(dst).size())) {
+            QFile::remove(dst);
+            QFile::copy(src, dst);
+        }
     }
+
+    const QString regMarker = QDir(winePrefix).filePath(QStringLiteral(".prismfork_winrt_reg_v1"));
+    if (!QFileInfo::exists(regMarker)) {
+        const QString tmpReg = QDir(winePrefix).filePath(QStringLiteral("winrt.reg"));
+        if (QFile::copy(QStringLiteral(":/bedrock/compat/winrt.reg"), tmpReg) || QFileInfo::exists(tmpReg)) {
+            QProcess regProc;
+            regProc.setProcessEnvironment(env);
+            regProc.start(wineExe, { QStringLiteral("reg.exe"), QStringLiteral("import"), tmpReg });
+            regProc.waitForFinished(15000);
+            QFile::remove(tmpReg);
+        }
+        QProcess svcProc;
+        svcProc.setProcessEnvironment(env);
+        svcProc.start(wineExe,
+                      { QStringLiteral("reg.exe"), QStringLiteral("add"),
+                        QStringLiteral("HKLM\\System\\CurrentControlSet\\Services\\GameInputRedistService"),
+                        QStringLiteral("/v"), QStringLiteral("Start"), QStringLiteral("/t"), QStringLiteral("REG_DWORD"),
+                        QStringLiteral("/d"), QStringLiteral("4"), QStringLiteral("/f") });
+        svcProc.waitForFinished(10000);
+        QFile markerFile(regMarker);
+        if (markerFile.open(QIODevice::WriteOnly))
+            markerFile.write("1");
+    }
+
+    QStringList args{ exePath };
+    if (m_instance) {
+        if (m_instance->enableEditorMode())
+            args << QStringLiteral("-Editor") << QStringLiteral("true");
+        const QString extraArgs = m_instance->launchArgs().trimmed();
+        if (!extraArgs.isEmpty())
+            args << QProcess::splitCommand(extraArgs);
+    }
+
+    QProcess proc;
+    proc.setProgram(wineExe);
+    proc.setArguments(args);
+    proc.setWorkingDirectory(workingDir);
     proc.setProcessEnvironment(env);
 
     qint64 pid = 0;

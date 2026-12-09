@@ -808,7 +808,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         m_instanceSearchEdit->setPlaceholderText(tr("Search instances..."));
         m_instanceSearchEdit->setClearButtonEnabled(true);
         m_instanceSearchEdit->setMinimumWidth(155);
-        m_instanceSearchEdit->setMinimumWidth(180);
         m_instanceSearchEdit->setMaximumWidth(260);
         connect(m_instanceSearchEdit, &QLineEdit::textChanged, this, [this](const QString& text) {
             if (proxymodel)

@@ -28,7 +28,7 @@ void ThemeManager::setTitlebarColorOnMac(WId windowId, QColor color)
 
     NSView* view = (NSView*)windowId;
     NSWindow* window = [view window];
-    if ((window.styleMask & NSWindowStyleMaskTitled) == 0) {
+    if (!window || (window.styleMask & NSWindowStyleMaskTitled) == 0) {
         return;
     }
     window.titlebarAppearsTransparent = YES;

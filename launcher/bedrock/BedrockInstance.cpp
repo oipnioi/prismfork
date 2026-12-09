@@ -264,6 +264,12 @@ QString BedrockInstance::comMojangPath() const
         if (!localAppData.isEmpty())
             return QDir(localAppData).filePath(QStringLiteral("Packages/%1/LocalState/games/com.mojang").arg(m_packageFamilyName));
     }
+#elif defined(Q_OS_MACOS)
+    const QString appSupport = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    const QString metalSharpPrefix = QDir(appSupport).filePath(QStringLiteral("LeviLauncher/Runtimes/MetalSharp/prefix"));
+    const QString winePrefix = QDir(metalSharpPrefix).exists() ? metalSharpPrefix : QDir(QDir::homePath()).filePath(QStringLiteral(".wine"));
+    const QString userName = qEnvironmentVariable("USER", QStringLiteral("crossover"));
+    return QDir(winePrefix).filePath(QStringLiteral("drive_c/users/%1/AppData/Roaming/Minecraft Bedrock/Users/Shared/games/com.mojang").arg(userName));
 #endif
     return isolated;
 }

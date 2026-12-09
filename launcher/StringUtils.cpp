@@ -159,6 +159,15 @@ QString StringUtils::truncateUrlHumanFriendly(QUrl& url, int max_len, bool hard_
     return url_compact;
 }
 
+bool StringUtils::platformUsesSIUnits()
+{
+#ifdef Q_OS_APPLE
+    return true;
+#else
+    return false;
+#endif
+}
+
 static const QStringList s_units_si{ "KB", "MB", "GB", "TB" };
 static const QStringList s_units_kibi{ "KiB", "MiB", "GiB", "TiB" };
 

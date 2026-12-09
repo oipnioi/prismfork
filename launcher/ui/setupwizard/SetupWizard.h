@@ -31,6 +31,7 @@ class SetupWizard : public QWizard {
     virtual ~SetupWizard();
 
     void changeEvent(QEvent* event) override;
+    void showEvent(QShowEvent* event) override;
     BaseWizardPage* getBasePage(int id);
     BaseWizardPage* getCurrentBasePage();
 
@@ -39,4 +40,5 @@ class SetupWizard : public QWizard {
 
    private: /* methods */
     void retranslate();
+    bool m_titlebarStyled = false;
 };
