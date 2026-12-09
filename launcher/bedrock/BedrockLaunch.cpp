@@ -207,7 +207,7 @@ void BedrockLaunch::failWithLog(const QString& reason)
     emitFailed(reason);
 }
 
-bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString& workingDir, qint64* pidOut, QString* errorOut, const BedrockInstance* instance)
+bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString& workingDir, qint64* pidOut, QString* errorOut, BedrockInstance* instance)
 {
 #ifdef Q_OS_MACOS
     if (exePath.trimmed().isEmpty() || !QFileInfo::exists(exePath)) {
