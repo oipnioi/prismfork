@@ -84,8 +84,15 @@
             <string>Curseforge</string>
             <key>CFBundleURLSchemes</key>
             <array>
-            <string>curseforge</string>
-            <string>modrinth</string>
+                <string>curseforge</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>Modrinth</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>modrinth</string>
             </array>
         </dict>
         <dict>

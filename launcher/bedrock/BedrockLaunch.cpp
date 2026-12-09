@@ -59,7 +59,13 @@ QString findMacOsWineRuntime(QString* prefixOut)
                 const QString candidate = QDir(app.filePath()).filePath(rel);
                 if (isExec(candidate)) {
                     if (app.filePath().contains(QLatin1String("MetalSharp")) && prefixOut) {
-                        *prefixOut = QDir(app.absolutePath()).filePath(QStringLiteral("prefix"));
+                        const QString siblingPrefix = QDir(app.absolutePath()).filePath(QStringLiteral("prefix"));
+                        const QString defaultMetalSharpPrefix = QDir(appSupport).filePath(QStringLiteral("LeviLauncher/Runtimes/MetalSharp/prefix"));
+                        if (QDir(siblingPrefix).exists() && QFileInfo(siblingPrefix).isWritable()) {
+                            *prefixOut = siblingPrefix;
+                        } else {
+                            *prefixOut = defaultMetalSharpPrefix;
+                        }
                     } else if (rel.contains(QLatin1String("CrossOver")) && prefixOut) {
                         const QDir bottlesDir(QDir(home).filePath(QStringLiteral("Library/Application Support/CrossOver/Bottles")));
                         const QFileInfoList bottles = bottlesDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
@@ -244,14 +250,19 @@ bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString
     const QString regMarker = QDir(winePrefix).filePath(QStringLiteral(".prismfork_winrt_reg_v1"));
     if (!QFileInfo::exists(regMarker)) {
         const QString tmpReg = QDir(winePrefix).filePath(QStringLiteral("winrt.reg"));
+        bool regImported = false;
         if (QFile::copy(QStringLiteral(":/bedrock/compat/winrt.reg"), tmpReg) || QFileInfo::exists(tmpReg)) {
             QProcess regProc;
+            regProc.setWorkingDirectory(winePrefix);
             regProc.setProcessEnvironment(env);
-            regProc.start(wineExe, { QStringLiteral("reg.exe"), QStringLiteral("import"), tmpReg });
-            regProc.waitForFinished(15000);
+            regProc.start(wineExe, { QStringLiteral("reg.exe"), QStringLiteral("import"), QStringLiteral("winrt.reg") });
+            if (regProc.waitForFinished(15000)) {
+                regImported = (regProc.exitStatus() == QProcess::NormalExit && regProc.exitCode() == 0);
+            }
             QFile::remove(tmpReg);
         }
         QProcess svcProc;
+        svcProc.setWorkingDirectory(winePrefix);
         svcProc.setProcessEnvironment(env);
         svcProc.start(wineExe,
                       { QStringLiteral("reg.exe"), QStringLiteral("add"),
@@ -259,9 +270,11 @@ bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString
                         QStringLiteral("/v"), QStringLiteral("Start"), QStringLiteral("/t"), QStringLiteral("REG_DWORD"),
                         QStringLiteral("/d"), QStringLiteral("4"), QStringLiteral("/f") });
         svcProc.waitForFinished(10000);
-        QFile markerFile(regMarker);
-        if (markerFile.open(QIODevice::WriteOnly))
-            markerFile.write("1");
+        if (regImported) {
+            QFile markerFile(regMarker);
+            if (markerFile.open(QIODevice::WriteOnly))
+                markerFile.write("1");
+        }
     }
 
     QStringList args{ exePath };
