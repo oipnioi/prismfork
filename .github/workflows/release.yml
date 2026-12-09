@@ -45,11 +45,8 @@ jobs:
         run: |
           mv ${{ github.workspace }}/PrismFork-source PrismFork-${{ env.VERSION }}
           mv PrismFork-Linux-Qt6-Portable*/PrismFork-portable.tar.gz PrismFork-Linux-Qt6-Portable-${{ env.VERSION }}.tar.gz
-          mv PrismFork-Linux-aarch64-Qt6-Portable*/PrismFork-portable.tar.gz PrismFork-Linux-aarch64-Qt6-Portable-${{ env.VERSION }}.tar.gz
           mv PrismFork-*.AppImage/PrismFork-*-x86_64.AppImage PrismFork-Linux-x86_64.AppImage
           mv PrismFork-*.AppImage.zsync/PrismFork-*-x86_64.AppImage.zsync PrismFork-Linux-x86_64.AppImage.zsync
-          mv PrismFork-*.AppImage/PrismFork-*-aarch64.AppImage PrismFork-Linux-aarch64.AppImage
-          mv PrismFork-*.AppImage.zsync/PrismFork-*-aarch64.AppImage.zsync PrismFork-Linux-aarch64.AppImage.zsync
           mv PrismFork-macOS*/PrismFork.zip PrismFork-macOS-${{ env.VERSION }}.zip
           mv PrismFork-macOS*/PrismFork.dmg PrismFork-macOS-${{ env.VERSION }}.dmg
 
@@ -58,23 +55,10 @@ jobs:
           for d in PrismFork-Windows-MSVC*; do
             cd "${d}" || continue
             LEGACY="$(echo -n ${d} | grep -o Legacy || true)"
-            ARM64="$(echo -n ${d} | grep -o arm64 || true)"
             INST="$(echo -n ${d} | grep -o Setup || true)"
             PORT="$(echo -n ${d} | grep -o Portable || true)"
             NAME="PrismFork-Windows-MSVC"
             test -z "${LEGACY}" || NAME="${NAME}-Legacy"
-            test -z "${ARM64}" || NAME="${NAME}-arm64"
-            test -z "${PORT}" || NAME="${NAME}-Portable"
-            test -z "${INST}" || mv PrismFork-*.exe ../${NAME}-Setup-${{ env.VERSION }}.exe
-            test -n "${INST}" || zip -r -9 "../${NAME}-${{ env.VERSION }}.zip" *
-            cd ..
-          done
-
-          for d in PrismFork-Windows-MinGW-w64*; do
-            cd "${d}" || continue
-            INST="$(echo -n ${d} | grep -o Setup || true)"
-            PORT="$(echo -n ${d} | grep -o Portable || true)"
-            NAME="PrismFork-Windows-MinGW-w64"
             test -z "${PORT}" || NAME="${NAME}-Portable"
             test -z "${INST}" || mv PrismFork-*.exe ../${NAME}-Setup-${{ env.VERSION }}.exe
             test -n "${INST}" || zip -r -9 "../${NAME}-${{ env.VERSION }}.zip" *
@@ -94,16 +78,7 @@ jobs:
           files: |
             PrismFork-Linux-x86_64.AppImage
             PrismFork-Linux-x86_64.AppImage.zsync
-            PrismFork-Linux-aarch64.AppImage
-            PrismFork-Linux-aarch64.AppImage.zsync
             PrismFork-Linux-Qt6-Portable-${{ env.VERSION }}.tar.gz
-            PrismFork-Linux-aarch64-Qt6-Portable-${{ env.VERSION }}.tar.gz
-            PrismFork-Windows-MinGW-w64-${{ env.VERSION }}.zip
-            PrismFork-Windows-MinGW-w64-Portable-${{ env.VERSION }}.zip
-            PrismFork-Windows-MinGW-w64-Setup-${{ env.VERSION }}.exe
-            PrismFork-Windows-MSVC-arm64-${{ env.VERSION }}.zip
-            PrismFork-Windows-MSVC-arm64-Portable-${{ env.VERSION }}.zip
-            PrismFork-Windows-MSVC-arm64-Setup-${{ env.VERSION }}.exe
             PrismFork-Windows-MSVC-${{ env.VERSION }}.zip
             PrismFork-Windows-MSVC-Portable-${{ env.VERSION }}.zip
             PrismFork-Windows-MSVC-Setup-${{ env.VERSION }}.exe

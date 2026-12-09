@@ -6,6 +6,8 @@ concurrency:
 
 on:
   push:
+    tags-ignore:
+      - "*"
   merge_group:
     types: [checks_requested]
   pull_request:
