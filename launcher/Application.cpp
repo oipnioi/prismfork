@@ -1290,11 +1290,7 @@ bool Application::createSetupWizard()
 
 bool Application::updaterEnabled()
 {
-#if defined(Q_OS_MACOS)
-    return BuildConfig.UPDATER_ENABLED && !BuildConfig.MACOSX_SPARKLE_UPDATE_FEED_URL.isEmpty();
-#else
     return BuildConfig.UPDATER_ENABLED && !BuildConfig.UPDATER_GITHUB_REPO.isEmpty();
-#endif
 }
 
 QString Application::updaterBinaryName()
@@ -1876,7 +1872,7 @@ QString Application::getJarPath(QString jarFile)
 #if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD) || defined(Q_OS_OPENBSD)
         FS::PathCombine(m_rootPath, "share", BuildConfig.LAUNCHER_NAME),
 #elif defined(Q_OS_MACOS)
-        FS::PathCombine(applicationDirPath(), "..", "..", "..", "..", "jars"),
+        FS::PathCombine(applicationDirPath(), "../../../..", "jars"),
 #endif
         FS::PathCombine(m_rootPath, "jars"), FS::PathCombine(applicationDirPath(), "jars"),
         FS::PathCombine(applicationDirPath(), "..", "jars")  // from inside build dir, for debuging
