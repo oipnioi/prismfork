@@ -13,6 +13,8 @@
 
 class BedrockLaunchTask;
 
+class BedrockInstance;
+
 class BedrockLaunch : public LaunchStep {
     Q_OBJECT
 

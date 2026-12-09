@@ -577,7 +577,7 @@ void BedrockLaunch::executeTask()
         qint64 pid = 0;
         QString error;
         const bool ok = m_directLauncher ? m_directLauncher(exePath, installLoc, &pid, &error)
-                                         : launchExecutableDirect(exePath, installLoc, &pid, &error, m_instance);
+                                         : launchExecutableDirect(exePath, installLoc, &pid, &error, instance);
         finishActivation(ok, pid, error, installLoc);
         return;
     }
