@@ -80,8 +80,11 @@ class ThemeManager {
     void initializeIcons();
     void initializeWidgets();
 
+public:
     // On non-Mac systems, this is a no-op.
     void setTitlebarColorOnMac(WId windowId, QColor color);
+
+private:
     // This also will set the titlebar color of newly opened windows after this method is called.
     // On non-Mac systems, this is a no-op.
     void setTitlebarColorOfAllWindowsOnMac(QColor color);
