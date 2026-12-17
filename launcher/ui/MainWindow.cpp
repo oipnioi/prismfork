@@ -43,6 +43,8 @@
 #include "FileSystem.h"
 
 #include "MainWindow.h"
+
+#include <QComboBox>
 #include "ui_MainWindow.h"
 
 #include <QDir>
