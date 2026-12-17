@@ -213,8 +213,8 @@ void ResourceUpdateDialog::checkCandidates()
         if (modModel != nullptr && m_instance) {
             const QString rbDir = QDir(m_instance->instanceRoot()).filePath(QStringLiteral(".pf_rollback"));
             QDir().mkpath(rbDir);
-            const QString rbZip = QDir(rbDir).filePath(QStringLiteral("mods_%1.zip").arg(QDateTime::currentSecsSinceEpoch()));
-            MMCZip::compressDir(rbZip, modModel->dir().absolutePath());
+            const QString rbSnap = QDir(rbDir).filePath(QStringLiteral("mods_%1").arg(QDateTime::currentSecsSinceEpoch()));
+            FS::copy(modModel->dir().absolutePath(), rbSnap)();
         }
 
         if (modModel != nullptr) {

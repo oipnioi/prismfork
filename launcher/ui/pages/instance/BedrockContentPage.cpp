@@ -15,6 +15,7 @@
 #include <QVBoxLayout>
 
 #include "DesktopServices.h"
+#include "FileSystem.h"
 #include "MMCZip.h"
 #include "bedrock/BedrockInstance.h"
 
@@ -74,7 +75,8 @@ BedrockContentPage::BedrockContentPage(BedrockInstance* instance, QWidget* paren
         const QString dst = QFileDialog::getSaveFileName(this, tr("Backup Bedrock Content"), name + QStringLiteral(".zip"),
                                                          tr("Zip Archives (*.zip)"));
         if (!dst.isEmpty()) {
-            MMCZip::compressDir(dst, src);
+            QDir().mkpath(dst);
+            FS::copy(src, dst)();
         }
     });
 

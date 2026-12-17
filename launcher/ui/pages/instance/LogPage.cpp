@@ -191,7 +191,7 @@ LogPage::LogPage(BaseInstance* instance, QWidget* parent) : QWidget(parent), ui(
             const QByteArray raw = m_model->toPlainText().toUtf8();
             PfByteBuffer buf{};
             if (pf_diagnose_crash(reinterpret_cast<const uint8_t*>(raw.constData()), static_cast<size_t>(raw.size()), &buf)) {
-                const QString res = QString::fromUtf8(reinterpret_cast<const char*>(buf.data), static_cast<int>(buf.len));
+                const QString res = QString::fromUtf8(reinterpret_cast<const char*>(buf.ptr), static_cast<int>(buf.len));
                 pf_free_buffer(buf);
                 if (res.isEmpty()) {
                     diagLabel->setText(tr("No known crash pattern detected."));
@@ -208,7 +208,7 @@ LogPage::LogPage(BaseInstance* instance, QWidget* parent) : QWidget(parent), ui(
             const QByteArray raw = m_model->toPlainText().toUtf8();
             PfByteBuffer buf{};
             if (pf_anonymize_log(reinterpret_cast<const uint8_t*>(raw.constData()), static_cast<size_t>(raw.size()), &buf)) {
-                const QString masked = QString::fromUtf8(reinterpret_cast<const char*>(buf.data), static_cast<int>(buf.len));
+                const QString masked = QString::fromUtf8(reinterpret_cast<const char*>(buf.ptr), static_cast<int>(buf.len));
                 pf_free_buffer(buf);
                 QApplication::clipboard()->setText(masked);
                 diagLabel->setText(tr("Masked log copied to clipboard."));

@@ -130,21 +130,21 @@ ModFolderPage::ModFolderPage(BaseInstance* inst, ModFolderModel* model, QWidget*
     auto* rollbackAct = new QAction(tr("Rollback Last Update"), this);
     auto updateRollbackEnabled = [this, rollbackAct]() {
         const QDir rbDir(QDir(m_instance->instanceRoot()).filePath(QStringLiteral(".pf_rollback")));
-        rollbackAct->setEnabled(rbDir.exists() && !rbDir.entryList({ QStringLiteral("*.zip") }, QDir::Files).isEmpty());
+        rollbackAct->setEnabled(rbDir.exists() && !rbDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
     };
     updateRollbackEnabled();
     connect(rollbackAct, &QAction::triggered, this, [this, updateRollbackEnabled]() {
         const QDir rbDir(QDir(m_instance->instanceRoot()).filePath(QStringLiteral(".pf_rollback")));
-        const QFileInfoList zips = rbDir.entryInfoList({ QStringLiteral("*.zip") }, QDir::Files, QDir::Time);
-        if (zips.isEmpty())
+        const QFileInfoList snaps = rbDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time);
+        if (snaps.isEmpty())
             return;
-        const QString latestZip = zips.first().absoluteFilePath();
+        const QString latestSnap = snaps.first().absoluteFilePath();
         if (QMessageBox::question(this, tr("Rollback Last Update"),
-                                  tr("Restore mods from snapshot '%1'?").arg(zips.first().fileName()))
+                                  tr("Restore mods from snapshot '%1'?").arg(snaps.first().fileName()))
             != QMessageBox::Yes) {
             return;
         }
-        MMCZip::extractDir(latestZip, m_model->dir().absolutePath());
+        FS::copy(latestSnap, m_model->dir().absolutePath()).overwrite(true)();
         m_model->update();
         updateRollbackEnabled();
     });
