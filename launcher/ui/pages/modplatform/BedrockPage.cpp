@@ -91,7 +91,7 @@ BedrockPage::BedrockPage(NewInstanceDialog* dialog, QWidget* parent)
         connect(rtBtn, &QPushButton::clicked, this, [this, rtBtn, rtLabel, updateRtStatus]() {
             rtBtn->setEnabled(false);
             rtLabel->setText(tr("Installing Linux Bedrock Runtime..."));
-            auto task = LinuxBedrockRuntime::createSetupTask(APPLICATION->network().get(), APPLICATION->dataRoot());
+            auto task = LinuxBedrockRuntime::createSetupTask(APPLICATION->network(), APPLICATION->dataRoot());
             connect(task.get(), &Task::finished, this, [rtBtn, updateRtStatus]() {
                 rtBtn->setEnabled(true);
                 updateRtStatus();

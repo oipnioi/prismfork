@@ -132,7 +132,7 @@ BedrockSettingsPage::BedrockSettingsPage(BedrockInstance* instance, QWidget* par
         connect(rtBtn, &QPushButton::clicked, this, [this, rtBtn, rtStatus, updateRt]() {
             rtBtn->setEnabled(false);
             rtStatus->setText(tr("Status: Installing..."));
-            auto task = LinuxBedrockRuntime::createSetupTask(APPLICATION->network().get(), APPLICATION->dataRoot());
+            auto task = LinuxBedrockRuntime::createSetupTask(APPLICATION->network(), APPLICATION->dataRoot());
             connect(task.get(), &Task::finished, this, [rtBtn, updateRt]() {
                 rtBtn->setEnabled(true);
                 updateRt();

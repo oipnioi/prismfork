@@ -65,6 +65,7 @@ class LabeledToolButton;
 class QFrame;
 class QLineEdit;
 class QStackedWidget;
+class QComboBox;
 class QTabBar;
 class QVBoxLayout;
 class PageContainer;
