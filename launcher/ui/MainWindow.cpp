@@ -1251,7 +1251,8 @@ void MainWindow::updateHeroCard()
                         if (!ok || addr.isEmpty())
                             return;
                         m_selectedInstance->settings()->set("QuickJoinServer", addr);
-                        APPLICATION->launch(m_selectedInstance, LaunchMode::Normal, MinecraftTarget::parse(addr, false));
+                        APPLICATION->launch(m_selectedInstance, LaunchMode::Normal,
+                                            std::make_shared<MinecraftTarget>(MinecraftTarget::parse(addr, false)));
                     });
 
                     auto* accMenu = menu->addMenu(tr("Default Account"));
