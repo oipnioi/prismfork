@@ -9,6 +9,7 @@
 
 #include "Application.h"
 #include "DesktopServices.h"
+#include "InstanceList.h"
 #include "bedrock/BedrockLaunchTask.h"
 #include "settings/SettingsObject.h"
 
@@ -315,7 +316,7 @@ void BedrockInstance::populateLaunchMenu(QMenu* menu)
     QObject::connect(cleanAct, &QAction::triggered, menu, [this]() {
         const bool prevAuto = injectorAutoEnable();
         setInjectorAutoEnable(false);
-        APPLICATION->launch(shared_from_this());
+        APPLICATION->launch(APPLICATION->instances()->getInstanceById(id()));
         setInjectorAutoEnable(prevAuto);
     });
 
@@ -323,7 +324,7 @@ void BedrockInstance::populateLaunchMenu(QMenu* menu)
     QObject::connect(editorAct, &QAction::triggered, menu, [this]() {
         const bool prevEditor = enableEditorMode();
         setEnableEditorMode(true);
-        APPLICATION->launch(shared_from_this());
+        APPLICATION->launch(APPLICATION->instances()->getInstanceById(id()));
         setEnableEditorMode(prevEditor);
     });
 
