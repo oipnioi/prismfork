@@ -38,6 +38,13 @@
 #include "LogPage.h"
 #include "ui_LogPage.h"
 
+#include <QClipboard>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPushButton>
+#include "prismfork_rust.h"
+
 #include "Application.h"
 
 #include <QIdentityProxyModel>
@@ -163,6 +170,56 @@ LogPage::LogPage(BaseInstance* instance, QWidget* parent) : QWidget(parent), ui(
     connect(ui->searchBar, &QLineEdit::returnPressed, this, &LogPage::on_findButton_clicked);
     auto findPreviousShortcut = new QShortcut(QKeySequence(QKeySequence::FindPrevious), this);
     connect(findPreviousShortcut, &QShortcut::activated, this, &LogPage::findPreviousActivated);
+
+    if (auto* boxLayout = qobject_cast<QBoxLayout*>(layout())) {
+        auto* diagFrame = new QFrame(this);
+        diagFrame->setObjectName(QStringLiteral("pfDiagBanner"));
+        diagFrame->setStyleSheet(QStringLiteral(
+            "QFrame#pfDiagBanner { background-color: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 8px; padding: 4px 8px; }"));
+        auto* diagLayout = new QHBoxLayout(diagFrame);
+        diagLayout->setContentsMargins(6, 4, 6, 4);
+        diagLayout->setSpacing(8);
+
+        auto* diagLabel = new QLabel(tr("Log Tools:"), diagFrame);
+        diagLabel->setWordWrap(true);
+        auto* diagnoseBtn = new QPushButton(tr("Diagnose"), diagFrame);
+        auto* copyMaskedBtn = new QPushButton(tr("Copy Masked Log"), diagFrame);
+
+        connect(diagnoseBtn, &QPushButton::clicked, this, [this, diagLabel]() {
+            if (!m_model)
+                return;
+            const QByteArray raw = m_model->toPlainText().toUtf8();
+            PfByteBuffer buf{};
+            if (pf_diagnose_crash(reinterpret_cast<const uint8_t*>(raw.constData()), static_cast<size_t>(raw.size()), &buf)) {
+                const QString res = QString::fromUtf8(reinterpret_cast<const char*>(buf.data), static_cast<int>(buf.len));
+                pf_free_buffer(buf);
+                if (res.isEmpty()) {
+                    diagLabel->setText(tr("No known crash pattern detected."));
+                } else {
+                    const int sep = res.indexOf(QLatin1Char('|'));
+                    diagLabel->setText(sep >= 0 ? res.mid(sep + 1) : res);
+                }
+            }
+        });
+
+        connect(copyMaskedBtn, &QPushButton::clicked, this, [this, diagLabel]() {
+            if (!m_model)
+                return;
+            const QByteArray raw = m_model->toPlainText().toUtf8();
+            PfByteBuffer buf{};
+            if (pf_anonymize_log(reinterpret_cast<const uint8_t*>(raw.constData()), static_cast<size_t>(raw.size()), &buf)) {
+                const QString masked = QString::fromUtf8(reinterpret_cast<const char*>(buf.data), static_cast<int>(buf.len));
+                pf_free_buffer(buf);
+                QApplication::clipboard()->setText(masked);
+                diagLabel->setText(tr("Masked log copied to clipboard."));
+            }
+        });
+
+        diagLayout->addWidget(diagLabel, 1);
+        diagLayout->addWidget(diagnoseBtn);
+        diagLayout->addWidget(copyMaskedBtn);
+        boxLayout->insertWidget(0, diagFrame);
+    }
 }
 
 LogPage::~LogPage()

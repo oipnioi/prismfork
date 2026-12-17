@@ -33,6 +33,7 @@ bool pf_bedrock_query_aumid_by_family(const uint8_t* family, size_t len, PfByteB
 bool pf_updater_parse_github_release(const uint8_t* json, size_t len, const uint8_t* current_version, size_t current_len, PfByteBuffer* out);
 
 bool pf_anonymize_log(const uint8_t* input, size_t len, PfByteBuffer* out);
+bool pf_diagnose_crash(const uint8_t* input, size_t len, PfByteBuffer* out);
 
 #ifdef __cplusplus
 }

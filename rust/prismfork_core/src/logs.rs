@@ -115,6 +115,42 @@ pub unsafe extern "C" fn pf_anonymize_log(input: *const u8, len: usize, out: *mu
     true
 }
 
+pub fn diagnose_crash(input: &str) -> &'static str {
+    let lower = input.to_ascii_lowercase();
+    if lower.contains("unsupportedclassversionerror") || lower.contains("class file version") {
+        "java_mismatch|Java version mismatch (UnsupportedClassVersionError). Switch Java version in Settings -> Java."
+    } else if lower.contains("java.lang.outofmemoryerror") || lower.contains("outofmemoryerror") {
+        "oom|Out of Memory (OutOfMemoryError). Increase Maximum Memory (Xmx) in Settings -> Java."
+    } else if lower.contains("missing or unsupported mandatory dependencies") || lower.contains("modloadingexception") || lower.contains("requires mod") {
+        "missing_dep|Missing Mod Dependency detected. Install the required dependency mod listed in the log."
+    } else if lower.contains("xgameruntime.dll") || lower.contains("mcwinrt.dll") || lower.contains("xcurl.dll") || lower.contains("libhttpclient.gdk.dll") {
+        "wine_dll|Missing Wine/MetalSharp/GDK DLL. Re-run Bedrock Runtime Setup or check your Wine prefix."
+    } else if lower.contains("-805306369") || lower.contains("0xcfffffff") {
+        "exit_alloc|Process exited with -805306369 (hung/force-closed or GPU/native crash). Check drivers or lower render distance."
+    } else {
+        ""
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn pf_diagnose_crash(input: *const u8, len: usize, out: *mut PfByteBuffer) -> bool {
+    if out.is_null() {
+        return false;
+    }
+    let slice = if input.is_null() || len == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(input, len) }
+    };
+    let text = String::from_utf8_lossy(slice);
+    let diag = diagnose_crash(&text);
+    let bytes = diag.as_bytes().to_vec();
+    unsafe {
+        *out = PfByteBuffer::from_vec(bytes);
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

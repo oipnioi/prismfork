@@ -210,6 +210,12 @@ void ResourceUpdateDialog::checkCandidates()
 
     if (m_includeDeps && !APPLICATION->settings()->get("ModDependenciesDisabled").toBool()) {  // dependencies
         auto* modModel = dynamic_cast<ModFolderModel*>(m_resourceModel);
+        if (modModel != nullptr && m_instance) {
+            const QString rbDir = QDir(m_instance->instanceRoot()).filePath(QStringLiteral(".pf_rollback"));
+            QDir().mkpath(rbDir);
+            const QString rbZip = QDir(rbDir).filePath(QStringLiteral("mods_%1.zip").arg(QDateTime::currentSecsSinceEpoch()));
+            MMCZip::compressDir(rbZip, modModel->dir().absolutePath());
+        }
 
         if (modModel != nullptr) {
             auto depTask = makeShared<GetModDependenciesTask>(m_instance, modModel, selectedVers);

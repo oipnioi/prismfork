@@ -36,6 +36,7 @@
  *      limitations under the License.
  */
 
+#include "MMCZip.h"
 #include "ModFolderPage.h"
 #include "minecraft/mod/Resource.h"
 #include "ui/dialogs/ExportToModListDialog.h"
@@ -125,6 +126,29 @@ ModFolderPage::ModFolderPage(BaseInstance* inst, ModFolderModel* model, QWidget*
     ui->actionsToolbar->insertActionAfter(ui->actionViewFolder, ui->actionViewConfigs);
     ui->actionsToolbar->insertActionAfter(ui->actionChangeVersion, ui->actionLockUpdates);
     ui->actionsToolbar->insertActionAfter(ui->actionLockUpdates, ui->actionUnlockUpdates);
+
+    auto* rollbackAct = new QAction(tr("Rollback Last Update"), this);
+    auto updateRollbackEnabled = [this, rollbackAct]() {
+        const QDir rbDir(QDir(m_instance->instanceRoot()).filePath(QStringLiteral(".pf_rollback")));
+        rollbackAct->setEnabled(rbDir.exists() && !rbDir.entryList({ QStringLiteral("*.zip") }, QDir::Files).isEmpty());
+    };
+    updateRollbackEnabled();
+    connect(rollbackAct, &QAction::triggered, this, [this, updateRollbackEnabled]() {
+        const QDir rbDir(QDir(m_instance->instanceRoot()).filePath(QStringLiteral(".pf_rollback")));
+        const QFileInfoList zips = rbDir.entryInfoList({ QStringLiteral("*.zip") }, QDir::Files, QDir::Time);
+        if (zips.isEmpty())
+            return;
+        const QString latestZip = zips.first().absoluteFilePath();
+        if (QMessageBox::question(this, tr("Rollback Last Update"),
+                                  tr("Restore mods from snapshot '%1'?").arg(zips.first().fileName()))
+            != QMessageBox::Yes) {
+            return;
+        }
+        MMCZip::extractDir(latestZip, m_model->dir().absolutePath());
+        m_model->update();
+        updateRollbackEnabled();
+    });
+    ui->actionsToolbar->insertActionAfter(ui->actionUnlockUpdates, rollbackAct);
 }
 
 bool ModFolderPage::shouldDisplay() const

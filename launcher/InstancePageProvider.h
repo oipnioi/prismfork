@@ -5,6 +5,7 @@
 #include "minecraft/MinecraftInstance.h"
 #include "ui/pages/BasePage.h"
 #include "ui/pages/BasePageProvider.h"
+#include "ui/pages/instance/BedrockContentPage.h"
 #include "ui/pages/instance/BedrockSettingsPage.h"
 #include "ui/pages/instance/InstanceSettingsPage.h"
 #include "ui/pages/instance/LogPage.h"
@@ -32,6 +33,7 @@ class InstancePageProvider : protected QObject, public BasePageProvider {
         values.append(new LogPage(inst));
         if (auto* bedrock = dynamic_cast<BedrockInstance*>(inst)) {
             values.append(new BedrockSettingsPage(bedrock));
+            values.append(new BedrockContentPage(bedrock));
             values.append(new NotesPage(bedrock));
             values.append(new OtherLogsPage("logs", tr("Other Logs"), "Other-Logs", inst));
             return values;
