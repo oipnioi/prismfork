@@ -36,6 +36,7 @@
  *      limitations under the License.
  */
 
+#include "FileSystem.h"
 #include "MMCZip.h"
 #include "ModFolderPage.h"
 #include "minecraft/mod/Resource.h"
