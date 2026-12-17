@@ -45,6 +45,7 @@
 #include "MainWindow.h"
 
 #include <QComboBox>
+#include <QProgressBar>
 #include "ui_MainWindow.h"
 
 #include <QDir>
@@ -711,7 +712,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         m_heroCard = new QFrame(viewContainer);
         m_heroCard->setObjectName(QStringLiteral("pfHeroCard"));
         m_heroCard->setFrameShape(QFrame::NoFrame);
-        auto* heroLayout = new QHBoxLayout(m_heroCard);
+        auto* heroOuterLayout = new QVBoxLayout(m_heroCard);
+        heroOuterLayout->setContentsMargins(0, 0, 0, 0);
+        heroOuterLayout->setSpacing(0);
+        auto* heroLayout = new QHBoxLayout();
+        heroOuterLayout->addLayout(heroLayout);
         heroLayout->setContentsMargins(20, 18, 20, 18);
         heroLayout->setSpacing(16);
 
@@ -791,6 +796,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         heroActionRow->addWidget(m_heroFixBtn);
 
         heroLayout->addLayout(heroActionRow);
+
+        m_heroProgressBar = new QProgressBar(m_heroCard);
+        m_heroProgressBar->setTextVisible(false);
+        m_heroProgressBar->setFixedHeight(4);
+        m_heroProgressBar->setRange(0, 100);
+        m_heroProgressBar->setVisible(false);
+        m_heroProgressBar->setStyleSheet(QStringLiteral(
+            "QProgressBar { background: transparent; border: none; border-bottom-left-radius: 16px; border-bottom-right-radius: 16px; }"
+            "QProgressBar::chunk { background-color: #10B981; }"));
+        heroOuterLayout->addWidget(m_heroProgressBar);
 
         auto* filterRow = new QHBoxLayout();
         filterRow->setContentsMargins(0, 0, 0, 0);
@@ -1183,6 +1198,15 @@ void MainWindow::updateHeroCard()
             m_heroMenuBtn->setEnabled(false);
             m_heroMenuBtn->setMenu(nullptr);
         }
+        if (m_heroProgressBar) {
+            if (auto launchTask = m_selectedInstance->getLaunchTask(); launchTask && launchTask->isRunning()) {
+                m_heroProgressBar->setVisible(true);
+                m_heroProgressBar->setRange(0, qMax(1, static_cast<int>(launchTask->getTotalProgress())));
+                m_heroProgressBar->setValue(static_cast<int>(launchTask->getProgress()));
+            } else {
+                m_heroProgressBar->setVisible(false);
+            }
+        }
         if (m_rightIconBtn)
             m_rightIconBtn->setIcon(fallbackIcon);
         if (m_rightInstName)
@@ -1271,6 +1295,15 @@ void MainWindow::updateHeroCard()
                 }
                 m_heroMenuBtn->setMenu(menu);
                 m_heroMenuBtn->setEnabled(canLaunch && menu && !menu->isEmpty());
+            }
+        }
+        if (m_heroProgressBar) {
+            if (auto launchTask = m_selectedInstance->getLaunchTask(); launchTask && launchTask->isRunning()) {
+                m_heroProgressBar->setVisible(true);
+                m_heroProgressBar->setRange(0, qMax(1, static_cast<int>(launchTask->getTotalProgress())));
+                m_heroProgressBar->setValue(static_cast<int>(launchTask->getProgress()));
+            } else {
+                m_heroProgressBar->setVisible(false);
             }
         }
         if (m_rightIconBtn)

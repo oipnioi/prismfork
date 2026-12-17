@@ -166,7 +166,8 @@ QString DarkTheme::appStyleSheet()
         "QCheckBox::indicator:disabled { background-color: #121218; border-color: #262632; }\n"
         "QRadioButton::indicator { width: 16px; height: 16px; border: 1px solid #3A3A4A; border-radius: 8px; background-color: #14141A; }\n"
         "QRadioButton::indicator:hover { border-color: #10B981; }\n"
-        "QRadioButton::indicator:checked { background-color: #10B981; border: 3px solid #14141A; }\n");
+        "QRadioButton::indicator:checked { background-color: #10B981; border: 3px solid #14141A; }\n"
+        "QToolButton:focus, QWidget#pfNavRail QToolButton:focus, QTabBar#pfEditionTabs::tab:focus { border: 1px solid #34D399; outline: none; }\n");
 }
 
 QString DarkTheme::tooltip()

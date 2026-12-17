@@ -34,6 +34,7 @@
  */
 
 #include "InstanceView.h"
+#include "InstanceProxyModel.h"
 
 #include <QAccessible>
 #include <QApplication>
@@ -491,6 +492,18 @@ void InstanceView::paintEvent([[maybe_unused]] QPaintEvent* event)
         foreground.setAlpha(220);
         painter.setFont(font);
         auto fontMetrics = painter.fontMetrics();
+        QString emptyString = m_emptyString;
+        if (auto* proxy = qobject_cast<InstanceProxyModel*>(model())) {
+            if (proxy->sourceModel() && proxy->sourceModel()->rowCount() == 0) {
+                emptyString = tr("No instances yet.\nClick '+ Create / Download' or drag & drop a modpack.");
+            } else if (!proxy->searchFilter().isEmpty()) {
+                emptyString = tr("No instances match \"%1\".\nClear the search box to show all instances.").arg(proxy->searchFilter());
+            } else if (proxy->editionFilter() == InstanceProxyModel::EditionFilter::Java) {
+                emptyString = tr("No Java Edition instances yet.\nClick '+ Create / Download' to create one.");
+            } else if (proxy->editionFilter() == InstanceProxyModel::EditionFilter::Bedrock) {
+                emptyString = tr("No Bedrock Edition instances yet.\nClick '+ Create / Download' to add one.");
+            }
+        }
         auto textRect = fontMetrics.boundingRect(innerBounds, Qt::AlignHCenter | Qt::TextWordWrap, emptyString);
         textRect.moveCenter(bounds.center());
 

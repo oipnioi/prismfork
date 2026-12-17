@@ -124,38 +124,33 @@ void drawProgressOverlay(QPainter* painter, const QStyleOptionViewItem& option, 
 
 void drawBadges(QPainter* painter, const QStyleOptionViewItem& option, BaseInstance* instance, QIcon::Mode mode, QIcon::State state)
 {
-    QList<QString> pixmaps;
+    struct BadgeDot {
+        QColor fill;
+    };
+    QList<BadgeDot> dots;
     if (instance->isRunning()) {
-        pixmaps.append("status-running");
+        dots.append({ QColor(16, 185, 129) });
     } else if (instance->hasCrashed() || instance->hasVersionBroken()) {
-        pixmaps.append("status-bad");
+        dots.append({ QColor(239, 68, 68) });
     }
     if (instance->hasUpdateAvailable()) {
-        pixmaps.append("checkupdate");
+        dots.append({ QColor(245, 158, 11) });
     }
+    if (dots.isEmpty())
+        return;
 
-    static const int itemSide = 24;
-    static const int spacing = 1;
-    const int itemsPerRow = qMax(1, qFloor(double(option.rect.width() + spacing) / double(itemSide + spacing)));
-    const int rows = qCeil((double)pixmaps.size() / (double)itemsPerRow);
-    QListIterator<QString> it(pixmaps);
-    painter->translate(option.rect.topLeft());
-    for (int y = 0; y < rows; ++y) {
-        for (int x = 0; x < itemsPerRow; ++x) {
-            if (!it.hasNext()) {
-                return;
-            }
-            // FIXME: inject this.
-            auto icon = QIcon::fromTheme(it.next());
-            // opt.icon.paint(painter, iconbox, Qt::AlignCenter, mode, state);
-            const QPixmap pixmap;
-            // itemSide
-            QRect badgeRect(option.rect.width() - x * itemSide + qMax(x - 1, 0) * spacing - itemSide,
-                            y * itemSide + qMax(y - 1, 0) * spacing, itemSide, itemSide);
-            icon.paint(painter, badgeRect, Qt::AlignCenter, mode, state);
-        }
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    static const int dotSize = 10;
+    static const int spacing = 4;
+    for (int i = 0; i < dots.size(); ++i) {
+        const int x = option.rect.right() - 10 - i * (dotSize + spacing) - dotSize;
+        const int y = option.rect.top() + 8;
+        painter->setPen(QPen(QColor(11, 11, 15, 180), 1.5));
+        painter->setBrush(dots[i].fill);
+        painter->drawEllipse(QRect(x, y, dotSize, dotSize));
     }
-    painter->translate(-option.rect.topLeft());
+    painter->restore();
 }
 
 void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const

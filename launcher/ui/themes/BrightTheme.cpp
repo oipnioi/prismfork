@@ -163,7 +163,8 @@ QString BrightTheme::appStyleSheet()
         "QCheckBox::indicator:disabled { background-color: #F3F4F6; border-color: #D1D5DB; }\n"
         "QRadioButton::indicator { width: 16px; height: 16px; border: 1px solid #9CA3AF; border-radius: 8px; background-color: #FFFFFF; }\n"
         "QRadioButton::indicator:hover { border-color: #10B981; }\n"
-        "QRadioButton::indicator:checked { background-color: #10B981; border: 3px solid #FFFFFF; }\n");
+        "QRadioButton::indicator:checked { background-color: #10B981; border: 3px solid #FFFFFF; }\n"
+        "QToolButton:focus, QWidget#pfNavRail QToolButton:focus, QTabBar#pfEditionTabs::tab:focus { border: 1px solid #34D399; outline: none; }\n");
 }
 QString BrightTheme::tooltip()
 {

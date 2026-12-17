@@ -66,6 +66,7 @@ class QFrame;
 class QLineEdit;
 class QStackedWidget;
 class QComboBox;
+class QProgressBar;
 class QTabBar;
 class QVBoxLayout;
 class PageContainer;
@@ -273,6 +274,7 @@ class MainWindow : public QMainWindow {
     QToolButton* m_heroLaunchBtn = nullptr;
     QToolButton* m_heroMenuBtn = nullptr;
     QToolButton* m_heroFixBtn = nullptr;
+    QProgressBar* m_heroProgressBar = nullptr;
     QTabBar* m_editionTabs = nullptr;
     QLineEdit* m_instanceSearchEdit = nullptr;
     QComboBox* m_sortModeCombo = nullptr;
