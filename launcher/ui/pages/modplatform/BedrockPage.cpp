@@ -15,6 +15,9 @@
 #include "Application.h"
 #include "Filter.h"
 #include "bedrock/BedrockInstanceCreationTask.h"
+#ifdef Q_OS_LINUX
+#include "bedrock/LinuxBedrockRuntime.h"
+#endif
 #include "ui/dialogs/NewInstanceDialog.h"
 #include "ui/widgets/VersionListView.h"
 #include "ui/widgets/VersionSelectWidget.h"
@@ -73,6 +76,33 @@ BedrockPage::BedrockPage(NewInstanceDialog* dialog, QWidget* parent)
     m_selectionHintLabel = new QLabel(this);
     m_selectionHintLabel->setWordWrap(true);
     rootLayout->addWidget(m_selectionHintLabel);
+
+#ifdef Q_OS_LINUX
+    {
+        auto* rtRow = new QHBoxLayout();
+        auto* rtLabel = new QLabel(this);
+        auto* rtBtn = new QPushButton(tr("Install / Repair Runtime"), this);
+        auto updateRtStatus = [rtLabel]() {
+            const bool ready = !LinuxBedrockRuntime::findProtonDir(APPLICATION->dataRoot()).isEmpty();
+            rtLabel->setText(ready ? tr("Linux Bedrock Runtime (GDK-Proton): Ready")
+                                   : tr("Linux Bedrock Runtime (GDK-Proton): Missing"));
+        };
+        updateRtStatus();
+        connect(rtBtn, &QPushButton::clicked, this, [this, rtBtn, rtLabel, updateRtStatus]() {
+            rtBtn->setEnabled(false);
+            rtLabel->setText(tr("Installing Linux Bedrock Runtime..."));
+            auto task = LinuxBedrockRuntime::createSetupTask(APPLICATION->network().get(), APPLICATION->dataRoot());
+            connect(task.get(), &Task::finished, this, [rtBtn, updateRtStatus]() {
+                rtBtn->setEnabled(true);
+                updateRtStatus();
+            });
+            task->start();
+        });
+        rtRow->addWidget(rtLabel, 1);
+        rtRow->addWidget(rtBtn);
+        rootLayout->addLayout(rtRow);
+    }
+#endif
 
     auto* formLayout = new QFormLayout();
     m_familyCombo = new QComboBox(this);

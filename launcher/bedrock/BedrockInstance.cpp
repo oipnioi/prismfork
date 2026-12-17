@@ -2,9 +2,13 @@
 
 #include "BedrockInstance.h"
 
+#include <QAction>
 #include <QDir>
+#include <QMenu>
 #include <QStandardPaths>
 
+#include "Application.h"
+#include "DesktopServices.h"
 #include "bedrock/BedrockLaunchTask.h"
 #include "settings/SettingsObject.h"
 
@@ -300,4 +304,34 @@ QStringList BedrockInstance::verboseDescription(AuthSessionPtr /*session*/, Mine
     out << QStringLiteral("UWP: ") + (m_isUWP ? QStringLiteral("yes") : QStringLiteral("no"));
     out << QStringLiteral("GDK: ") + (m_isGDK ? QStringLiteral("yes") : QStringLiteral("no"));
     return out;
+}
+
+void BedrockInstance::populateLaunchMenu(QMenu* menu)
+{
+    if (!menu)
+        return;
+
+    auto* cleanAct = menu->addAction(tr("Launch Clean (Skip Auto-Inject)"));
+    QObject::connect(cleanAct, &QAction::triggered, menu, [this]() {
+        const bool prevAuto = injectorAutoEnable();
+        setInjectorAutoEnable(false);
+        APPLICATION->launch(shared_from_this());
+        setInjectorAutoEnable(prevAuto);
+    });
+
+    auto* editorAct = menu->addAction(tr("Launch Editor Mode"));
+    QObject::connect(editorAct, &QAction::triggered, menu, [this]() {
+        const bool prevEditor = enableEditorMode();
+        setEnableEditorMode(true);
+        APPLICATION->launch(shared_from_this());
+        setEnableEditorMode(prevEditor);
+    });
+
+    menu->addSeparator();
+    auto* openDataAct = menu->addAction(tr("Open com.mojang"));
+    QObject::connect(openDataAct, &QAction::triggered, menu, [this]() {
+        const QString path = comMojangPath();
+        QDir().mkpath(path);
+        DesktopServices::openPath(path, true);
+    });
 }

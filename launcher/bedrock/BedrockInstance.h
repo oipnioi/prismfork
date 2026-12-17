@@ -80,7 +80,7 @@ class BedrockInstance : public BaseInstance {
 
     bool canEdit() const override { return true; }
     bool canExport() const override { return false; }
-    void populateLaunchMenu(QMenu* menu) override { Q_UNUSED(menu); }
+    void populateLaunchMenu(QMenu* menu) override;
 
     QStringList verboseDescription(AuthSessionPtr session, MinecraftTarget::Ptr targetToJoin) override;
 

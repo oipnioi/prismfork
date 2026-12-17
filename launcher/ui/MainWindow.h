@@ -271,8 +271,10 @@ class MainWindow : public QMainWindow {
     QLabel* m_heroStatusChip = nullptr;
     QToolButton* m_heroLaunchBtn = nullptr;
     QToolButton* m_heroMenuBtn = nullptr;
+    QToolButton* m_heroFixBtn = nullptr;
     QTabBar* m_editionTabs = nullptr;
     QLineEdit* m_instanceSearchEdit = nullptr;
+    QComboBox* m_sortModeCombo = nullptr;
     QLabel* m_brandTitle = nullptr;
     QLabel* m_brandBadge = nullptr;
     QToolButton* m_updateAvailableBtn = nullptr;

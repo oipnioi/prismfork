@@ -18,8 +18,16 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QToolButton>
 #include <QtConcurrent>
 #include <QVBoxLayout>
+#ifdef Q_OS_LINUX
+#include "Application.h"
+#include "bedrock/LinuxBedrockRuntime.h"
+#elif defined(Q_OS_MACOS)
+#include <QDir>
+#include <QStandardPaths>
+#endif
 
 #include "DesktopServices.h"
 #include "MMCZip.h"
@@ -64,12 +72,10 @@ BedrockSettingsPage::BedrockSettingsPage(BedrockInstance* instance, QWidget* par
 
     m_launchArgsEdit = new QLineEdit(this);
     m_launchArgsEdit->setPlaceholderText(tr("Optional arguments (e.g. -Editor true)"));
-    formLayout->addRow(tr("Launch Args:"), m_launchArgsEdit);
 
     m_envVarsEdit = new QPlainTextEdit(this);
     m_envVarsEdit->setPlaceholderText(QStringLiteral("KEY=VALUE"));
     m_envVarsEdit->setMaximumHeight(90);
-    formLayout->addRow(tr("Environment:"), m_envVarsEdit);
 
     auto* optsRow = new QHBoxLayout();
     m_editorCheck = new QCheckBox(tr("Enable Editor Mode"), this);
@@ -90,6 +96,68 @@ BedrockSettingsPage::BedrockSettingsPage(BedrockInstance* instance, QWidget* par
     formLayout->addRow(tr("Content & Tools:"), toolsRow);
 
     rootLayout->addLayout(formLayout);
+
+    auto* advToggle = new QToolButton(this);
+    advToggle->setText(tr("Advanced Args & Environment"));
+    advToggle->setCheckable(true);
+    advToggle->setChecked(false);
+    advToggle->setArrowType(Qt::RightArrow);
+    advToggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    advToggle->setAutoRaise(true);
+    rootLayout->addWidget(advToggle);
+
+    auto* advContainer = new QWidget(this);
+    auto* advLayout = new QFormLayout(advContainer);
+    advLayout->setContentsMargins(16, 0, 0, 0);
+    advLayout->addRow(tr("Launch Args:"), m_launchArgsEdit);
+    advLayout->addRow(tr("Environment:"), m_envVarsEdit);
+    advContainer->setVisible(false);
+    rootLayout->addWidget(advContainer);
+    connect(advToggle, &QToolButton::toggled, this, [advToggle, advContainer](bool checked) {
+        advToggle->setArrowType(checked ? Qt::DownArrow : Qt::RightArrow);
+        advContainer->setVisible(checked);
+    });
+
+#ifdef Q_OS_LINUX
+    {
+        auto* rtBox = new QGroupBox(tr("Linux Bedrock Runtime (GDK-Proton / umu / xodus)"), this);
+        auto* rtLayout = new QHBoxLayout(rtBox);
+        auto* rtStatus = new QLabel(this);
+        auto* rtBtn = new QPushButton(tr("Install / Repair"), this);
+        auto updateRt = [rtStatus]() {
+            const bool ready = !LinuxBedrockRuntime::findProtonDir(APPLICATION->dataRoot()).isEmpty();
+            rtStatus->setText(ready ? tr("Status: Ready") : tr("Status: Missing"));
+        };
+        updateRt();
+        connect(rtBtn, &QPushButton::clicked, this, [this, rtBtn, rtStatus, updateRt]() {
+            rtBtn->setEnabled(false);
+            rtStatus->setText(tr("Status: Installing..."));
+            auto task = LinuxBedrockRuntime::createSetupTask(APPLICATION->network().get(), APPLICATION->dataRoot());
+            connect(task.get(), &Task::finished, this, [rtBtn, updateRt]() {
+                rtBtn->setEnabled(true);
+                updateRt();
+            });
+            task->start();
+        });
+        rtLayout->addWidget(rtStatus, 1);
+        rtLayout->addWidget(rtBtn);
+        rootLayout->addWidget(rtBox);
+    }
+#elif defined(Q_OS_MACOS)
+    {
+        auto* rtBox = new QGroupBox(tr("macOS Bedrock Runtime (MetalSharp / Wine)"), this);
+        auto* rtLayout = new QHBoxLayout(rtBox);
+        const QString appSupport = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+        const QString metalSharpDir = QDir(appSupport).filePath(QStringLiteral("LeviLauncher/Runtimes/MetalSharp"));
+        const bool hasMetalSharp = QDir(metalSharpDir).exists();
+        auto* rtStatus = new QLabel(hasMetalSharp ? tr("Status: MetalSharp runtime directory found (%1)").arg(metalSharpDir)
+                                                  : tr("Status: MetalSharp not found in %1 (Wine/CrossOver fallback may still work)").arg(metalSharpDir),
+                                    this);
+        rtStatus->setWordWrap(true);
+        rtLayout->addWidget(rtStatus, 1);
+        rootLayout->addWidget(rtBox);
+    }
+#endif
 
     auto* injectorBox = new QGroupBox(tr("Windows DLL Injector"), this);
     auto* injLayout = new QFormLayout(injectorBox);
@@ -129,8 +197,7 @@ BedrockSettingsPage::BedrockSettingsPage(BedrockInstance* instance, QWidget* par
     injLayout->addRow(tr("Status:"), m_injectorStatusLabel);
 
 #ifndef Q_OS_WIN
-    injectorBox->setEnabled(false);
-    m_injectorStatusLabel->setText(tr("Windows DLL injection is only available on Windows."));
+    injectorBox->setVisible(false);
 #endif
 
     rootLayout->addWidget(injectorBox);

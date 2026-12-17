@@ -777,6 +777,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         m_heroMenuBtn->setToolTip(tr("Launch options"));
         heroActionRow->addWidget(m_heroMenuBtn);
 
+        m_heroFixBtn = new QToolButton(m_heroCard);
+        m_heroFixBtn->setObjectName(QStringLiteral("pfHeroFixBtn"));
+        m_heroFixBtn->setText(tr("Fix"));
+        m_heroFixBtn->setMinimumHeight(42);
+        m_heroFixBtn->setVisible(false);
+        connect(m_heroFixBtn, &QToolButton::clicked, this, [this] {
+            if (m_selectedInstance)
+                APPLICATION->showInstanceWindow(m_selectedInstance, QStringLiteral("settings"));
+        });
+        heroActionRow->addWidget(m_heroFixBtn);
+
         heroLayout->addLayout(heroActionRow);
 
         auto* filterRow = new QHBoxLayout();
@@ -799,13 +810,35 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         connect(m_editionTabs, &QTabBar::currentChanged, this, [this](int index) {
             if (!proxymodel || !m_editionTabs || index < 0)
                 return;
-            proxymodel->setEditionFilter(static_cast<InstanceProxyModel::EditionFilter>(m_editionTabs->tabData(index).toInt()));
+            const int filterVal = m_editionTabs->tabData(index).toInt();
+            proxymodel->setEditionFilter(static_cast<InstanceProxyModel::EditionFilter>(filterVal));
+            APPLICATION->settings()->set("LastEditionFilter", filterVal);
         });
+        const int savedEdition = qBound(0, APPLICATION->settings()->get("LastEditionFilter").toInt(), 2);
+        m_editionTabs->setCurrentIndex(savedEdition);
+        proxymodel->setEditionFilter(static_cast<InstanceProxyModel::EditionFilter>(savedEdition));
         filterRow->addWidget(m_editionTabs);
         filterRow->addStretch(1);
 
+        m_sortModeCombo = new QComboBox(viewContainer);
+        m_sortModeCombo->addItem(tr("Sort: Name"), QStringLiteral("Name"));
+        m_sortModeCombo->addItem(tr("Sort: Last Played"), QStringLiteral("LastLaunch"));
+        m_sortModeCombo->addItem(tr("Sort: Playtime"), QStringLiteral("Playtime"));
+        const QString savedSort = APPLICATION->settings()->get("InstSortMode").toString();
+        const int sortIdx = m_sortModeCombo->findData(savedSort);
+        if (sortIdx >= 0)
+            m_sortModeCombo->setCurrentIndex(sortIdx);
+        connect(m_sortModeCombo, &QComboBox::currentIndexChanged, this, [this](int index) {
+            if (!m_sortModeCombo || index < 0)
+                return;
+            APPLICATION->settings()->set("InstSortMode", m_sortModeCombo->itemData(index).toString());
+            if (proxymodel)
+                proxymodel->invalidate();
+        });
+        filterRow->addWidget(m_sortModeCombo);
+
         m_instanceSearchEdit = new QLineEdit(viewContainer);
-        m_instanceSearchEdit->setPlaceholderText(tr("Search instances..."));
+        m_instanceSearchEdit->setPlaceholderText(tr("Search instances... (Ctrl+K)"));
         m_instanceSearchEdit->setClearButtonEnabled(true);
         m_instanceSearchEdit->setMinimumWidth(155);
         m_instanceSearchEdit->setMaximumWidth(260);
@@ -814,6 +847,21 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
                 proxymodel->setSearchFilter(text);
         });
         filterRow->addWidget(m_instanceSearchEdit);
+
+        auto* searchShortcutK = new QShortcut(QKeySequence(QStringLiteral("Ctrl+K")), this);
+        connect(searchShortcutK, &QShortcut::activated, this, [this] {
+            if (m_instanceSearchEdit) {
+                m_instanceSearchEdit->setFocus();
+                m_instanceSearchEdit->selectAll();
+            }
+        });
+        auto* searchShortcutSlash = new QShortcut(QKeySequence(QStringLiteral("/")), this);
+        connect(searchShortcutSlash, &QShortcut::activated, this, [this] {
+            if (m_instanceSearchEdit && !qobject_cast<QLineEdit*>(focusWidget())) {
+                m_instanceSearchEdit->setFocus();
+                m_instanceSearchEdit->selectAll();
+            }
+        });
 
         viewLayout->addWidget(m_heroCard);
         viewLayout->addLayout(filterRow);
@@ -1150,6 +1198,23 @@ void MainWindow::updateHeroCard()
         m_heroIconLabel->setPixmap(instIcon.pixmap(52, 52));
         m_heroTitleLabel->setText(m_selectedInstance->name());
         m_heroMetaLabel->setText(m_selectedInstance->getStatusbarDescription());
+        if (m_heroFixBtn) {
+            QString preflightWarning;
+            if (m_selectedInstance->typeName() != QLatin1String("Bedrock")) {
+                if (m_selectedInstance->settings()->get("JavaPath").toString().trimmed().isEmpty())
+                    preflightWarning = tr("No Java runtime configured.");
+            } else {
+                const QString installPath = m_selectedInstance->settings()->get("BedrockInstallPath").toString().trimmed();
+                if (installPath.isEmpty())
+                    preflightWarning = tr("Bedrock install path is not configured.");
+            }
+            if (!preflightWarning.isEmpty()) {
+                m_heroMetaLabel->setText(m_selectedInstance->getStatusbarDescription() + QStringLiteral("  |  ") + preflightWarning);
+                m_heroFixBtn->setVisible(true);
+            } else {
+                m_heroFixBtn->setVisible(false);
+            }
+        }
         m_heroEditionChip->setText(isBedrock ? tr("BEDROCK EDITION") : tr("JAVA EDITION"));
         m_heroEditionChip->setProperty("edition", isBedrock ? QStringLiteral("bedrock") : QStringLiteral("java"));
         m_heroStatusChip->setText(isRunning ? tr("Running") : (m_selectedInstance->canLaunch() ? tr("Ready") : tr("Unavailable")));
