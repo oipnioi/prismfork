@@ -492,7 +492,6 @@ void InstanceView::paintEvent([[maybe_unused]] QPaintEvent* event)
         foreground.setAlpha(220);
         painter.setFont(font);
         auto fontMetrics = painter.fontMetrics();
-        QString emptyString = m_emptyString;
         if (auto* proxy = qobject_cast<InstanceProxyModel*>(model())) {
             if (proxy->sourceModel() && proxy->sourceModel()->rowCount() == 0) {
                 emptyString = tr("No instances yet.\nClick '+ Create / Download' or drag & drop a modpack.");
