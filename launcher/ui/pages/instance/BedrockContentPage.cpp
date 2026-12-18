@@ -2,6 +2,7 @@
 #include "BedrockContentPage.h"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
@@ -81,7 +82,21 @@ BedrockContentPage::BedrockContentPage(BedrockInstance* instance, QWidget* paren
         const QString dst = QFileDialog::getSaveFileName(this, tr("Backup Bedrock Content"), name + QStringLiteral(".zip"),
                                                          tr("Zip Archives (*.zip)"));
         if (!dst.isEmpty()) {
-            MMCZip::ExportToZipTask zipTask(dst, QDir(src), QFileInfoList());
+            if (!QDir(src).exists()) {
+                QMessageBox::warning(this, tr("Backup Failed"), tr("Source folder does not exist: '%1'.").arg(src));
+                return;
+            }
+            QFileInfoList files;
+            QDirIterator it(src, QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
+            while (it.hasNext()) {
+                it.next();
+                files.append(it.fileInfo());
+            }
+            if (files.isEmpty()) {
+                QMessageBox::warning(this, tr("Backup Failed"), tr("No files found to backup in '%1'.").arg(src));
+                return;
+            }
+            MMCZip::ExportToZipTask zipTask(dst, QDir(src), files);
             ProgressDialog dlg(this);
             if (dlg.execWithTask(&zipTask) != QDialog::Accepted) {
                 QMessageBox::warning(this, tr("Backup Failed"), tr("Failed to create zip backup at '%1'.").arg(dst));

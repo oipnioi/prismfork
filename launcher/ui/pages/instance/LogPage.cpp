@@ -203,8 +203,15 @@ LogPage::LogPage(BaseInstance* instance, QWidget* parent) : QWidget(parent), ui(
         };
 
         connect(diagnoseBtn, &QPushButton::clicked, this, runDiagnose);
-        if (m_instance && m_instance->hasCrashed()) {
-            runDiagnose();
+        if (m_instance) {
+            if (m_instance->hasCrashed()) {
+                runDiagnose();
+            }
+            connect(m_instance, &BaseInstance::runningStatusChanged, this, [this, runDiagnose](bool running) {
+                if (!running && m_instance && m_instance->hasCrashed()) {
+                    runDiagnose();
+                }
+            });
         }
 
         connect(copyMaskedBtn, &QPushButton::clicked, this, [this, diagLabel]() {

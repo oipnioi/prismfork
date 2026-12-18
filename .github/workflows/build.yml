@@ -138,6 +138,8 @@ jobs:
           cmake --preset "$CMAKE_PRESET" "${cmake_args[@]}"
 
       - name: Run build
+        env:
+          SCCACHE_CACHE_MULTIARCH: "1"
         run: |
           cmake --build --preset "$CMAKE_PRESET" --config "$BUILD_TYPE"
 

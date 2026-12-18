@@ -1183,8 +1183,41 @@ void MainWindow::updateLaunchButton()
         launchMenu->clear();
     else
         launchMenu = new QMenu(this);
-    if (m_selectedInstance)
+    if (m_selectedInstance) {
         m_selectedInstance->populateLaunchMenu(launchMenu);
+        if (m_selectedInstance->typeName() != QLatin1String("Bedrock")) {
+            launchMenu->addSeparator();
+            auto* quickJoinAct = launchMenu->addAction(tr("Quick Join Server..."));
+            connect(quickJoinAct, &QAction::triggered, launchMenu, [this]() {
+                if (!m_selectedInstance)
+                    return;
+                const QString saved = m_selectedInstance->settings()->get("QuickJoinServer").toString();
+                bool ok = false;
+                const QString addr = QInputDialog::getText(this, tr("Quick Join Server"),
+                                                           tr("Server address (host[:port]):"), QLineEdit::Normal, saved, &ok)
+                                         .trimmed();
+                if (!ok || addr.isEmpty())
+                    return;
+                m_selectedInstance->settings()->set("QuickJoinServer", addr);
+                APPLICATION->launch(m_selectedInstance, LaunchMode::Normal,
+                                    std::make_shared<MinecraftTarget>(MinecraftTarget::parse(addr, false)));
+            });
+
+            auto* accMenu = launchMenu->addMenu(tr("Default Account"));
+            auto accounts = APPLICATION->accounts();
+            for (int i = 0; i < accounts->count(); ++i) {
+                auto acc = accounts->at(i);
+                if (!acc)
+                    continue;
+                auto* accAct = accMenu->addAction(acc->displayName().isEmpty() ? acc->profileName() : acc->displayName());
+                accAct->setCheckable(true);
+                accAct->setChecked(accounts->defaultAccount() == acc);
+                connect(accAct, &QAction::triggered, launchMenu, [accounts, acc]() {
+                    accounts->setDefaultAccount(acc);
+                });
+            }
+        }
+    }
     ui->actionLaunchInstance->setMenu(launchMenu);
     updateHeroCard();
 }
@@ -1285,38 +1318,6 @@ void MainWindow::updateHeroCard()
             m_heroLaunchBtn->setIcon(makePfIcon(PfIcon::Play, canLaunch ? QColor(2, 44, 34) : QColor(113, 113, 122)));
             if (m_heroMenuBtn) {
                 QMenu* menu = ui->actionLaunchInstance->menu();
-                if (menu && !isBedrock) {
-                    menu->addSeparator();
-                    auto* quickJoinAct = menu->addAction(tr("Quick Join Server..."));
-                    connect(quickJoinAct, &QAction::triggered, menu, [this]() {
-                        if (!m_selectedInstance)
-                            return;
-                        const QString saved = m_selectedInstance->settings()->get("QuickJoinServer").toString();
-                        bool ok = false;
-                        const QString addr = QInputDialog::getText(this, tr("Quick Join Server"),
-                                                                   tr("Server address (host[:port]):"), QLineEdit::Normal, saved, &ok)
-                                                 .trimmed();
-                        if (!ok || addr.isEmpty())
-                            return;
-                        m_selectedInstance->settings()->set("QuickJoinServer", addr);
-                        APPLICATION->launch(m_selectedInstance, LaunchMode::Normal,
-                                            std::make_shared<MinecraftTarget>(MinecraftTarget::parse(addr, false)));
-                    });
-
-                    auto* accMenu = menu->addMenu(tr("Default Account"));
-                    auto accounts = APPLICATION->accounts();
-                    for (int i = 0; i < accounts->count(); ++i) {
-                        auto acc = accounts->at(i);
-                        if (!acc)
-                            continue;
-                        auto* accAct = accMenu->addAction(acc->displayName().isEmpty() ? acc->profileName() : acc->displayName());
-                        accAct->setCheckable(true);
-                        accAct->setChecked(accounts->defaultAccount() == acc);
-                        connect(accAct, &QAction::triggered, menu, [accounts, acc]() {
-                            accounts->setDefaultAccount(acc);
-                        });
-                    }
-                }
                 m_heroMenuBtn->setMenu(menu);
                 m_heroMenuBtn->setEnabled(canLaunch && menu && !menu->isEmpty());
             }

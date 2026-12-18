@@ -7,6 +7,7 @@ use crate::PfByteBuffer;
 
 const RELEASE_FAMILY: &str = "Microsoft.MinecraftUWP_8wekyb3d8bbwe";
 const PREVIEW_FAMILY: &str = "Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe";
+#[allow(dead_code)]
 const STORE_FAMILY_ALIAS: &str = "Microsoft.MinecraftWindowsStore_8wekyb3d8bbwe";
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]

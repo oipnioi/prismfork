@@ -279,7 +279,7 @@ bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString
 
     QStringList args{ exePath };
     if (instance) {
-        if (instance->enableEditorMode())
+        if (instance->consumeForceEditorOnce() || instance->enableEditorMode())
             args << QStringLiteral("-Editor") << QStringLiteral("true");
         const QString extraArgs = instance->launchArgs().trimmed();
         if (!extraArgs.isEmpty())
@@ -418,7 +418,7 @@ void BedrockLaunch::finishActivation(bool ok, qint64 pid, const QString& error, 
     }
 
 #ifdef Q_OS_WIN
-    if (instance->injectorAutoEnable() && !instance->injectorDllPath().trimmed().isEmpty()) {
+    if (!instance->consumeSkipAutoInjectOnce() && instance->injectorAutoEnable() && !instance->injectorDllPath().trimmed().isEmpty()) {
         QCoreApplication* app = QCoreApplication::instance();
         if (app) {
             const QString dllPath = instance->injectorDllPath().trimmed();
@@ -624,7 +624,7 @@ void BedrockLaunch::executeTask()
     };
     auto result = std::make_shared<ActivationResult>();
     QString launchArgs = instance->launchArgs();
-    if (instance->enableEditorMode()) {
+    if (instance->consumeForceEditorOnce() || instance->enableEditorMode()) {
         const QString uri = instance->packageFamilyName().contains(QLatin1String("Beta"), Qt::CaseInsensitive)
                                 ? QStringLiteral("minecraft-preview://editor")
                                 : QStringLiteral("minecraft://editor");
