@@ -81,7 +81,7 @@ BedrockContentPage::BedrockContentPage(BedrockInstance* instance, QWidget* paren
         const QString dst = QFileDialog::getSaveFileName(this, tr("Backup Bedrock Content"), name + QStringLiteral(".zip"),
                                                          tr("Zip Archives (*.zip)"));
         if (!dst.isEmpty()) {
-            ExportToZipTask zipTask(dst, QDir(src), QFileInfoList());
+            MMCZip::ExportToZipTask zipTask(dst, QDir(src), QFileInfoList());
             ProgressDialog dlg(this);
             if (dlg.execWithTask(&zipTask) != QDialog::Accepted) {
                 QMessageBox::warning(this, tr("Backup Failed"), tr("Failed to create zip backup at '%1'.").arg(dst));
