@@ -73,7 +73,7 @@ jobs:
           tag_name: ${{ github.ref }}
           name: PrismFork ${{ env.VERSION }}
           draft: true
-          prerelease: false
+          prerelease: ${{ contains(github.ref, '-') }}
           fail_on_unmatched_files: true
           files: |
             PrismFork-Linux-x86_64.AppImage
