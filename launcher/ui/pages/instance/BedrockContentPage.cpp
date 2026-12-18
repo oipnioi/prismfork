@@ -14,6 +14,7 @@
 #include <QTabWidget>
 #include <QVBoxLayout>
 
+#include "archive/ExportToZipTask.h"
 #include "DesktopServices.h"
 #include "FileSystem.h"
 #include "MMCZip.h"
@@ -80,7 +81,7 @@ BedrockContentPage::BedrockContentPage(BedrockInstance* instance, QWidget* paren
         const QString dst = QFileDialog::getSaveFileName(this, tr("Backup Bedrock Content"), name + QStringLiteral(".zip"),
                                                          tr("Zip Archives (*.zip)"));
         if (!dst.isEmpty()) {
-            MMCZip::ExportToZipTask zipTask(dst, QDir(src), QFileInfoList());
+            ExportToZipTask zipTask(dst, QDir(src), QFileInfoList());
             ProgressDialog dlg(this);
             if (dlg.execWithTask(&zipTask) != QDialog::Accepted) {
                 QMessageBox::warning(this, tr("Backup Failed"), tr("Failed to create zip backup at '%1'.").arg(dst));
