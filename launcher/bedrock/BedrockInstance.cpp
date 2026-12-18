@@ -5,6 +5,7 @@
 #include <QAction>
 #include <QDir>
 #include <QMenu>
+#include <QPointer>
 #include <QStandardPaths>
 
 #include "Application.h"
@@ -312,20 +313,21 @@ void BedrockInstance::populateLaunchMenu(QMenu* menu)
     if (!menu)
         return;
 
+    QPointer<BedrockInstance> self(this);
     auto* cleanAct = menu->addAction(tr("Launch Clean (Skip Auto-Inject)"));
-    QObject::connect(cleanAct, &QAction::triggered, menu, [this]() {
-        const bool prevAuto = injectorAutoEnable();
-        setInjectorAutoEnable(false);
-        APPLICATION->launch(APPLICATION->instances()->getInstanceById(id()));
-        setInjectorAutoEnable(prevAuto);
+    QObject::connect(cleanAct, &QAction::triggered, menu, [self]() {
+        if (!self)
+            return;
+        self->setSkipAutoInjectOnce(true);
+        APPLICATION->launch(APPLICATION->instances()->getInstanceById(self->id()));
     });
 
     auto* editorAct = menu->addAction(tr("Launch Editor Mode"));
-    QObject::connect(editorAct, &QAction::triggered, menu, [this]() {
-        const bool prevEditor = enableEditorMode();
-        setEnableEditorMode(true);
-        APPLICATION->launch(APPLICATION->instances()->getInstanceById(id()));
-        setEnableEditorMode(prevEditor);
+    QObject::connect(editorAct, &QAction::triggered, menu, [self]() {
+        if (!self)
+            return;
+        self->setForceEditorOnce(true);
+        APPLICATION->launch(APPLICATION->instances()->getInstanceById(self->id()));
     });
 
     menu->addSeparator();

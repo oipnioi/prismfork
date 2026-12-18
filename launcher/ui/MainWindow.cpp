@@ -45,7 +45,12 @@
 #include "MainWindow.h"
 
 #include <QComboBox>
+#include <QPlainTextEdit>
 #include <QProgressBar>
+#include <QTextEdit>
+#ifdef Q_OS_LINUX
+#include "bedrock/LinuxBedrockRuntime.h"
+#endif
 #include "ui_MainWindow.h"
 
 #include <QDir>
@@ -790,8 +795,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         m_heroFixBtn->setMinimumHeight(42);
         m_heroFixBtn->setVisible(false);
         connect(m_heroFixBtn, &QToolButton::clicked, this, [this] {
-            if (m_selectedInstance)
-                APPLICATION->showInstanceWindow(m_selectedInstance, QStringLiteral("settings"));
+            if (!m_selectedInstance)
+                return;
+            const QString page = m_selectedInstance->typeName() == QLatin1String("Bedrock")
+                                     ? QStringLiteral("bedrock_settings")
+                                     : QStringLiteral("settings");
+            APPLICATION->showInstanceWindow(m_selectedInstance, page);
         });
         heroActionRow->addWidget(m_heroFixBtn);
 
@@ -874,10 +883,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         });
         auto* searchShortcutSlash = new QShortcut(QKeySequence(QStringLiteral("/")), this);
         connect(searchShortcutSlash, &QShortcut::activated, this, [this] {
-            if (m_instanceSearchEdit && !qobject_cast<QLineEdit*>(focusWidget())) {
-                m_instanceSearchEdit->setFocus();
-                m_instanceSearchEdit->selectAll();
-            }
+            if (!m_instanceSearchEdit || (m_mainStack && m_mainStack->currentIndex() != 0))
+                return;
+            QWidget* fw = focusWidget();
+            if (qobject_cast<QLineEdit*>(fw) || qobject_cast<QTextEdit*>(fw) || qobject_cast<QPlainTextEdit*>(fw))
+                return;
+            if (auto* combo = qobject_cast<QComboBox*>(fw); combo && combo->isEditable())
+                return;
+            m_instanceSearchEdit->setFocus();
+            m_instanceSearchEdit->selectAll();
         });
 
         viewLayout->addWidget(m_heroCard);
@@ -1199,13 +1213,10 @@ void MainWindow::updateHeroCard()
             m_heroMenuBtn->setMenu(nullptr);
         }
         if (m_heroProgressBar) {
-            if (auto launchTask = m_selectedInstance->getLaunchTask(); launchTask && launchTask->isRunning()) {
-                m_heroProgressBar->setVisible(true);
-                m_heroProgressBar->setRange(0, qMax(1, static_cast<int>(launchTask->getTotalProgress())));
-                m_heroProgressBar->setValue(static_cast<int>(launchTask->getProgress()));
-            } else {
-                m_heroProgressBar->setVisible(false);
-            }
+            m_heroProgressBar->setVisible(false);
+        }
+        if (m_heroFixBtn) {
+            m_heroFixBtn->setVisible(false);
         }
         if (m_rightIconBtn)
             m_rightIconBtn->setIcon(fallbackIcon);
@@ -1227,12 +1238,25 @@ void MainWindow::updateHeroCard()
         if (m_heroFixBtn) {
             QString preflightWarning;
             if (m_selectedInstance->typeName() != QLatin1String("Bedrock")) {
-                if (m_selectedInstance->settings()->get("JavaPath").toString().trimmed().isEmpty())
+                const QString instJava = m_selectedInstance->settings()->get("JavaPath").toString().trimmed();
+                const QString globalJava = APPLICATION->settings()->get("JavaPath").toString().trimmed();
+                const bool autoJava = APPLICATION->settings()->get("AutomaticJavaDownload").toBool()
+                                      || APPLICATION->settings()->get("AutomaticJavaSwitch").toBool();
+                const QString resolved = !instJava.isEmpty() ? FS::ResolveExecutable(instJava)
+                                                             : FS::ResolveExecutable(globalJava);
+                if (resolved.isEmpty() && !autoJava)
                     preflightWarning = tr("No Java runtime configured.");
             } else {
                 const QString installPath = m_selectedInstance->settings()->get("BedrockInstallPath").toString().trimmed();
-                if (installPath.isEmpty())
+                if (installPath.isEmpty()) {
                     preflightWarning = tr("Bedrock install path is not configured.");
+                }
+#ifdef Q_OS_LINUX
+                else if (LinuxBedrockRuntime::findProtonDir(APPLICATION->dataRoot()).isEmpty()
+                         && FS::ResolveExecutable(QStringLiteral("mcpelauncher-client")).isEmpty()) {
+                    preflightWarning = tr("Linux Bedrock runtime missing.");
+                }
+#endif
             }
             if (!preflightWarning.isEmpty()) {
                 m_heroMetaLabel->setText(m_selectedInstance->getStatusbarDescription() + QStringLiteral("  |  ") + preflightWarning);
@@ -1285,7 +1309,7 @@ void MainWindow::updateHeroCard()
                         auto acc = accounts->at(i);
                         if (!acc)
                             continue;
-                        auto* accAct = accMenu->addAction(acc->profileName());
+                        auto* accAct = accMenu->addAction(acc->displayName().isEmpty() ? acc->profileName() : acc->displayName());
                         accAct->setCheckable(true);
                         accAct->setChecked(accounts->defaultAccount() == acc);
                         connect(accAct, &QAction::triggered, menu, [accounts, acc]() {
@@ -1298,13 +1322,10 @@ void MainWindow::updateHeroCard()
             }
         }
         if (m_heroProgressBar) {
-            if (auto launchTask = m_selectedInstance->getLaunchTask(); launchTask && launchTask->isRunning()) {
-                m_heroProgressBar->setVisible(true);
-                m_heroProgressBar->setRange(0, qMax(1, static_cast<int>(launchTask->getTotalProgress())));
-                m_heroProgressBar->setValue(static_cast<int>(launchTask->getProgress()));
-            } else {
-                m_heroProgressBar->setVisible(false);
-            }
+            m_heroProgressBar->setVisible(false);
+        }
+        if (m_heroFixBtn) {
+            m_heroFixBtn->setVisible(false);
         }
         if (m_rightIconBtn)
             m_rightIconBtn->setIcon(instIcon);

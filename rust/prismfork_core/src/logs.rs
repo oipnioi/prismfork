@@ -116,7 +116,17 @@ pub unsafe extern "C" fn pf_anonymize_log(input: *const u8, len: usize, out: *mu
 }
 
 pub fn diagnose_crash(input: &str) -> &'static str {
-    let lower = input.to_ascii_lowercase();
+    const MAX_TAIL_BYTES: usize = 128 * 1024;
+    let tail = if input.len() > MAX_TAIL_BYTES {
+        let mut start = input.len() - MAX_TAIL_BYTES;
+        while start < input.len() && !input.is_char_boundary(start) {
+            start += 1;
+        }
+        &input[start..]
+    } else {
+        input
+    };
+    let lower = tail.to_ascii_lowercase();
     if lower.contains("unsupportedclassversionerror") || lower.contains("class file version") {
         "java_mismatch|Java version mismatch (UnsupportedClassVersionError). Switch Java version in Settings -> Java."
     } else if lower.contains("java.lang.outofmemoryerror") || lower.contains("outofmemoryerror") {
@@ -180,5 +190,15 @@ mod tests {
             "\"device_code\":\"<DEVICE_CODE>\" and \"device_code\" :  \"<DEVICE_CODE>\"\n"
         );
         assert_eq!(anonymize_log(raw), expected);
+    }
+
+    #[test]
+    fn test_diagnose_crash_patterns() {
+        assert!(diagnose_crash("java.lang.UnsupportedClassVersionError: class file version 65.0").starts_with("java_mismatch|"));
+        assert!(diagnose_crash("java.lang.OutOfMemoryError: Java heap space").starts_with("oom|"));
+        assert!(diagnose_crash("ModLoadingException: requires mod fabric-api").starts_with("missing_dep|"));
+        assert!(diagnose_crash("Failed to load xgameruntime.dll").starts_with("wine_dll|"));
+        assert!(diagnose_crash("Process exited with code -805306369").starts_with("exit_alloc|"));
+        assert_eq!(diagnose_crash("Normal game startup log"), "");
     }
 }

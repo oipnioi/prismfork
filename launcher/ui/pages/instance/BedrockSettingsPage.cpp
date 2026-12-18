@@ -24,6 +24,7 @@
 #ifdef Q_OS_LINUX
 #include "Application.h"
 #include "bedrock/LinuxBedrockRuntime.h"
+#include "ui/dialogs/ProgressDialog.h"
 #elif defined(Q_OS_MACOS)
 #include <QDir>
 #include <QStandardPaths>
@@ -133,11 +134,10 @@ BedrockSettingsPage::BedrockSettingsPage(BedrockInstance* instance, QWidget* par
             rtBtn->setEnabled(false);
             rtStatus->setText(tr("Status: Installing..."));
             auto task = LinuxBedrockRuntime::createSetupTask(APPLICATION->network(), APPLICATION->dataRoot());
-            connect(task.get(), &Task::finished, this, [rtBtn, updateRt]() {
-                rtBtn->setEnabled(true);
-                updateRt();
-            });
-            task->start();
+            ProgressDialog dlg(this);
+            dlg.execWithTask(task.get());
+            rtBtn->setEnabled(true);
+            updateRt();
         });
         rtLayout->addWidget(rtStatus, 1);
         rtLayout->addWidget(rtBtn);

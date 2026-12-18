@@ -17,6 +17,7 @@
 #include "bedrock/BedrockInstanceCreationTask.h"
 #ifdef Q_OS_LINUX
 #include "bedrock/LinuxBedrockRuntime.h"
+#include "ui/dialogs/ProgressDialog.h"
 #endif
 #include "ui/dialogs/NewInstanceDialog.h"
 #include "ui/widgets/VersionListView.h"
@@ -92,11 +93,10 @@ BedrockPage::BedrockPage(NewInstanceDialog* dialog, QWidget* parent)
             rtBtn->setEnabled(false);
             rtLabel->setText(tr("Installing Linux Bedrock Runtime..."));
             auto task = LinuxBedrockRuntime::createSetupTask(APPLICATION->network(), APPLICATION->dataRoot());
-            connect(task.get(), &Task::finished, this, [rtBtn, updateRtStatus]() {
-                rtBtn->setEnabled(true);
-                updateRtStatus();
-            });
-            task->start();
+            ProgressDialog dlg(this);
+            dlg.execWithTask(task.get());
+            rtBtn->setEnabled(true);
+            updateRtStatus();
         });
         rtRow->addWidget(rtLabel, 1);
         rtRow->addWidget(rtBtn);

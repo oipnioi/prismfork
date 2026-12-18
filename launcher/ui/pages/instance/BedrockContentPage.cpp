@@ -18,6 +18,7 @@
 #include "FileSystem.h"
 #include "MMCZip.h"
 #include "bedrock/BedrockInstance.h"
+#include "ui/dialogs/ProgressDialog.h"
 
 BedrockContentPage::BedrockContentPage(BedrockInstance* instance, QWidget* parent)
     : QWidget(parent), m_instance(instance)
@@ -59,9 +60,13 @@ BedrockContentPage::BedrockContentPage(BedrockInstance* instance, QWidget* paren
             QString sub = QStringLiteral("resource_packs");
             if (ext == QLatin1String("mcworld") || ext == QLatin1String("mctemplate"))
                 sub = QStringLiteral("minecraftWorlds");
+            else if (ext == QLatin1String("mcaddon"))
+                sub = QStringLiteral("behavior_packs");
             const QString dest = QDir(base).filePath(sub + QLatin1Char('/') + fi.completeBaseName());
             QDir().mkpath(dest);
-            MMCZip::extractDir(file, dest);
+            if (!MMCZip::extractDir(file, dest)) {
+                QMessageBox::warning(this, tr("Import Failed"), tr("Failed to extract '%1'.").arg(fi.fileName()));
+            }
         }
         reloadLists();
     });
@@ -75,8 +80,11 @@ BedrockContentPage::BedrockContentPage(BedrockInstance* instance, QWidget* paren
         const QString dst = QFileDialog::getSaveFileName(this, tr("Backup Bedrock Content"), name + QStringLiteral(".zip"),
                                                          tr("Zip Archives (*.zip)"));
         if (!dst.isEmpty()) {
-            QDir().mkpath(dst);
-            FS::copy(src, dst)();
+            MMCZip::ExportToZipTask zipTask(dst, QDir(src), QFileInfoList());
+            ProgressDialog dlg(this);
+            if (dlg.execWithTask(&zipTask) != QDialog::Accepted) {
+                QMessageBox::warning(this, tr("Backup Failed"), tr("Failed to create zip backup at '%1'.").arg(dst));
+            }
         }
     });
 
@@ -126,10 +134,13 @@ void BedrockContentPage::dropEvent(QDropEvent* event)
             continue;
         const QString sub = (ext == QLatin1String("mcworld") || ext == QLatin1String("mctemplate"))
                                 ? QStringLiteral("minecraftWorlds")
-                                : QStringLiteral("resource_packs");
+                                : (ext == QLatin1String("mcaddon") ? QStringLiteral("behavior_packs")
+                                                                   : QStringLiteral("resource_packs"));
         const QString dest = QDir(base).filePath(sub + QLatin1Char('/') + fi.completeBaseName());
         QDir().mkpath(dest);
-        MMCZip::extractDir(file, dest);
+        if (!MMCZip::extractDir(file, dest)) {
+            QMessageBox::warning(this, tr("Import Failed"), tr("Failed to extract '%1'.").arg(fi.fileName()));
+        }
     }
     reloadLists();
 }

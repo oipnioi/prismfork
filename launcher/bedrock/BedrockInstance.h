@@ -84,8 +84,25 @@ class BedrockInstance : public BaseInstance {
 
     QStringList verboseDescription(AuthSessionPtr session, MinecraftTarget::Ptr targetToJoin) override;
 
+    void setSkipAutoInjectOnce(bool skip) { m_skipAutoInjectOnce = skip; }
+    bool consumeSkipAutoInjectOnce()
+    {
+        const bool v = m_skipAutoInjectOnce;
+        m_skipAutoInjectOnce = false;
+        return v;
+    }
+    void setForceEditorOnce(bool force) { m_forceEditorOnce = force; }
+    bool consumeForceEditorOnce()
+    {
+        const bool v = m_forceEditorOnce;
+        m_forceEditorOnce = false;
+        return v;
+    }
+
    private:
     QString m_packageFamilyName;
+    bool m_skipAutoInjectOnce = false;
+    bool m_forceEditorOnce = false;
     QString m_installPath;
     QString m_launchArgs;
     QString m_envVars;

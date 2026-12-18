@@ -185,7 +185,7 @@ LogPage::LogPage(BaseInstance* instance, QWidget* parent) : QWidget(parent), ui(
         auto* diagnoseBtn = new QPushButton(tr("Diagnose"), diagFrame);
         auto* copyMaskedBtn = new QPushButton(tr("Copy Masked Log"), diagFrame);
 
-        connect(diagnoseBtn, &QPushButton::clicked, this, [this, diagLabel]() {
+        auto runDiagnose = [this, diagLabel]() {
             if (!m_model)
                 return;
             const QByteArray raw = m_model->toPlainText().toUtf8();
@@ -200,7 +200,12 @@ LogPage::LogPage(BaseInstance* instance, QWidget* parent) : QWidget(parent), ui(
                     diagLabel->setText(sep >= 0 ? res.mid(sep + 1) : res);
                 }
             }
-        });
+        };
+
+        connect(diagnoseBtn, &QPushButton::clicked, this, runDiagnose);
+        if (m_instance && m_instance->hasCrashed()) {
+            runDiagnose();
+        }
 
         connect(copyMaskedBtn, &QPushButton::clicked, this, [this, diagLabel]() {
             if (!m_model)

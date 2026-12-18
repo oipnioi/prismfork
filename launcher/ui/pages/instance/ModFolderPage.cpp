@@ -145,6 +145,13 @@ ModFolderPage::ModFolderPage(BaseInstance* inst, ModFolderModel* model, QWidget*
             != QMessageBox::Yes) {
             return;
         }
+        const QDir modelDir(m_model->dir().absolutePath());
+        const QDir snapDir(latestSnap);
+        for (const QFileInfo& fi : modelDir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot)) {
+            if (!snapDir.exists(fi.fileName())) {
+                QFile::remove(fi.absoluteFilePath());
+            }
+        }
         FS::copy(latestSnap, m_model->dir().absolutePath()).overwrite(true)();
         m_model->update();
         updateRollbackEnabled();
