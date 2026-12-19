@@ -601,7 +601,7 @@ QList<BedrockVersionPtr> BedrockVersionList::mergeInstalledAndCatalog(const QLis
             instCopy->channel = channelForFamily(instCopy->packageFamilyName);
 
         QStringList lookupKeys = { canonicalVersionKey(instCopy->version.toString(), instCopy->channel) };
-        const NumericVersion relaxed = parseNumericVersion(instCopy->version.toString(), 100);
+        const NumericVersion relaxed = parseNumericVersion(instCopy->version.toString(), 1000);
         if (relaxed.valid) {
             const QString relaxedKey = QStringLiteral("%1:%2").arg(instCopy->channel.toLower(), formatCanonicalTuple(relaxed));
             if (!lookupKeys.contains(relaxedKey))

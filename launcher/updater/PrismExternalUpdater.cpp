@@ -390,6 +390,7 @@ void PrismExternalUpdater::performUpdate(const QString& versionTag) const
     auto result = proc.startDetached();
     if (!result) {
         qDebug() << "Failed to start updater:" << proc.error() << proc.errorString();
+        return;
     }
     QCoreApplication::exit();
 }

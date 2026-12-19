@@ -206,11 +206,20 @@ void BedrockProcessWatch::onPollTimer()
     const pid_t res = ::waitpid(static_cast<pid_t>(m_watchedPid), &status, WNOHANG);
     if (res == 0)
         return;
-    if (res < 0 && ::kill(static_cast<pid_t>(m_watchedPid), 0) == 0)
-        return;
+    if (res < 0) {
+        const int killRes = ::kill(static_cast<pid_t>(m_watchedPid), 0);
+        if (killRes == 0 || errno == EPERM)
+            return;
+    }
 
     m_pollTimer.stop();
-    const quint32 code = (res > 0 && WIFEXITED(status)) ? static_cast<quint32>(WEXITSTATUS(status)) : 0;
+    quint32 code = 0;
+    if (res > 0) {
+        if (WIFEXITED(status))
+            code = static_cast<quint32>(WEXITSTATUS(status));
+        else if (WIFSIGNALED(status))
+            code = static_cast<quint32>(128 + WTERMSIG(status));
+    }
     closeHandle();
     finishGame(code);
 #endif
@@ -252,8 +261,10 @@ bool BedrockProcessWatch::abort()
         }
     }
 #elif defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
-    if (m_watchedPid > 0)
-        ::kill(static_cast<pid_t>(m_watchedPid), SIGTERM);
+    if (m_watchedPid > 0) {
+        if (::kill(-static_cast<pid_t>(m_watchedPid), SIGTERM) != 0)
+            ::kill(static_cast<pid_t>(m_watchedPid), SIGTERM);
+    }
 #endif
 
     closeHandle();

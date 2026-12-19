@@ -51,7 +51,7 @@ runs:
 
         cd ${{ github.workspace }}
 
-        Get-ChildItem ${{ env.INSTALL_DIR }} -Recurse | ForEach FullName | Resolve-Path -Relative | %{ $_.TrimStart('.\') } | %{ $_.TrimStart('${{ env.INSTALL_DIR }}') } | %{ $_.TrimStart('\') } | Out-File -FilePath ${{ env.INSTALL_DIR }}/manifest.txt
+        Get-ChildItem ${{ env.INSTALL_DIR }} -Recurse -File | ForEach-Object { [IO.Path]::GetRelativePath((Resolve-Path ${{ env.INSTALL_DIR }}), $_.FullName) } | Out-File -FilePath ${{ env.INSTALL_DIR }}/manifest.txt
 
     - name: Emit warning for unsigned builds
       if: ${{ env.CI_HAS_ACCESS_TO_AZURE == '' || inputs.azure-client-id == '' }}
