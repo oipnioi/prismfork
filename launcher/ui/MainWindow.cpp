@@ -1323,10 +1323,18 @@ void MainWindow::updateHeroCard()
             }
         }
         if (m_heroProgressBar) {
-            m_heroProgressBar->setVisible(false);
-        }
-        if (m_heroFixBtn) {
-            m_heroFixBtn->setVisible(false);
+            if (auto launchTask = m_selectedInstance->getLaunchTask(); launchTask && launchTask->isRunning()) {
+                m_heroProgressBar->setVisible(true);
+                const qint64 total = launchTask->getTotalProgress();
+                if (total > 0) {
+                    m_heroProgressBar->setRange(0, static_cast<int>(total));
+                    m_heroProgressBar->setValue(static_cast<int>(launchTask->getProgress()));
+                } else {
+                    m_heroProgressBar->setRange(0, 0);
+                }
+            } else {
+                m_heroProgressBar->setVisible(false);
+            }
         }
         if (m_rightIconBtn)
             m_rightIconBtn->setIcon(instIcon);

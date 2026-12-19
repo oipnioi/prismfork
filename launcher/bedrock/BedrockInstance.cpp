@@ -261,7 +261,7 @@ QString BedrockInstance::comMojangPath() const
         return isolated;
 #ifdef Q_OS_WIN
     if (m_isGDK) {
-        const QString appData = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+        const QString appData = qEnvironmentVariable("APPDATA");
         if (!appData.isEmpty())
             return QDir(appData).filePath(QStringLiteral("Minecraft Bedrock/Users/Shared/games/com.mojang"));
     }

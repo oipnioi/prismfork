@@ -297,8 +297,8 @@ void LaunchTask::emitSucceeded()
 
 void LaunchTask::emitFailed(QString reason)
 {
-    m_instance->setRunning(false);
     m_instance->setCrashed(true);
+    m_instance->setRunning(false);
     Task::emitFailed(reason);
 }
 

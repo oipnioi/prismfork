@@ -303,12 +303,13 @@ bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString
     return true;
 #elif defined(Q_OS_LINUX)
     qint64 pid = 0;
-    const QString protonDir = LinuxBedrockRuntime::findProtonDir(QString());
-    const QString umuRun = LinuxBedrockRuntime::findUmuRun(QString());
+    const QString dataRoot = APPLICATION->dataRoot();
+    const QString protonDir = LinuxBedrockRuntime::findProtonDir(dataRoot);
+    const QString umuRun = LinuxBedrockRuntime::findUmuRun(dataRoot);
     if (!protonDir.isEmpty() && !umuRun.isEmpty() && exePath.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive)) {
-        const QString compatData = LinuxBedrockRuntime::compatDataDir(QString());
+        const QString compatData = LinuxBedrockRuntime::compatDataDir(dataRoot);
         QDir().mkpath(QDir(compatData).filePath(QStringLiteral("pfx")));
-        const QString deps = LinuxBedrockRuntime::depsDir(QString());
+        const QString deps = LinuxBedrockRuntime::depsDir(dataRoot);
         const QString gameDir = QFileInfo(exePath).absolutePath();
         for (const char* dll : { "XCurl.dll", "libHttpClient.GDK.dll" }) {
             const QString src = QDir(deps).filePath(QLatin1String(dll));
@@ -316,12 +317,12 @@ bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString
             if (QFileInfo::exists(src) && !QFileInfo::exists(dst))
                 QFile::copy(src, dst);
         }
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        QProcessEnvironment env = instance ? instance->createLaunchEnvironment() : QProcessEnvironment::systemEnvironment();
         env.insert(QStringLiteral("WINEPREFIX"), QDir(compatData).filePath(QStringLiteral("pfx")));
         env.insert(QStringLiteral("PROTONPATH"), protonDir);
         env.insert(QStringLiteral("GAMEID"), QStringLiteral("umu-default"));
         env.insert(QStringLiteral("WINEDLLOVERRIDES"), QStringLiteral("XCurl=n;libHttpClient.GDK=n;cryptbase=n,b"));
-        env.insert(QStringLiteral("XODUS_HOME"), LinuxBedrockRuntime::xodusHomeDir(QString()));
+        env.insert(QStringLiteral("XODUS_HOME"), LinuxBedrockRuntime::xodusHomeDir(dataRoot));
         if (qEnvironmentVariableIsEmpty("DISPLAY") && !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY"))
             env.insert(QStringLiteral("PROTON_ENABLE_WAYLAND"), QStringLiteral("1"));
         QProcess proc;
