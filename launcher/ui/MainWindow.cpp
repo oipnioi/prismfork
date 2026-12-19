@@ -1285,7 +1285,7 @@ void MainWindow::updateHeroCard()
                     preflightWarning = tr("Bedrock install path is not configured.");
                 }
 #ifdef Q_OS_LINUX
-                else if (LinuxBedrockRuntime::findProtonDir(APPLICATION->dataRoot()).isEmpty()
+                else if (!LinuxBedrockRuntime::isRuntimeReady(APPLICATION->dataRoot())
                          && FS::ResolveExecutable(QStringLiteral("mcpelauncher-client")).isEmpty()) {
                     preflightWarning = tr("Linux Bedrock runtime missing.");
                 }

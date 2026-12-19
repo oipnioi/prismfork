@@ -69,15 +69,17 @@ runs:
         INSTALL_APPIMAGE_DIR: install-appdir
 
         GPG_PRIVATE_KEY: ${{ inputs.gpg-private-key }}
+        GPG_PRIVATE_KEY_ID: ${{ inputs.gpg-private-key-id }}
+        BUILD_TYPE: ${{ inputs.build-type }}
       run: |
-        cmake --install ${{ env.BUILD_DIR }} --config ${{ inputs.build-type }} --prefix ${{ env.INSTALL_APPIMAGE_DIR }}
+        cmake --install "$BUILD_DIR" --config "$BUILD_TYPE" --prefix "$INSTALL_APPIMAGE_DIR"
 
-        if [ '${{ inputs.gpg-private-key-id }}' != '' ]; then
+        if [ -n "$GPG_PRIVATE_KEY_ID" ]; then
           echo "$GPG_PRIVATE_KEY" > privkey.asc
           gpg --import privkey.asc
-          gpg --export --armor ${{ inputs.gpg-private-key-id }} > pubkey.asc
+          gpg --export --armor "$GPG_PRIVATE_KEY_ID" > pubkey.asc
         else
-          echo ":warning: Skipped code signing for Linux AppImage, as gpg key was not present." >> $GITHUB_STEP_SUMMARY
+          echo ":warning: Skipped code signing for Linux AppImage, as gpg key was not present." >> "$GITHUB_STEP_SUMMARY"
         fi
 
         UBUNTU_LIB_PATH="/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)/"

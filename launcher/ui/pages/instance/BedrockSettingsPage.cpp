@@ -129,7 +129,7 @@ BedrockSettingsPage::BedrockSettingsPage(BedrockInstance* instance, QWidget* par
         auto* rtStatus = new QLabel(this);
         auto* rtBtn = new QPushButton(tr("Install / Repair"), this);
         auto updateRt = [rtStatus]() {
-            const bool ready = !LinuxBedrockRuntime::findProtonDir(APPLICATION->dataRoot()).isEmpty();
+            const bool ready = LinuxBedrockRuntime::isRuntimeReady(APPLICATION->dataRoot());
             rtStatus->setText(ready ? tr("Status: Ready") : tr("Status: Missing"));
         };
         updateRt();

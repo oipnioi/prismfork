@@ -84,7 +84,7 @@ BedrockPage::BedrockPage(NewInstanceDialog* dialog, QWidget* parent)
         auto* rtLabel = new QLabel(this);
         auto* rtBtn = new QPushButton(tr("Install / Repair Runtime"), this);
         auto updateRtStatus = [rtLabel]() {
-            const bool ready = !LinuxBedrockRuntime::findProtonDir(APPLICATION->dataRoot()).isEmpty();
+            const bool ready = LinuxBedrockRuntime::isRuntimeReady(APPLICATION->dataRoot());
             rtLabel->setText(ready ? tr("Linux Bedrock Runtime (GDK-Proton): Ready")
                                    : tr("Linux Bedrock Runtime (GDK-Proton): Missing"));
         };

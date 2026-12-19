@@ -12,10 +12,12 @@ runs:
   steps:
     - name: Install dependencies
       shell: bash
+      env:
+        BUILD_TYPE: ${{ inputs.build-type }}
       run: |
         brew update
         brew install ninja extra-cmake-modules temurin@17
-        if [ "${{ inputs.build-type }}" = "Debug" ]; then
+        if [ "$BUILD_TYPE" = "Debug" ]; then
           brew install mono
         fi
 

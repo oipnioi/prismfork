@@ -107,7 +107,8 @@ QString findProtonDir(const QString& dataRoot)
 {
     const QDir dir(protonDir(dataRoot));
     for (const QFileInfo& fi : dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-        if (QFileInfo::exists(QDir(fi.absoluteFilePath()).filePath(QStringLiteral("proton"))))
+        const QFileInfo protonBin(QDir(fi.absoluteFilePath()).filePath(QStringLiteral("proton")));
+        if (protonBin.exists() && protonBin.isExecutable())
             return fi.absoluteFilePath();
     }
     return {};
@@ -115,19 +116,19 @@ QString findProtonDir(const QString& dataRoot)
 
 QString findUmuRun(const QString& dataRoot)
 {
-    const QString direct = QDir(umuDir(dataRoot)).filePath(QStringLiteral("umu-run"));
-    if (QFileInfo::exists(direct))
-        return direct;
-    const QString nested = QDir(umuDir(dataRoot)).filePath(QStringLiteral("umu/umu-run"));
-    if (QFileInfo::exists(nested))
-        return nested;
+    const QFileInfo direct(QDir(umuDir(dataRoot)).filePath(QStringLiteral("umu-run")));
+    if (direct.exists() && direct.isExecutable())
+        return direct.absoluteFilePath();
+    const QFileInfo nested(QDir(umuDir(dataRoot)).filePath(QStringLiteral("umu/umu-run")));
+    if (nested.exists() && nested.isExecutable())
+        return nested.absoluteFilePath();
     return {};
 }
 
 QString findXodusCli(const QString& dataRoot)
 {
-    const QString bin = QDir(xodusDir(dataRoot)).filePath(QStringLiteral("xodus-cli"));
-    return QFileInfo::exists(bin) ? bin : QString();
+    const QFileInfo bin(QDir(xodusDir(dataRoot)).filePath(QStringLiteral("xodus-cli")));
+    return (bin.exists() && bin.isExecutable()) ? bin.absoluteFilePath() : QString();
 }
 
 bool isRuntimeReady(const QString& dataRoot)
