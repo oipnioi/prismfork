@@ -365,7 +365,14 @@ void BedrockSettingsPage::installLeviLoader()
     const QString dst = QDir(m_instance->installPath()).filePath(QStringLiteral("LeviLauncher.dll"));
     const QFileInfo srcInfo(src);
     const QFileInfo dstInfo(dst);
-    if (srcInfo.exists() && dstInfo.exists() && srcInfo.canonicalFilePath() == dstInfo.canonicalFilePath()) {
+    if (srcInfo.exists() && dstInfo.exists()
+        && QString::compare(srcInfo.canonicalFilePath(), dstInfo.canonicalFilePath(),
+#ifdef Q_OS_WIN
+                            Qt::CaseInsensitive
+#else
+                            Qt::CaseSensitive
+#endif
+                            ) == 0) {
         QMessageBox::information(this, tr("Already Installed"), tr("LeviLauncher.dll is already installed at:\n%1").arg(dst));
         return;
     }
