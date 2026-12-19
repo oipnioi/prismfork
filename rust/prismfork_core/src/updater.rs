@@ -12,18 +12,51 @@ pub struct ParsedReleaseInfo {
     pub is_newer: bool,
 }
 
-fn parse_ver_tuple(raw: &str) -> Vec<u32> {
+fn parse_ver_parts(raw: &str) -> (Vec<u32>, Option<&str>) {
     let clean = raw.trim().trim_start_matches(['v', 'V']);
-    let main_part = clean.split(['-', '+']).next().unwrap_or("");
-    main_part
-        .split('.')
-        .filter_map(|p| p.parse::<u32>().ok())
-        .collect()
+    let without_build = clean.split('+').next().unwrap_or("");
+    let (main_part, pre) = match without_build.split_once('-') {
+        Some((m, p)) => (m, if p.is_empty() { None } else { Some(p) }),
+        None => (without_build, None),
+    };
+    let nums = main_part.split('.').filter_map(|p| p.parse::<u32>().ok()).collect();
+    (nums, pre)
+}
+
+fn compare_prerelease(a: Option<&str>, b: Option<&str>) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a, b) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(pa), Some(pb)) => {
+            let mut ia = pa.split('.');
+            let mut ib = pb.split('.');
+            loop {
+                match (ia.next(), ib.next()) {
+                    (None, None) => return Ordering::Equal,
+                    (None, Some(_)) => return Ordering::Less,
+                    (Some(_), None) => return Ordering::Greater,
+                    (Some(sa), Some(sb)) => {
+                        let ord = match (sa.parse::<u64>(), sb.parse::<u64>()) {
+                            (Ok(na), Ok(nb)) => na.cmp(&nb),
+                            (Ok(_), Err(_)) => Ordering::Less,
+                            (Err(_), Ok(_)) => Ordering::Greater,
+                            (Err(_), Err(_)) => sa.cmp(sb),
+                        };
+                        if ord != Ordering::Equal {
+                            return ord;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub fn is_version_newer(latest_tag: &str, current_version: &str) -> bool {
-    let a = parse_ver_tuple(latest_tag);
-    let b = parse_ver_tuple(current_version);
+    let (a, pre_a) = parse_ver_parts(latest_tag);
+    let (b, pre_b) = parse_ver_parts(current_version);
     let max_len = a.len().max(b.len());
     for i in 0..max_len {
         let va = *a.get(i).unwrap_or(&0);
@@ -32,7 +65,7 @@ pub fn is_version_newer(latest_tag: &str, current_version: &str) -> bool {
             return va > vb;
         }
     }
-    false
+    compare_prerelease(pre_a, pre_b) == std::cmp::Ordering::Greater
 }
 
 pub fn parse_github_release(json: &[u8], current_version: &str) -> Option<ParsedReleaseInfo> {

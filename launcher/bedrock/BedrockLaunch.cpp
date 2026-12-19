@@ -304,7 +304,7 @@ bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString
     return true;
 #elif defined(Q_OS_LINUX)
     qint64 pid = 0;
-    const QString dataRoot = APPLICATION->dataRoot();
+    const QString dataRoot = APPLICATION ? APPLICATION->dataRoot() : QString();
     const QString protonDir = LinuxBedrockRuntime::findProtonDir(dataRoot);
     const QString umuRun = LinuxBedrockRuntime::findUmuRun(dataRoot);
     if (!protonDir.isEmpty() && !umuRun.isEmpty() && exePath.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive)) {

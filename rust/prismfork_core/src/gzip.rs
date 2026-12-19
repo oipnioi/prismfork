@@ -6,13 +6,19 @@ use flate2::Compression;
 
 use crate::PfByteBuffer;
 
+const MAX_GZIP_OUTPUT_BYTES: u64 = 128 * 1024 * 1024;
+
 pub fn gzip_unzip(input: &[u8]) -> Option<Vec<u8>> {
     if input.is_empty() {
         return Some(Vec::new());
     }
-    let mut decoder = GzDecoder::new(input);
+    let decoder = GzDecoder::new(input);
+    let mut limited = decoder.take(MAX_GZIP_OUTPUT_BYTES + 1);
     let mut out = Vec::new();
-    decoder.read_to_end(&mut out).ok()?;
+    limited.read_to_end(&mut out).ok()?;
+    if out.len() as u64 > MAX_GZIP_OUTPUT_BYTES {
+        return None;
+    }
     Some(out)
 }
 

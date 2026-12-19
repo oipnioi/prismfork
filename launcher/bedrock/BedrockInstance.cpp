@@ -332,8 +332,10 @@ void BedrockInstance::populateLaunchMenu(QMenu* menu)
 
     menu->addSeparator();
     auto* openDataAct = menu->addAction(tr("Open com.mojang"));
-    QObject::connect(openDataAct, &QAction::triggered, menu, [this]() {
-        const QString path = comMojangPath();
+    QObject::connect(openDataAct, &QAction::triggered, menu, [self]() {
+        if (!self)
+            return;
+        const QString path = self->comMojangPath();
         QDir().mkpath(path);
         DesktopServices::openPath(path, true);
     });

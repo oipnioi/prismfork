@@ -1327,8 +1327,9 @@ void MainWindow::updateHeroCard()
                 m_heroProgressBar->setVisible(true);
                 const qint64 total = launchTask->getTotalProgress();
                 if (total > 0) {
-                    m_heroProgressBar->setRange(0, static_cast<int>(total));
-                    m_heroProgressBar->setValue(static_cast<int>(launchTask->getProgress()));
+                    const qint64 prog = launchTask->getProgress();
+                    m_heroProgressBar->setRange(0, 100);
+                    m_heroProgressBar->setValue(qBound(0, static_cast<int>((prog * 100) / total), 100));
                 } else {
                     m_heroProgressBar->setRange(0, 0);
                 }

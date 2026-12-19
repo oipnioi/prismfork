@@ -93,6 +93,9 @@ BedrockSettingsPage::BedrockSettingsPage(BedrockInstance* instance, QWidget* par
     toolsRow->addWidget(m_importContentBtn);
     toolsRow->addWidget(m_openDataBtn);
     toolsRow->addWidget(m_installLoaderBtn);
+#ifndef Q_OS_WIN
+    m_installLoaderBtn->setVisible(false);
+#endif
     toolsRow->addStretch(1);
     formLayout->addRow(tr("Content & Tools:"), toolsRow);
 
@@ -299,8 +302,11 @@ void BedrockSettingsPage::scanInstalled()
 void BedrockSettingsPage::updateDetectedPath()
 {
     const QString configuredPath = m_instance ? m_instance->installPath().trimmed() : QString();
+    const QString configuredFamily = m_instance ? m_instance->packageFamilyName().trimmed().toLower() : QString();
     const QString familyKey = m_familyCombo->currentText().trimmed().toLower();
-    const QString path = !configuredPath.isEmpty() ? configuredPath : m_detectedPaths.value(familyKey);
+    const QString path = (!familyKey.isEmpty() && familyKey != configuredFamily)
+                             ? m_detectedPaths.value(familyKey)
+                             : (!configuredPath.isEmpty() ? configuredPath : m_detectedPaths.value(familyKey));
     if (familyKey.isEmpty() && configuredPath.isEmpty()) {
         m_installPathLabel->setText(tr("No package family configured"));
     } else if (path.isEmpty()) {
@@ -357,11 +363,33 @@ void BedrockSettingsPage::installLeviLoader()
     if (src.isEmpty())
         return;
     const QString dst = QDir(m_instance->installPath()).filePath(QStringLiteral("LeviLauncher.dll"));
-    QFile::remove(dst);
-    if (!QFile::copy(src, dst)) {
-        QMessageBox::warning(this, tr("Install Failed"), tr("Could not copy LeviLauncher.dll to %1.").arg(dst));
+    const QFileInfo srcInfo(src);
+    const QFileInfo dstInfo(dst);
+    if (srcInfo.exists() && dstInfo.exists() && srcInfo.canonicalFilePath() == dstInfo.canonicalFilePath()) {
+        QMessageBox::information(this, tr("Already Installed"), tr("LeviLauncher.dll is already installed at:\n%1").arg(dst));
         return;
     }
+    const QString tmp = dst + QStringLiteral(".tmp");
+    QFile::remove(tmp);
+    if (!QFile::copy(src, tmp)) {
+        QMessageBox::warning(this, tr("Install Failed"), tr("Could not copy LeviLauncher.dll to %1.").arg(tmp));
+        return;
+    }
+    const QString bak = dst + QStringLiteral(".bak");
+    QFile::remove(bak);
+    if (dstInfo.exists() && !QFile::rename(dst, bak)) {
+        QFile::remove(tmp);
+        QMessageBox::warning(this, tr("Install Failed"), tr("Could not replace existing LeviLauncher.dll at %1.").arg(dst));
+        return;
+    }
+    if (!QFile::rename(tmp, dst)) {
+        if (QFileInfo::exists(bak))
+            QFile::rename(bak, dst);
+        QFile::remove(tmp);
+        QMessageBox::warning(this, tr("Install Failed"), tr("Could not finalize LeviLauncher.dll at %1.").arg(dst));
+        return;
+    }
+    QFile::remove(bak);
     QMessageBox::information(this, tr("Installed"), tr("Installed LeviLauncher.dll to:\n%1").arg(dst));
 }
 
