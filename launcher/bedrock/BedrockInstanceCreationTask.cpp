@@ -550,11 +550,11 @@ void BedrockInstanceCreationTask::extractAndRegisterUwp(const QString& installer
 
     const QString stageDir = installDir + QStringLiteral(".staging");
     QDir(stageDir).removeRecursively();
-    QDir(installDir).removeRecursively();
 
     extractUwpArchive(installerPath, stageDir, [this, stageDir, installDir, registerExtractedDir]() {
         const QString bundleManifest = QDir(stageDir).filePath(QStringLiteral("AppxMetadata/AppxBundleManifest.xml"));
         if (!QFileInfo::exists(bundleManifest)) {
+            QDir(installDir).removeRecursively();
             if (!QDir().rename(stageDir, installDir)) {
                 emitFailed(tr("Failed to finalize extracted package folder at %1").arg(installDir));
                 return;
@@ -580,6 +580,7 @@ void BedrockInstanceCreationTask::extractAndRegisterUwp(const QString& installer
         QDir(innerStageDir).removeRecursively();
         extractUwpArchive(nestedAppx, innerStageDir, [this, stageDir, innerStageDir, installDir, registerExtractedDir]() {
             QDir(stageDir).removeRecursively();
+            QDir(installDir).removeRecursively();
             if (!QDir().rename(innerStageDir, installDir)) {
                 QDir(innerStageDir).removeRecursively();
                 emitFailed(tr("Failed to finalize extracted UWP folder at %1").arg(installDir));
@@ -682,6 +683,8 @@ void BedrockInstanceCreationTask::registerGdkPackage(const QString& msixvcPath)
             auto* watcher = new QFutureWatcher<QList<BedrockVersionPtr>>(this);
             connect(watcher, &QFutureWatcher<QList<BedrockVersionPtr>>::finished, this, [this, watcher]() {
                 watcher->deleteLater();
+                if (getState() == State::AbortedByUser)
+                    return;
                 const auto installed = watcher->result();
                 if (auto best = BedrockVersionList::selectBestPackage(installed, m_packageFamilyName, {}, true, false))
                     m_installPath = best->installLocation;

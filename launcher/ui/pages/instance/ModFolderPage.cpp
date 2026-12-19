@@ -147,15 +147,19 @@ ModFolderPage::ModFolderPage(BaseInstance* inst, ModFolderModel* model, QWidget*
         }
         const QDir modelDir(m_model->dir().absolutePath());
         const QDir snapDir(latestSnap);
-        for (const QFileInfo& fi : modelDir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot)) {
+        for (const QFileInfo& fi : modelDir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot)) {
             if (!snapDir.exists(fi.fileName())) {
-                QFile::remove(fi.absoluteFilePath());
+                if (fi.isDir())
+                    QDir(fi.absoluteFilePath()).removeRecursively();
+                else
+                    QFile::remove(fi.absoluteFilePath());
             }
         }
         FS::copy(latestSnap, m_model->dir().absolutePath()).overwrite(true)();
         m_model->update();
         updateRollbackEnabled();
     });
+    rollbackAct->setObjectName(QStringLiteral("pfRollbackAct"));
     ui->actionsToolbar->insertActionAfter(ui->actionUnlockUpdates, rollbackAct);
 }
 
@@ -328,6 +332,19 @@ void ModFolderPage::updateMods(bool includeDeps, std::vector<ModPlatform::Indexe
     }
 
     if (updateDialog.exec() != 0) {
+        if (m_instance) {
+            const QString rbDirPath = QDir(m_instance->instanceRoot()).filePath(QStringLiteral(".pf_rollback"));
+            QDir().mkpath(rbDirPath);
+            const QString rbSnap = QDir(rbDirPath).filePath(QStringLiteral("mods_%1").arg(QDateTime::currentSecsSinceEpoch()));
+            FS::copy(m_model->dir().absolutePath(), rbSnap)();
+
+            QDir rbDir(rbDirPath);
+            const QFileInfoList snaps = rbDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time);
+            for (int i = 3; i < snaps.size(); ++i) {
+                QDir(snaps.at(i).absoluteFilePath()).removeRecursively();
+            }
+        }
+
         auto* tasks = new ConcurrentTask("Download Mods", APPLICATION->settings()->get("NumberOfConcurrentDownloads").toInt());
         connect(tasks, &Task::failed, [this, tasks](const QString& reason) {
             CustomMessageBox::selectable(this, tr("Error"), reason, QMessageBox::Critical)->show();
@@ -354,6 +371,10 @@ void ModFolderPage::updateMods(bool includeDeps, std::vector<ModPlatform::Indexe
         loadDialog.execWithTask(tasks);
 
         m_model->update();
+        if (auto* rollbackAct = findChild<QAction*>(QStringLiteral("pfRollbackAct"))) {
+            const QDir rbDir(QDir(m_instance->instanceRoot()).filePath(QStringLiteral(".pf_rollback")));
+            rollbackAct->setEnabled(rbDir.exists() && !rbDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
+        }
     }
 }
 

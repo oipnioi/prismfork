@@ -202,6 +202,7 @@ LogPage::LogPage(BaseInstance* instance, QWidget* parent) : QWidget(parent), ui(
             }
         };
 
+        m_runDiagnose = runDiagnose;
         connect(diagnoseBtn, &QPushButton::clicked, this, runDiagnose);
         if (m_instance) {
             if (m_instance->hasCrashed()) {
@@ -211,6 +212,13 @@ LogPage::LogPage(BaseInstance* instance, QWidget* parent) : QWidget(parent), ui(
                 if (!running && m_instance && m_instance->hasCrashed()) {
                     runDiagnose();
                 }
+            });
+        }
+        if (m_process) {
+            QObject::disconnect(m_diagnoseFailedConn);
+            m_diagnoseFailedConn = connect(m_process, &Task::failed, this, [this](const QString&) {
+                if (m_runDiagnose)
+                    m_runDiagnose();
             });
         }
 
@@ -274,10 +282,15 @@ void LogPage::UIToModelState()
 
 void LogPage::setInstanceLaunchTaskChanged(LaunchTask* proc, bool initial)
 {
+    QObject::disconnect(m_diagnoseFailedConn);
     m_process = proc;
     if (m_process) {
         m_model = proc->getLogModel();
         m_proxy->setSourceModel(m_model.get());
+        m_diagnoseFailedConn = connect(m_process, &Task::failed, this, [this](const QString&) {
+            if (m_runDiagnose)
+                m_runDiagnose();
+        });
         if (initial) {
             modelStateToUI();
         } else {

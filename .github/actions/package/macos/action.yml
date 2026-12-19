@@ -41,16 +41,20 @@ runs:
   steps:
     - name: Fetch codesign certificate
       shell: bash
+      env:
+        APPLE_CODESIGN_CERT: ${{ inputs.apple-codesign-cert }}
+        APPLE_CODESIGN_ID: ${{ inputs.apple-codesign-id }}
+        APPLE_CODESIGN_PASSWORD: ${{ inputs.apple-codesign-password }}
       run: |
-        echo '${{ inputs.apple-codesign-cert }}' | base64 --decode > codesign.p12
-        if [ -n '${{ inputs.apple-codesign-id }}' ]; then
-          security create-keychain -p '${{ inputs.apple-codesign-password }}' build.keychain
+        echo "$APPLE_CODESIGN_CERT" | base64 --decode > codesign.p12
+        if [ -n "$APPLE_CODESIGN_ID" ]; then
+          security create-keychain -p "$APPLE_CODESIGN_PASSWORD" build.keychain
           security default-keychain -s build.keychain
-          security unlock-keychain -p '${{ inputs.apple-codesign-password }}' build.keychain
-          security import codesign.p12 -k build.keychain -P '${{ inputs.apple-codesign-password }}' -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k '${{ inputs.apple-codesign-password }}' build.keychain
+          security unlock-keychain -p "$APPLE_CODESIGN_PASSWORD" build.keychain
+          security import codesign.p12 -k build.keychain -P "$APPLE_CODESIGN_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$APPLE_CODESIGN_PASSWORD" build.keychain
         else
-          echo ":warning: Using ad-hoc code signing for macOS, as certificate was not present." >> $GITHUB_STEP_SUMMARY
+          echo ":warning: Using ad-hoc code signing for macOS, as certificate was not present." >> "$GITHUB_STEP_SUMMARY"
         fi
 
     - name: Package
@@ -58,14 +62,15 @@ runs:
       env:
         BUILD_DIR: build
         INSTALL_DIR: install
+        BUILD_TYPE: ${{ inputs.build-type }}
+        APPLE_CODESIGN_ID: ${{ inputs.apple-codesign-id }}
       run: |
-        cmake --install ${{ env.BUILD_DIR }} --config ${{ inputs.build-type }}
+        cmake --install "$BUILD_DIR" --config "$BUILD_TYPE"
 
-        cd ${{ env.INSTALL_DIR }}
+        cd "$INSTALL_DIR"
         chmod +x "prismfork.app/Contents/MacOS/prismfork"
 
-        if [ -n '${{ inputs.apple-codesign-id }}' ]; then
-          APPLE_CODESIGN_ID='${{ inputs.apple-codesign-id }}'
+        if [ -n "$APPLE_CODESIGN_ID" ]; then
           ENTITLEMENTS_FILE='../program_info/App.entitlements'
         else
           APPLE_CODESIGN_ID='-'
@@ -82,20 +87,23 @@ runs:
       shell: bash
       env:
         INSTALL_DIR: install
+        APPLE_NOTARIZE_APPLE_ID: ${{ inputs.apple-notarize-apple-id }}
+        APPLE_NOTARIZE_TEAM_ID: ${{ inputs.apple-notarize-team-id }}
+        APPLE_NOTARIZE_PASSWORD: ${{ inputs.apple-notarize-password }}
       run: |
-        cd ${{ env.INSTALL_DIR }}
+        cd "$INSTALL_DIR"
 
-        if [ -n '${{ inputs.apple-notarize-password }}' ]; then
+        if [ -n "$APPLE_NOTARIZE_PASSWORD" ]; then
           ditto -c -k --sequesterRsrc --keepParent "PrismFork.app" ../PrismFork.zip
           xcrun notarytool submit ../PrismFork.zip \
             --wait --progress \
-            --apple-id '${{ inputs.apple-notarize-apple-id }}' \
-            --team-id '${{ inputs.apple-notarize-team-id }}' \
-            --password '${{ inputs.apple-notarize-password }}'
+            --apple-id "$APPLE_NOTARIZE_APPLE_ID" \
+            --team-id "$APPLE_NOTARIZE_TEAM_ID" \
+            --password "$APPLE_NOTARIZE_PASSWORD"
 
           xcrun stapler staple "PrismFork.app"
         else
-          echo ":warning: Skipping notarization as credentials are not present." >> $GITHUB_STEP_SUMMARY
+          echo ":warning: Skipping notarization as credentials are not present." >> "$GITHUB_STEP_SUMMARY"
         fi
         ditto -c -k --sequesterRsrc --keepParent "PrismFork.app" ../PrismFork.zip
 
@@ -103,8 +111,9 @@ runs:
       shell: bash
       env:
         INSTALL_DIR: install
+        VERSION: ${{ inputs.version }}
       run: |
-        cd ${{ env.INSTALL_DIR }}
+        cd "$INSTALL_DIR"
 
         mkdir -p src
         cp -R "PrismFork.app" src/
@@ -112,26 +121,28 @@ runs:
         ln -s /Applications src/
 
         hdiutil create \
-            -volname "PrismFork ${{ inputs.version }}" \
+            -volname "PrismFork $VERSION" \
             -srcfolder src \
             -ov -format ULMO \
             "../PrismFork.dmg"
 
     - name: Make Sparkle signature
       shell: bash
+      env:
+        SPARKLE_ED25519_KEY: ${{ inputs.sparkle-ed25519-key }}
       run: |
-        if [ '${{ inputs.sparkle-ed25519-key }}' != '' ]; then
-          echo '${{ inputs.sparkle-ed25519-key }}' > ed25519-priv.pem
-          signature_zip=$(/opt/homebrew/opt/openssl@3/bin/openssl pkeyutl -sign -rawin -in ${{ github.workspace }}/PrismFork.zip -inkey ed25519-priv.pem | openssl base64 | tr -d \\n)
-          signature_dmg=$(/opt/homebrew/opt/openssl@3/bin/openssl pkeyutl -sign -rawin -in ${{ github.workspace }}/PrismFork.dmg -inkey ed25519-priv.pem | openssl base64 | tr -d \\n)
+        if [ -n "$SPARKLE_ED25519_KEY" ]; then
+          echo "$SPARKLE_ED25519_KEY" > ed25519-priv.pem
+          signature_zip=$(/opt/homebrew/opt/openssl@3/bin/openssl pkeyutl -sign -rawin -in "$GITHUB_WORKSPACE/PrismFork.zip" -inkey ed25519-priv.pem | openssl base64 | tr -d \\n)
+          signature_dmg=$(/opt/homebrew/opt/openssl@3/bin/openssl pkeyutl -sign -rawin -in "$GITHUB_WORKSPACE/PrismFork.dmg" -inkey ed25519-priv.pem | openssl base64 | tr -d \\n)
           rm ed25519-priv.pem
-          cat >> $GITHUB_STEP_SUMMARY << EOF
+          cat >> "$GITHUB_STEP_SUMMARY" << EOF
         ### Artifact Information :information_source:
         - :memo: Sparkle Signature (ed25519): \`$signature_zip\` (ZIP)
         - :memo: Sparkle Signature (ed25519): \`$signature_dmg\` (DMG)
         EOF
         else
-          cat >> $GITHUB_STEP_SUMMARY << EOF
+          cat >> "$GITHUB_STEP_SUMMARY" << EOF
         ### Artifact Information :information_source:
         - :warning: Sparkle Signature (ed25519): No private key available (likely a pull request or fork)
         EOF

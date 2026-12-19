@@ -1323,16 +1323,26 @@ void MainWindow::updateHeroCard()
             }
         }
         if (m_heroProgressBar) {
+            QObject::disconnect(m_heroTaskProgressConn);
+            QObject::disconnect(m_heroTaskFinishedConn);
             if (auto launchTask = m_selectedInstance->getLaunchTask(); launchTask && launchTask->isRunning()) {
                 m_heroProgressBar->setVisible(true);
-                const qint64 total = launchTask->getTotalProgress();
-                if (total > 0) {
-                    const qint64 prog = launchTask->getProgress();
-                    m_heroProgressBar->setRange(0, 100);
-                    m_heroProgressBar->setValue(qBound(0, static_cast<int>((prog * 100) / total), 100));
-                } else {
-                    m_heroProgressBar->setRange(0, 0);
-                }
+                auto updateBar = [this](qint64 current, qint64 total) {
+                    if (!m_heroProgressBar)
+                        return;
+                    if (total > 0) {
+                        m_heroProgressBar->setRange(0, 100);
+                        m_heroProgressBar->setValue(qBound(0, static_cast<int>((current * 100) / total), 100));
+                    } else {
+                        m_heroProgressBar->setRange(0, 0);
+                    }
+                };
+                updateBar(launchTask->getProgress(), launchTask->getTotalProgress());
+                m_heroTaskProgressConn = connect(launchTask, &Task::progress, this, updateBar);
+                m_heroTaskFinishedConn = connect(launchTask, &Task::finished, this, [this]() {
+                    if (m_heroProgressBar)
+                        m_heroProgressBar->setVisible(false);
+                });
             } else {
                 m_heroProgressBar->setVisible(false);
             }
@@ -1499,6 +1509,8 @@ void MainWindow::changeActiveAccount()
 void MainWindow::defaultAccountChanged()
 {
     repopulateAccountsMenu();
+    if (m_selectedInstance)
+        updateLaunchButton();
 
     MinecraftAccountPtr account = APPLICATION->accounts()->defaultAccount();
 

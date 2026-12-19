@@ -41,13 +41,17 @@ BedrockContentPage::BedrockContentPage(BedrockInstance* instance, QWidget* paren
     auto* importBtn = new QPushButton(tr("Import .mcworld/.mcpack/.mcaddon..."), this);
     auto* backupBtn = new QPushButton(tr("Backup Selected (.zip)"), this);
     auto* deleteBtn = new QPushButton(tr("Delete Selected"), this);
+    auto* refreshBtn = new QPushButton(tr("Refresh"), this);
     auto* openBtn = new QPushButton(tr("Open Folder"), this);
     btnRow->addWidget(importBtn);
     btnRow->addWidget(backupBtn);
     btnRow->addWidget(deleteBtn);
+    btnRow->addWidget(refreshBtn);
     btnRow->addStretch(1);
     btnRow->addWidget(openBtn);
     root->addLayout(btnRow);
+
+    connect(refreshBtn, &QPushButton::clicked, this, [this]() { reloadLists(); });
 
     connect(importBtn, &QPushButton::clicked, this, [this]() {
         if (!m_instance)
@@ -64,9 +68,12 @@ BedrockContentPage::BedrockContentPage(BedrockInstance* instance, QWidget* paren
                 sub = QStringLiteral("minecraftWorlds");
             else if (ext == QLatin1String("mcaddon"))
                 sub = QStringLiteral("behavior_packs");
-            const QString dest = QDir(base).filePath(sub + QLatin1Char('/') + fi.completeBaseName());
+            const QString fileName = fi.fileName();
+            const QString folderName = ext.isEmpty() ? fileName : fileName.left(fileName.size() - ext.size() - 1);
+            const QString dest = QDir(base).filePath(sub + QLatin1Char('/') + folderName);
             QDir().mkpath(dest);
             if (!MMCZip::extractDir(file, dest)) {
+                QDir(dest).removeRecursively();
                 QMessageBox::warning(this, tr("Import Failed"), tr("Failed to extract '%1'.").arg(fi.fileName()));
             }
         }
@@ -152,9 +159,12 @@ void BedrockContentPage::dropEvent(QDropEvent* event)
                                 ? QStringLiteral("minecraftWorlds")
                                 : (ext == QLatin1String("mcaddon") ? QStringLiteral("behavior_packs")
                                                                    : QStringLiteral("resource_packs"));
-        const QString dest = QDir(base).filePath(sub + QLatin1Char('/') + fi.completeBaseName());
+        const QString fileName = fi.fileName();
+        const QString folderName = ext.isEmpty() ? fileName : fileName.left(fileName.size() - ext.size() - 1);
+        const QString dest = QDir(base).filePath(sub + QLatin1Char('/') + folderName);
         QDir().mkpath(dest);
         if (!MMCZip::extractDir(file, dest)) {
+            QDir(dest).removeRecursively();
             QMessageBox::warning(this, tr("Import Failed"), tr("Failed to extract '%1'.").arg(fi.fileName()));
         }
     }

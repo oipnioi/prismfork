@@ -35,6 +35,8 @@
 
 #pragma once
 
+#include <functional>
+
 #include <QIdentityProxyModel>
 #include <QWidget>
 
@@ -102,4 +104,6 @@ class LogPage : public QWidget, public BasePage {
 
     LogFormatProxyModel* m_proxy;
     shared_qobject_ptr<LogModel> m_model;
+    std::function<void()> m_runDiagnose;
+    QMetaObject::Connection m_diagnoseFailedConn;
 };

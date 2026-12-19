@@ -275,6 +275,8 @@ class MainWindow : public QMainWindow {
     QToolButton* m_heroMenuBtn = nullptr;
     QToolButton* m_heroFixBtn = nullptr;
     QProgressBar* m_heroProgressBar = nullptr;
+    QMetaObject::Connection m_heroTaskProgressConn;
+    QMetaObject::Connection m_heroTaskFinishedConn;
     QTabBar* m_editionTabs = nullptr;
     QLineEdit* m_instanceSearchEdit = nullptr;
     QComboBox* m_sortModeCombo = nullptr;

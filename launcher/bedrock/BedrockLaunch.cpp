@@ -373,6 +373,17 @@ bool BedrockLaunch::launchExecutableDirect(const QString& exePath, const QString
 
     QProcess proc;
     proc.setProgram(exePath);
+    QStringList args;
+    if (instance) {
+        if (instance->consumeForceEditorOnce() || instance->enableEditorMode())
+            args << QStringLiteral("-Editor") << QStringLiteral("true");
+        const QString extraArgs = instance->launchArgs().trimmed();
+        if (!extraArgs.isEmpty())
+            args << QProcess::splitCommand(extraArgs);
+        proc.setProcessEnvironment(instance->createLaunchEnvironment());
+    }
+    if (!args.isEmpty())
+        proc.setArguments(args);
     proc.setWorkingDirectory(workingDir);
     qint64 pid = 0;
     if (!proc.startDetached(&pid)) {

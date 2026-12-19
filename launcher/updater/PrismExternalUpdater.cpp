@@ -390,6 +390,12 @@ void PrismExternalUpdater::performUpdate(const QString& versionTag) const
     auto result = proc.startDetached();
     if (!result) {
         qDebug() << "Failed to start updater:" << proc.error() << proc.errorString();
+        const QString url = priv->latestReleaseUrl.isEmpty()
+                                ? QStringLiteral("%1/releases").arg(BuildConfig.UPDATER_GITHUB_REPO)
+                                : priv->latestReleaseUrl;
+        QMessageBox::warning(priv->parent, tr("Update Failed"),
+                             tr("Could not launch the updater (%1). Opening the release page instead.").arg(proc.errorString()));
+        DesktopServices::openUrl(QUrl(url));
         return;
     }
     QCoreApplication::exit();

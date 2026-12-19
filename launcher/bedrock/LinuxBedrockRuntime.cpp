@@ -53,20 +53,52 @@ class ExtractTarTask : public Task {
             return;
         }
         QDir().mkpath(m_destDir);
-        QProcess proc;
-        proc.start(QStringLiteral("tar"), { QStringLiteral("-xf"), m_archivePath, QStringLiteral("-C"), m_destDir });
-        if (!proc.waitForFinished(120000) || proc.exitCode() != 0) {
-            emitFailed(tr("Failed to extract %1: %2").arg(QFileInfo(m_archivePath).fileName(), QString::fromUtf8(proc.readAllStandardError())));
-            return;
+        auto* proc = new QProcess(this);
+        m_proc = proc;
+        connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError) {
+            if (m_proc != proc)
+                return;
+            m_proc = nullptr;
+            const QString err = proc->errorString();
+            proc->deleteLater();
+            emitFailed(tr("Failed to extract %1: %2").arg(QFileInfo(m_archivePath).fileName(), err));
+        });
+        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+                [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
+                    if (m_proc != proc)
+                        return;
+                    m_proc = nullptr;
+                    const QString stdErr = QString::fromUtf8(proc->readAllStandardError());
+                    proc->deleteLater();
+                    if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+                        emitFailed(tr("Failed to extract %1: %2").arg(QFileInfo(m_archivePath).fileName(), stdErr));
+                        return;
+                    }
+                    QFile::remove(m_archivePath);
+                    emitSucceeded();
+                });
+        proc->start(QStringLiteral("tar"), { QStringLiteral("-xf"), m_archivePath, QStringLiteral("-C"), m_destDir });
+    }
+
+    bool abort() override
+    {
+        if (m_proc) {
+            auto* proc = m_proc;
+            m_proc = nullptr;
+            disconnect(proc, nullptr, this, nullptr);
+            proc->kill();
+            proc->deleteLater();
+            emitAborted();
+            return true;
         }
-        QFile::remove(m_archivePath);
-        emitSucceeded();
+        return false;
     }
 
    private:
     QString m_archivePath;
     QString m_destDir;
     QString m_expectedSha256;
+    QProcess* m_proc = nullptr;
 };
 
 }  // namespace
