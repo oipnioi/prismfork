@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "BedrockLaunch.h"
+#include "Application.h"
 #include "prismfork_rust.h"
 
 #include <QCoreApplication>
