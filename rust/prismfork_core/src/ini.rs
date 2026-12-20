@@ -1,8 +1,8 @@
 use std::collections::HashMap;
-use std::panic::catch_unwind;
 
 use crate::PfByteBuffer;
 
+// Matches launcher/settings/INIFile.cpp unescape(): \n, \t, \#, and \X -> X (dropping a stray trailing '\').
 pub fn unescape(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars();
@@ -10,17 +10,10 @@ pub fn unescape(input: &str) -> String {
         if ch == '\\' {
             match chars.next() {
                 Some('n') => out.push('\n'),
-                Some('r') => out.push('\r'),
                 Some('t') => out.push('\t'),
                 Some('#') => out.push('#'),
-                Some('=') => out.push('='),
-                Some('\\') => out.push('\\'),
-                Some('"') => out.push('"'),
-                Some(other) => {
-                    out.push('\\');
-                    out.push(other);
-                }
-                None => out.push('\\'),
+                Some(other) => out.push(other),
+                None => {}
             }
         } else {
             out.push(ch);
@@ -29,12 +22,16 @@ pub fn unescape(input: &str) -> String {
     out
 }
 
+// Matches launcher/settings/INIFile.cpp unquote(): only strip outer quotes when value contains ';', '=', or ','.
 pub fn unquote(input: &str) -> String {
-    let trimmed = input.trim();
-    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
-        trimmed[1..trimmed.len() - 1].to_string()
+    if (input.contains(';') || input.contains('=') || input.contains(','))
+        && input.len() >= 2
+        && input.starts_with('"')
+        && input.ends_with('"')
+    {
+        input[1..input.len() - 1].to_string()
     } else {
-        trimmed.to_string()
+        input.to_string()
     }
 }
 
@@ -67,7 +64,8 @@ pub fn parse_old_file_format(content: &str) -> HashMap<String, String> {
         if let Some((k, v)) = line.split_once('=') {
             let key = k.trim();
             if !key.is_empty() {
-                map.insert(key.to_string(), unescape(&unquote(v)));
+                // Match INIFile.cpp: unescape first, then unquote.
+                map.insert(key.to_string(), unquote(&unescape(v.trim())));
             }
         }
     }
@@ -83,19 +81,18 @@ pub unsafe extern "C" fn pf_ini_parse(
     if out.is_null() || (input.is_null() && len > 0) {
         return false;
     }
-    let slice = if len == 0 { &[] } else { std::slice::from_raw_parts(input, len) };
-    let res = catch_unwind(|| {
-        let s = std::str::from_utf8(slice).ok()?;
+    crate::catch_ffi(|| {
+        let slice = if len == 0 { &[] } else { std::slice::from_raw_parts(input, len) };
+        let Ok(s) = std::str::from_utf8(slice) else {
+            return false;
+        };
         let map = parse_old_file_format(s);
-        serde_json::to_vec(&map).ok()
-    });
-    match res {
-        Ok(Some(bytes)) => {
-            *out = PfByteBuffer::from_vec(bytes);
-            true
-        }
-        _ => false,
-    }
+        let Ok(bytes) = serde_json::to_vec(&map) else {
+            return false;
+        };
+        *out = PfByteBuffer::from_vec(bytes);
+        true
+    })
 }
 
 #[cfg(test)]
@@ -103,12 +100,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_ini_escaped_hash_before_comment() {
-        let src = "color=\\#10B981 # emerald\nname=\"hello \\\"world\\\"\"\n# full comment\n";
+    fn test_ini_escaped_hash_and_unquote_order() {
+        let src = concat!(
+            "color=\\#10B981 # emerald\n",
+            "literal=\\\\# trailing comment\n",
+            "plainQuoted=\"plain\"\n",
+            "Wrapperommand=\"\\\"$INST_JAVA\\\" -jar packwiz.jar =\"\n",
+            "# full comment\n",
+        );
         let map = parse_old_file_format(src);
         assert_eq!(map.get("color").map(|s| s.as_str()), Some("#10B981"));
-        assert_eq!(map.get("name").map(|s| s.as_str()), Some("hello \"world\""));
-        assert_eq!(map.len(), 2);
+        assert_eq!(map.get("literal").map(|s| s.as_str()), Some("\\"));
+        assert_eq!(map.get("plainQuoted").map(|s| s.as_str()), Some("\"plain\""));
+        assert_eq!(
+            map.get("Wrapperommand").map(|s| s.as_str()),
+            Some("\"$INST_JAVA\" -jar packwiz.jar =")
+        );
+        assert_eq!(map.len(), 4);
     }
 
     #[test]

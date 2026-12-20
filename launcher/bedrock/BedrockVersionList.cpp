@@ -74,49 +74,6 @@ constexpr std::array<const char*, 3> kGdkCatalogUrls = {
 inline constexpr int kGdkFetchTimeoutMs = 7000;
 inline constexpr qint64 kGdkCacheTtlSecs = 6 * 3600;
 
-struct NumericVersion {
-    int major = 0;
-    int minor = 0;
-    int patch = 0;
-    int rev = 0;
-    bool valid = false;
-};
-
-NumericVersion parseNumericVersion(const QString& raw, int unpackThreshold)
-{
-    const QStringList parts = raw.trimmed().split(QLatin1Char('.'), Qt::SkipEmptyParts);
-    if (parts.size() < 3 || parts.size() > 4)
-        return {};
-
-    bool ok0 = false, ok1 = false, ok2 = false, ok3 = true;
-    const int major = parts[0].toInt(&ok0);
-    const int minor = parts[1].toInt(&ok1);
-    int patch = parts[2].toInt(&ok2);
-    int rev = (parts.size() == 4) ? parts[3].toInt(&ok3) : 0;
-    if (!ok0 || !ok1 || !ok2 || !ok3 || major < 0 || minor < 0 || patch < 0 || rev < 0)
-        return {};
-
-    // Windows AppX/MSIXVC packages encode <patch>.<rev> into the 3rd component (e.g. 1.26.1301.0 -> 1.26.13.01).
-    if (unpackThreshold >= 0 && rev == 0 && patch >= unpackThreshold) {
-        rev = patch % 100;
-        patch = patch / 100;
-    }
-    return { major, minor, patch, rev, true };
-}
-
-QString formatCanonicalTuple(const NumericVersion& v)
-{
-    return QStringLiteral("%1.%2.%3.%4").arg(v.major).arg(v.minor).arg(v.patch).arg(v.rev);
-}
-
-QString stripChannelPrefix(QString raw)
-{
-    raw = raw.trimmed();
-    static const QRegularExpression kPrefixRe(QStringLiteral("^(?:Release|Preview|Beta)\\s+"), QRegularExpression::CaseInsensitiveOption);
-    raw.remove(kPrefixRe);
-    return raw.trimmed();
-}
-
 int channelSortRank(const QString& channel)
 {
     if (channel.compare(QLatin1String("Release"), Qt::CaseInsensitive) == 0)
@@ -503,7 +460,7 @@ QString BedrockVersionList::canonicalVersionKey(const QString& version, const QS
         pf_free_buffer(out);
         return key;
     }
-    return QStringLiteral("%1:%2").arg(channel.trimmed().toLower(), stripChannelPrefix(version).toLower());
+    return QStringLiteral("%1:%2").arg(channel.trimmed().toLower(), version.trimmed().toLower());
 }
 
 namespace {
@@ -601,12 +558,6 @@ QList<BedrockVersionPtr> BedrockVersionList::mergeInstalledAndCatalog(const QLis
             instCopy->channel = channelForFamily(instCopy->packageFamilyName);
 
         QStringList lookupKeys = { canonicalVersionKey(instCopy->version.toString(), instCopy->channel) };
-        const NumericVersion relaxed = parseNumericVersion(instCopy->version.toString(), 1000);
-        if (relaxed.valid) {
-            const QString relaxedKey = QStringLiteral("%1:%2").arg(instCopy->channel.toLower(), formatCanonicalTuple(relaxed));
-            if (!lookupKeys.contains(relaxedKey))
-                lookupKeys.append(relaxedKey);
-        }
         if (instCopy->channel.compare(QLatin1String("Release"), Qt::CaseInsensitive) == 0) {
             const QString numPart = canonicalVersionKey(instCopy->version.toString(), QStringLiteral("Beta"));
             lookupKeys.append(numPart);
@@ -825,13 +776,14 @@ void BedrockVersionList::sortVersions()
         if (!a || !b)
             return static_cast<bool>(a);
 
-        const NumericVersion na = parseNumericVersion(stripChannelPrefix(a->version.toString()), 1000);
-        const NumericVersion nb = parseNumericVersion(stripChannelPrefix(b->version.toString()), 1000);
-        if (na.valid && nb.valid) {
-            const auto ta = std::tie(na.major, na.minor, na.patch, na.rev);
-            const auto tb = std::tie(nb.major, nb.minor, nb.patch, nb.rev);
-            if (ta != tb)
-                return ta > tb;
+        const QByteArray aUtf8 = a->version.toString().toUtf8();
+        const QByteArray bUtf8 = b->version.toString().toUtf8();
+        int32_t cmp = 0;
+        if (pf_bedrock_compare_versions(reinterpret_cast<const uint8_t*>(aUtf8.constData()), static_cast<size_t>(aUtf8.size()),
+                                        reinterpret_cast<const uint8_t*>(bUtf8.constData()), static_cast<size_t>(bUtf8.size()),
+                                        1000, &cmp)) {
+            if (cmp != 0)
+                return cmp > 0;
         } else if (a->version != b->version) {
             return a->version > b->version;
         }

@@ -37,7 +37,12 @@
 
 #include "Commandline.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <cstdint>
+
+#include "prismfork_rust.h"
 
 /**
  * @file libutil/src/cmdutils.cpp
@@ -48,99 +53,32 @@ namespace Commandline {
 // commandline splitter
 QStringList splitArgs(const QString& args)
 {
+    const QByteArray utf8 = args.toUtf8();
+    PfByteBuffer out{};
+    if (!pf_cmdline_split_args(reinterpret_cast<const uint8_t*>(utf8.constData()), static_cast<size_t>(utf8.size()), &out))
+        return {};
+    const QByteArray json(reinterpret_cast<const char*>(out.ptr), static_cast<qsizetype>(out.len));
+    pf_free_buffer(out);
     QStringList argv;
-    QString current;
-    bool escape = false;
-    QChar inquotes;
-    for (int i = 0; i < args.length(); i++) {
-        QChar cchar = args.at(i);
-
-        // \ escaped
-        if (escape) {
-            current += cchar;
-            escape = false;
-            // in "quotes"
-        } else if (!inquotes.isNull()) {
-            // a backslash only escapes the matching quote or another backslash, so Windows paths survive intact
-            if (cchar == '\\' && i + 1 < args.length() && (args.at(i + 1) == inquotes || args.at(i + 1) == '\\')) {
-                escape = true;
-            } else if (cchar == inquotes) {
-                inquotes = QChar::Null;
-            } else {
-                current += cchar;
-            }
-            // otherwise
-        } else {
-            if (cchar.isSpace()) {
-                if (!current.isEmpty()) {
-                    argv << current;
-                    current.clear();
-                }
-            } else if (cchar == '"' || cchar == '\'') {
-                inquotes = cchar;
-            } else {
-                current += cchar;
-            }
-        }
-    }
-    if (!current.isEmpty()) {
-        argv << current;
-    }
+    for (const QJsonValue& val : QJsonDocument::fromJson(json).array())
+        argv.append(val.toString());
     return argv;
 }
 
 QString expandVariables(const QString& input, const QProcessEnvironment& dict)
 {
-    QString result = input;
-
-    enum class State : std::uint8_t { Base, MaybeBrace, Variable, Brace } state = State::Base;
-    int startIdx = -1;
-    for (int i = 0; i < result.length();) {
-        const QChar c = result.at(i++);
-        switch (state) {
-            case State::Base:
-                if (c == '$') {
-                    state = State::MaybeBrace;
-                }
-                break;
-            case State::MaybeBrace:
-                if (c == '{') {
-                    state = State::Brace;
-                    startIdx = i;
-                } else if (c.isLetterOrNumber() || c == '_') {
-                    state = State::Variable;
-                    startIdx = i - 1;
-                } else {
-                    state = State::Base;
-                }
-                break;
-            case State::Brace:
-                if (c == '}') {
-                    const auto res = dict.value(result.mid(startIdx, i - 1 - startIdx), "");
-                    if (!res.isEmpty()) {
-                        result.replace(startIdx - 2, i - startIdx + 2, res);
-                        i = startIdx - 2 + static_cast<int>(res.length());
-                    }
-                    state = State::Base;
-                }
-                break;
-            case State::Variable:
-                if (!c.isLetterOrNumber() && c != '_') {
-                    const auto res = dict.value(result.mid(startIdx, i - startIdx - 1), "");
-                    if (!res.isEmpty()) {
-                        result.replace(startIdx - 1, i - startIdx, res);
-                        i = startIdx - 1 + static_cast<int>(res.length());
-                    }
-                    state = State::Base;
-                }
-                break;
-        }
+    QJsonObject vars;
+    for (const QString& key : dict.keys())
+        vars.insert(key, dict.value(key));
+    const QByteArray inUtf8 = input.toUtf8();
+    const QByteArray varsUtf8 = QJsonDocument(vars).toJson(QJsonDocument::Compact);
+    PfByteBuffer out{};
+    if (!pf_cmdline_expand_variables(reinterpret_cast<const uint8_t*>(inUtf8.constData()), static_cast<size_t>(inUtf8.size()),
+                                     reinterpret_cast<const uint8_t*>(varsUtf8.constData()), static_cast<size_t>(varsUtf8.size()), &out)) {
+        return input;
     }
-    if (state == State::Variable) {
-        if (const auto res = dict.value(result.mid(startIdx), ""); !res.isEmpty()) {
-            result.replace(startIdx - 1, result.length() - startIdx + 1, res);
-        }
-    }
+    const QString result = QString::fromUtf8(reinterpret_cast<const char*>(out.ptr), static_cast<qsizetype>(out.len));
+    pf_free_buffer(out);
     return result;
 }
 
@@ -155,13 +93,13 @@ QStringList process(const QString& cmd, const QProcessEnvironment& dict)
 
 QString quoteForSplitCommand(const QString& input)
 {
-    if (!input.contains(' ')) {
+    const QByteArray utf8 = input.toUtf8();
+    PfByteBuffer out{};
+    if (!pf_cmdline_quote(reinterpret_cast<const uint8_t*>(utf8.constData()), static_cast<size_t>(utf8.size()), &out))
         return input;
-    }
-
-    QString escaped = input;
-    escaped.replace("\\", R"(\\)").replace("\"", R"(\")");
-    return "\"" + escaped + "\"";
+    const QString result = QString::fromUtf8(reinterpret_cast<const char*>(out.ptr), static_cast<qsizetype>(out.len));
+    pf_free_buffer(out);
+    return result;
 }
 
 }  // namespace Commandline

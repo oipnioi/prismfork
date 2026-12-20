@@ -589,6 +589,16 @@ else()
 endif()
 
 file(GLOB_RECURSE PRISMFORK_RUST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/src/*.rs")
+set(PRISMFORK_RUST_DEPENDS
+    "${PRISMFORK_RUST_MANIFEST}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/Cargo.toml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/include/prismfork_rust.h"
+    ${PRISMFORK_RUST_SOURCES}
+)
+set(PRISMFORK_RUST_LOCK "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.lock")
+if(EXISTS "${PRISMFORK_RUST_LOCK}")
+    list(APPEND PRISMFORK_RUST_DEPENDS "${PRISMFORK_RUST_LOCK}")
+endif()
 
 if(APPLE)
     set(PRISMFORK_MACOS_MIN_VER "${CMAKE_OSX_DEPLOYMENT_TARGET}")
@@ -643,7 +653,7 @@ if(APPLE)
         OUTPUT "${PRISMFORK_RUST_LIB}"
         ${PRISMFORK_RUST_APPLE_COMMANDS}
         ${PRISMFORK_RUST_LIPO_COMMAND}
-        DEPENDS "${PRISMFORK_RUST_MANIFEST}" "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/Cargo.toml" "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/include/prismfork_rust.h" ${PRISMFORK_RUST_SOURCES}
+        DEPENDS ${PRISMFORK_RUST_DEPENDS}
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust"
         COMMENT "Building Rust staticlib prismfork_core (macOS ${PRISMFORK_OSX_ARCHS}, min ${PRISMFORK_MACOS_MIN_VER})"
         VERBATIM
@@ -652,7 +662,7 @@ else()
     add_custom_command(
         OUTPUT "${PRISMFORK_RUST_LIB}"
         COMMAND "${CARGO_EXECUTABLE}" build --release --manifest-path "${PRISMFORK_RUST_MANIFEST}" --target-dir "${PRISMFORK_RUST_TARGET_DIR}"
-        DEPENDS "${PRISMFORK_RUST_MANIFEST}" "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/Cargo.toml" "${CMAKE_CURRENT_SOURCE_DIR}/rust/prismfork_core/include/prismfork_rust.h" ${PRISMFORK_RUST_SOURCES}
+        DEPENDS ${PRISMFORK_RUST_DEPENDS}
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust"
         COMMENT "Building Rust staticlib prismfork_core"
         VERBATIM

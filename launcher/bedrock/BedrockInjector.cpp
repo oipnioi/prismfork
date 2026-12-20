@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "bedrock/BedrockLaunch.h"
+#include "prismfork_rust.h"
 
 namespace {
 
@@ -31,26 +32,14 @@ quint16 readPeMachine(const QString& dllPath, QString* errorOut)
             *errorOut = QObject::tr("Cannot open DLL file: %1").arg(dllPath);
         return 0;
     }
-    const QByteArray head = f.read(4096);
-    if (head.size() < static_cast<qsizetype>(sizeof(IMAGE_DOS_HEADER))) {
+    const QByteArray head = f.read(65536);
+    uint16_t machine = 0;
+    if (!pf_bedrock_read_pe_machine(reinterpret_cast<const uint8_t*>(head.constData()), static_cast<size_t>(head.size()), &machine)) {
         if (errorOut)
-            *errorOut = QObject::tr("File is too small to be a valid DLL.");
+            *errorOut = QObject::tr("File is not a valid PE DLL.");
         return 0;
     }
-    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(head.constData());
-    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 ||
-        dos->e_lfanew + static_cast<LONG>(sizeof(IMAGE_NT_HEADERS)) > head.size()) {
-        if (errorOut)
-            *errorOut = QObject::tr("Invalid PE/DLL header.");
-        return 0;
-    }
-    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(head.constData() + dos->e_lfanew);
-    if (nt->Signature != IMAGE_NT_SIGNATURE) {
-        if (errorOut)
-            *errorOut = QObject::tr("Invalid NT PE signature.");
-        return 0;
-    }
-    return nt->FileHeader.Machine;
+    return machine;
 }
 
 DWORD findPidByProcessName(const QString& processName)
@@ -164,9 +153,16 @@ bool injectDll(const QString& targetProcess,
     const quint16 machine = readPeMachine(fi.absoluteFilePath(), errorOut);
     if (machine == 0)
         return false;
-    if (machine == IMAGE_FILE_MACHINE_I386) {
+#if defined(_M_ARM64) || defined(__aarch64__)
+    constexpr quint16 kExpectedMachine = IMAGE_FILE_MACHINE_ARM64;
+#else
+    constexpr quint16 kExpectedMachine = IMAGE_FILE_MACHINE_AMD64;
+#endif
+    if (machine != kExpectedMachine) {
         if (errorOut)
-            *errorOut = QObject::tr("32-bit (x86) DLLs cannot be injected into 64-bit Minecraft.Windows.exe.");
+            *errorOut = QObject::tr("DLL architecture (0x%1) does not match target Minecraft.Windows.exe (0x%2).")
+                            .arg(machine, 4, 16, QLatin1Char('0'))
+                            .arg(kExpectedMachine, 4, 16, QLatin1Char('0'));
         return false;
     }
 

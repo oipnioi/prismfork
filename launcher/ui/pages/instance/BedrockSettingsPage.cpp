@@ -34,6 +34,7 @@
 #include "MMCZip.h"
 #include "bedrock/BedrockInjector.h"
 #include "bedrock/BedrockInstance.h"
+#include "bedrock/BedrockLaunch.h"
 #include "bedrock/BedrockVersionList.h"
 
 BedrockSettingsPage::BedrockSettingsPage(BedrockInstance* instance, QWidget* parent)
@@ -326,22 +327,13 @@ void BedrockSettingsPage::importBedrockContent()
     if (file.isEmpty())
         return;
 
-    const QFileInfo fi(file);
-    const QString ext = fi.suffix().toLower();
-    const QString root = m_instance->comMojangPath();
-    QString subFolder = QStringLiteral("resource_packs");
-    if (ext == QLatin1String("mcworld") || ext == QLatin1String("mctemplate"))
-        subFolder = QStringLiteral("minecraftWorlds");
-    else if (ext == QLatin1String("mcaddon"))
-        subFolder = QStringLiteral("behavior_packs");
-
-    const QString targetDir = QDir(root).filePath(QStringLiteral("%1/%2").arg(subFolder, fi.completeBaseName()));
-    QDir().mkpath(targetDir);
-    if (!MMCZip::extractDir(file, targetDir).has_value()) {
-        QMessageBox::warning(this, tr("Import Failed"), tr("Could not extract %1.").arg(fi.fileName()));
+    QString targetDir;
+    QString err;
+    if (!BedrockLaunch::importContentPackage(m_instance, file, &targetDir, &err)) {
+        QMessageBox::warning(this, tr("Import Failed"), err);
         return;
     }
-    QMessageBox::information(this, tr("Imported"), tr("Imported %1 into:\n%2").arg(fi.fileName(), targetDir));
+    QMessageBox::information(this, tr("Imported"), tr("Imported %1 into:\n%2").arg(QFileInfo(file).fileName(), targetDir));
 }
 
 void BedrockSettingsPage::openComMojangFolder()

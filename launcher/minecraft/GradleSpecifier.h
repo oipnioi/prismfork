@@ -35,9 +35,13 @@
 
 #pragma once
 
-#include <QRegularExpression>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QString>
 #include <QStringList>
+#include <optional>
+
+#include "prismfork_rust.h"
 
 struct GradleSpecifier {
     GradleSpecifier() { m_valid = false; }
@@ -52,23 +56,24 @@ struct GradleSpecifier {
          4 "jdk15"
          5 "jar"
         */
-        static const QRegularExpression s_matcher(
-            QRegularExpression::anchoredPattern("([^:@]+):([^:@]+):([^:@]+)"
-                                                "(?::([^:@]+))?"
-                                                "(?:@([^:@]+))?"));
-        QRegularExpressionMatch match = s_matcher.match(value);
-        m_valid = match.hasMatch();
-        if (!m_valid) {
+        const QByteArray utf8 = value.toUtf8();
+        PfByteBuffer out{};
+        if (!pf_gradle_parse(reinterpret_cast<const uint8_t*>(utf8.constData()), static_cast<size_t>(utf8.size()), &out)) {
+            m_valid = false;
             m_invalidValue = value;
             return;
         }
-        auto elements = match.captured();
-        m_groupId = match.captured(1);
-        m_artifactId = match.captured(2);
-        m_version = match.captured(3);
-        m_classifier = match.captured(4);
-        if (match.lastCapturedIndex() >= 5) {
-            m_extension = match.captured(5);
+        const QByteArray json(reinterpret_cast<const char*>(out.ptr), static_cast<qsizetype>(out.len));
+        pf_free_buffer(out);
+        const QJsonObject obj = QJsonDocument::fromJson(json).object();
+        m_valid = true;
+        m_groupId = obj.value(QStringLiteral("group")).toString();
+        m_artifactId = obj.value(QStringLiteral("artifact")).toString();
+        m_version = obj.value(QStringLiteral("version")).toString();
+        m_classifier = obj.value(QStringLiteral("classifier")).toString();
+        const QJsonValue extVal = obj.value(QStringLiteral("extension"));
+        if (extVal.isString()) {
+            m_extension = extVal.toString();
         }
     }
     QString serialize() const
@@ -102,16 +107,23 @@ struct GradleSpecifier {
         if (!m_valid) {
             return QString();
         }
-        QString filename;
-        if (filenameOverride.isEmpty()) {
-            filename = getFileName();
-        } else {
-            filename = filenameOverride;
+        const QByteArray specUtf8 = serialize().toUtf8();
+        PfByteBuffer out{};
+        if (!pf_gradle_to_path(reinterpret_cast<const uint8_t*>(specUtf8.constData()), static_cast<size_t>(specUtf8.size()), &out)) {
+            return QString();
         }
-        QString path = m_groupId;
-        path.replace('.', '/');
-        path += '/' + m_artifactId + '/' + m_version + '/' + filename;
-        return path;
+        QString basePath = QString::fromUtf8(reinterpret_cast<const char*>(out.ptr), static_cast<qsizetype>(out.len));
+        pf_free_buffer(out);
+        if (filenameOverride.isEmpty()) {
+            return basePath;
+        }
+        const QByteArray overrideUtf8 = filenameOverride.toUtf8();
+        if (filenameOverride.contains(QLatin1Char('/'))
+            || !pf_is_safe_relative_archive_path(reinterpret_cast<const uint8_t*>(overrideUtf8.constData()),
+                                                 static_cast<size_t>(overrideUtf8.size()))) {
+            return QString();
+        }
+        return basePath.left(basePath.lastIndexOf(QLatin1Char('/')) + 1) + filenameOverride;
     }
     inline bool valid() const { return m_valid; }
     inline QString version() const { return m_version; }

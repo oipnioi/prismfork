@@ -20,9 +20,13 @@
 #include "Version.h"
 
 #include <QDebug>
-#include <QRegularExpressionMatch>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QUrl>
 #include <compare>
+
+#include "prismfork_rust.h"
 
 /// qDebug print support for the Version class
 QDebug operator<<(QDebug debug, const Version& v)
@@ -91,66 +95,50 @@ std::strong_ordering Version::Section::operator<=>(const Section& other) const
     return this->value.size() <=> other.value.size();
 }
 
-namespace {
-void removeLeadingZeros(QString& s)
-{
-    s.remove(0, std::distance(s.begin(), std::ranges::find_if_not(s, [](QChar c) { return c == '0'; })));
-}
-}  // namespace
-
 void Version::parse()
 {
-    auto len = m_string.size();
-    for (int i = 0; i < len;) {
-        Section cur(Section::Type::Textual);
-        auto c = m_string.at(i);
-        if (c == '+') {
-            break;  // Ignore appendices
+    const QByteArray utf8 = m_string.toUtf8();
+    PfByteBuffer out{};
+    if (!pf_version_parse_sections(reinterpret_cast<const uint8_t*>(utf8.constData()), static_cast<size_t>(utf8.size()), &out)) {
+        return;
+    }
+    const QByteArray json(reinterpret_cast<const char*>(out.ptr), static_cast<qsizetype>(out.len));
+    pf_free_buffer(out);
+    for (const QJsonValue& item : QJsonDocument::fromJson(json).array()) {
+        const QJsonObject obj = item.toObject();
+        const QString kindStr = obj.value(QStringLiteral("kind")).toString();
+        Section::Type t = Section::Type::Textual;
+        if (kindStr == QLatin1String("numeric")) {
+            t = Section::Type::Numeric;
+        } else if (kindStr == QLatin1String("prerelease")) {
+            t = Section::Type::PreRelease;
+        } else if (kindStr == QLatin1String("null")) {
+            t = Section::Type::Null;
         }
-        // custom: the space is special to handle the strings like "1.20 Pre-Release 1"
-        // this is needed to support Modrinth versions
-        if (c == '-' || c == ' ') {
-            // Add dash to component
-            cur.value += c;
-            i++;
-            // If the next rune is non-digit, mark as pre-release (requires >= 1 non-digit after dash so the component has length > 1)
-            if (i < len && !m_string.at(i).isDigit()) {
-                cur.t = Section::Type::PreRelease;
-            }
-        } else if (c.isDigit()) {
-            // Mark as numeric
-            cur.t = Section::Type::Numeric;
-        }
-        for (; i < len; i++) {
-            auto r = m_string.at(i);
-            if ((r.isDigit() != (cur.t == Section::Type::Numeric))   // starts a new section
-                || (r == ' ' && cur.t == Section::Type::Numeric)     // custom: numeric section then a space is a pre-release
-                || (r == '-' && cur.t != Section::Type::PreRelease)  // "---" is a valid pre-release component
-                || r == '+') {
-                // Run completed (do not consume this rune)
-                break;
-            }
-            // Add rune to current run
-            cur.value += r;
-        }
-        if (!cur.value.isEmpty()) {
-            if (cur.t == Section::Type::Numeric) {
-                removeLeadingZeros(cur.value);
-            }
-            m_sections.append(cur);
-        }
+        m_sections.append(Section(t, obj.value(QStringLiteral("value")).toString()));
     }
 }
 
 std::strong_ordering Version::operator<=>(const Version& other) const
 {
+    const QByteArray aUtf8 = m_string.toUtf8();
+    const QByteArray bUtf8 = other.m_string.toUtf8();
+    int32_t cmp = 0;
+    if (pf_version_compare(reinterpret_cast<const uint8_t*>(aUtf8.constData()), static_cast<size_t>(aUtf8.size()),
+                           reinterpret_cast<const uint8_t*>(bUtf8.constData()), static_cast<size_t>(bUtf8.size()), &cmp)) {
+        if (cmp < 0)
+            return std::strong_ordering::less;
+        if (cmp > 0)
+            return std::strong_ordering::greater;
+        return std::strong_ordering::equal;
+    }
     const auto size = qMax(m_sections.size(), other.m_sections.size());
     for (int i = 0; i < size; ++i) {
         auto sec1 = (i >= m_sections.size()) ? Section() : m_sections.at(i);
         auto sec2 = (i >= other.m_sections.size()) ? Section() : other.m_sections.at(i);
 
-        if (auto cmp = sec1 <=> sec2; cmp != std::strong_ordering::equal) {
-            return cmp;
+        if (auto cmpSec = sec1 <=> sec2; cmpSec != std::strong_ordering::equal) {
+            return cmpSec;
         }
     }
     return std::strong_ordering::equal;

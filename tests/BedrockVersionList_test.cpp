@@ -221,8 +221,11 @@ class BedrockVersionListTest : public QObject {
         QCOMPARE(gdk[0]->packageFamilyName, BedrockVersionList::releaseFamilyName());
         QVERIFY(gdk[0]->isGDK);
         QVERIFY(!gdk[0]->isInstalled);
+        QCOMPARE(gdk[0]->downloadUrls.size(), 1);
         QCOMPARE(gdk[0]->downloadUrls.first(), QStringLiteral("https://assets1.xboxlive.com/test.msixvc"));
         QCOMPARE(gdk[0]->md5, QStringLiteral("deadbeef"));
+        QVERIFY(BedrockVersionList::canonicalVersionKey(QStringLiteral("1.21.100.0"), QStringLiteral("Release"))
+                != BedrockVersionList::canonicalVersionKey(QStringLiteral("1.21.1.0"), QStringLiteral("Release")));
         QCOMPARE(gdk[1]->version.toString(), QStringLiteral("1.26.20.20"));
         QCOMPARE(gdk[1]->channel, QStringLiteral("Preview"));
         QCOMPARE(gdk[1]->packageFamilyName, BedrockVersionList::previewFamilyName());

@@ -111,17 +111,19 @@ pub unsafe extern "C" fn pf_updater_parse_github_release(
     if out.is_null() || (json.is_null() && len > 0) || (current_version.is_null() && current_len > 0) {
         return false;
     }
-    let json_slice = if len == 0 { &[] } else { std::slice::from_raw_parts(json, len) };
-    let ver_slice = if current_len == 0 { &[] } else { std::slice::from_raw_parts(current_version, current_len) };
-    let current = String::from_utf8_lossy(ver_slice);
-    let Some(parsed) = parse_github_release(json_slice, &current) else {
-        return false;
-    };
-    let Ok(bytes) = serde_json::to_vec(&parsed) else {
-        return false;
-    };
-    *out = PfByteBuffer::from_vec(bytes);
-    true
+    crate::catch_ffi(|| {
+        let json_slice = if len == 0 { &[] } else { std::slice::from_raw_parts(json, len) };
+        let ver_slice = if current_len == 0 { &[] } else { std::slice::from_raw_parts(current_version, current_len) };
+        let current = String::from_utf8_lossy(ver_slice);
+        let Some(parsed) = parse_github_release(json_slice, &current) else {
+            return false;
+        };
+        let Ok(bytes) = serde_json::to_vec(&parsed) else {
+            return false;
+        };
+        *out = PfByteBuffer::from_vec(bytes);
+        true
+    })
 }
 
 #[cfg(test)]
@@ -132,6 +134,11 @@ mod tests {
     fn test_version_compare_and_release_parse() {
         assert!(is_version_newer("v1.0.1", "1.0.0"));
         assert!(!is_version_newer("v1.0.0", "1.0.0"));
+        assert!(is_version_newer("1.0.2", "1.0.2-beta"));
+        assert!(!is_version_newer("1.0.2-beta", "1.0.2"));
+        assert!(is_version_newer("1.0.2-beta.2", "1.0.2-beta.1"));
+        assert!(!is_version_newer("1.0.2-beta.1", "1.0.2-beta.2"));
+        assert!(!is_version_newer("1.0.2-beta+build.1", "1.0.2-beta"));
         let json = br#"{"tag_name":"v1.2.0","name":"PrismFork 1.2.0","body":"Notes","html_url":"https://github.com/oipnioi/prismfork/releases/tag/v1.2.0"}"#;
         let info = parse_github_release(json, "1.0.0").unwrap();
         assert!(info.is_newer);

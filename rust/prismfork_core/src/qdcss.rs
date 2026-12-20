@@ -1,7 +1,26 @@
 use crate::PfByteBuffer;
 
 fn is_word_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+}
+
+fn find_closing_quote(bytes: &[u8], start: usize, quote: u8) -> usize {
+    let mut i = start;
+    while i < bytes.len() {
+        if bytes[i] == quote {
+            let mut backslashes = 0;
+            let mut j = i;
+            while j > start && bytes[j - 1] == b'\\' {
+                backslashes += 1;
+                j -= 1;
+            }
+            if backslashes % 2 == 0 {
+                return i;
+            }
+        }
+        i += 1;
+    }
+    bytes.len()
 }
 
 fn skip_ws_and_comments(bytes: &[u8], mut i: usize) -> usize {
@@ -63,20 +82,7 @@ fn parse_rules_block(selector: &str, block: &str, out: &mut Vec<u8>) {
             let quote = bytes[i];
             i += 1;
             let val_start = i;
-            while i < n {
-                if bytes[i] == quote {
-                    let mut backslashes = 0;
-                    let mut j = i;
-                    while j > val_start && bytes[j - 1] == b'\\' {
-                        backslashes += 1;
-                        j -= 1;
-                    }
-                    if backslashes % 2 == 0 {
-                        break;
-                    }
-                }
-                i += 1;
-            }
+            i = find_closing_quote(bytes, val_start, quote);
             value = &block[val_start..i];
             if i < n && bytes[i] == quote {
                 i += 1;
@@ -157,14 +163,8 @@ pub fn parse_qdcss(input: &str) -> Vec<u8> {
             }
             if bytes[i] == b'"' || bytes[i] == b'\'' {
                 let q = bytes[i];
-                i += 1;
-                while i < n {
-                    if bytes[i] == q && bytes[i - 1] != b'\\' {
-                        i += 1;
-                        break;
-                    }
-                    i += 1;
-                }
+                let end = find_closing_quote(bytes, i + 1, q);
+                i = if end < n { end + 1 } else { n };
                 continue;
             }
             i += 1;
@@ -185,10 +185,12 @@ pub unsafe extern "C" fn pf_qdcss_parse(css: *const u8, len: usize, out: *mut Pf
     if out.is_null() || (css.is_null() && len > 0) {
         return false;
     }
-    let slice = if len == 0 { &[] } else { std::slice::from_raw_parts(css, len) };
-    let text = String::from_utf8_lossy(slice);
-    *out = PfByteBuffer::from_vec(parse_qdcss(&text));
-    true
+    crate::catch_ffi(|| {
+        let slice = if len == 0 { &[] } else { std::slice::from_raw_parts(css, len) };
+        let text = String::from_utf8_lossy(slice);
+        *out = PfByteBuffer::from_vec(parse_qdcss(&text));
+        true
+    })
 }
 
 #[cfg(test)]
@@ -208,5 +210,13 @@ mod tests {
         let raw = parse_qdcss(css);
         let parts: Vec<&str> = raw.split(|&b| b == 0).filter(|s| !s.is_empty()).map(|s| std::str::from_utf8(s).unwrap()).collect();
         assert_eq!(parts, vec!["@theme.name", "PrismFork Dark", "@theme.accent", "#10B981", "button.color", "#fff"]);
+    }
+
+    #[test]
+    fn test_parse_qdcss_escaped_backslash_and_hyphen_selector() {
+        let css = r#".dark-emerald { path: "C:\\"; trailing: "}"; }"#;
+        let raw = parse_qdcss(css);
+        let parts: Vec<&str> = raw.split(|&b| b == 0).filter(|s| !s.is_empty()).map(|s| std::str::from_utf8(s).unwrap()).collect();
+        assert_eq!(parts, vec!["dark-emerald.path", r"C:\\", "dark-emerald.trailing", "}"]);
     }
 }

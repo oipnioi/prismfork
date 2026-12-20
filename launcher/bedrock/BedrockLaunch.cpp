@@ -11,9 +11,11 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <memory>
 
+#include "MMCZip.h"
 #include "bedrock/BedrockInjector.h"
 #include "bedrock/BedrockInstance.h"
 #include "bedrock/BedrockLaunchTask.h"
@@ -654,4 +656,99 @@ void BedrockLaunch::executeTask()
         finishActivation(result->ok, result->pid, result->error, installLoc);
     });
     worker->start();
+}
+
+bool BedrockLaunch::importContentPackage(BedrockInstance* instance, const QString& filePath, QString* targetDirOut, QString* errorOut)
+{
+    if (!instance) {
+        if (errorOut)
+            *errorOut = QObject::tr("No Bedrock instance selected.");
+        return false;
+    }
+
+    const QFileInfo fi(filePath);
+    const QString ext = fi.suffix().toLower();
+    if (ext != QLatin1String("mcworld") && ext != QLatin1String("mcpack") && ext != QLatin1String("mcaddon")
+        && ext != QLatin1String("mctemplate")) {
+        if (errorOut)
+            *errorOut = QObject::tr("Unsupported Bedrock package type: %1").arg(fi.fileName());
+        return false;
+    }
+
+    const QString base = instance->comMojangPath();
+    QDir().mkpath(base);
+    QTemporaryDir tempDir(QDir(base).filePath(QStringLiteral(".import-tmp-XXXXXX")));
+    if (!tempDir.isValid()) {
+        if (errorOut)
+            *errorOut = QObject::tr("Failed to create temporary staging folder for '%1'.").arg(fi.fileName());
+        return false;
+    }
+
+    if (!MMCZip::extractDir(filePath, tempDir.path()).has_value()) {
+        if (errorOut)
+            *errorOut = QObject::tr("Failed to extract '%1'.").arg(fi.fileName());
+        return false;
+    }
+
+    QString subFolder;
+    if (ext == QLatin1String("mcworld") || ext == QLatin1String("mctemplate")) {
+        subFolder = QStringLiteral("minecraftWorlds");
+    } else {
+        auto detectFromManifest = [](const QString& manifestPath) -> QString {
+            QFile mf(manifestPath);
+            if (!mf.open(QIODevice::ReadOnly))
+                return {};
+            const QByteArray json = mf.readAll();
+            PfByteBuffer out{};
+            if (!pf_bedrock_parse_pack_manifest_kind(reinterpret_cast<const uint8_t*>(json.constData()), static_cast<size_t>(json.size()), &out))
+                return {};
+            const QString kind = QString::fromUtf8(reinterpret_cast<const char*>(out.ptr), static_cast<qsizetype>(out.len));
+            pf_free_buffer(out);
+            return kind;
+        };
+
+        subFolder = detectFromManifest(QDir(tempDir.path()).filePath(QStringLiteral("manifest.json")));
+        if (subFolder.isEmpty()) {
+            const QDir stageDir(tempDir.path());
+            for (const QString& entry : stageDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+                subFolder = detectFromManifest(stageDir.filePath(entry + QStringLiteral("/manifest.json")));
+                if (!subFolder.isEmpty())
+                    break;
+            }
+        }
+        if (subFolder.isEmpty()) {
+            subFolder = (ext == QLatin1String("mcaddon")) ? QStringLiteral("behavior_packs") : QStringLiteral("resource_packs");
+        }
+    }
+
+    const QString fileName = fi.fileName();
+    const QString rawFolderName = ext.isEmpty() ? fileName : fileName.left(fileName.size() - ext.size() - 1);
+    const QByteArray nameUtf8 = rawFolderName.toUtf8();
+    QString folderName = QStringLiteral("imported-pack");
+    PfByteBuffer nameOut{};
+    if (pf_bedrock_sanitize_folder_segment(reinterpret_cast<const uint8_t*>(nameUtf8.constData()), static_cast<size_t>(nameUtf8.size()), &nameOut)) {
+        folderName = QString::fromUtf8(reinterpret_cast<const char*>(nameOut.ptr), static_cast<qsizetype>(nameOut.len));
+        pf_free_buffer(nameOut);
+    }
+
+    const QString parentDir = QDir(base).filePath(subFolder);
+    QDir().mkpath(parentDir);
+    const QString dest = QDir(parentDir).filePath(folderName);
+    if (QFileInfo::exists(dest)) {
+        if (errorOut)
+            *errorOut = QObject::tr("Destination already exists: %1").arg(dest);
+        return false;
+    }
+
+    tempDir.setAutoRemove(false);
+    if (!QDir().rename(tempDir.path(), dest)) {
+        tempDir.setAutoRemove(true);
+        if (errorOut)
+            *errorOut = QObject::tr("Failed to move '%1' into '%2'.").arg(fi.fileName(), dest);
+        return false;
+    }
+
+    if (targetDirOut)
+        *targetDirOut = dest;
+    return true;
 }

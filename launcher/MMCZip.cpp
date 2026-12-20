@@ -39,6 +39,7 @@
 #include "FileSystem.h"
 #include "archive/ArchiveReader.h"
 #include "archive/ArchiveWriter.h"
+#include "prismfork_rust.h"
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -210,6 +211,20 @@ std::optional<QStringList> extractSubDir(ArchiveReader* zip, const QString& subd
             // Fix subdirs/files ending with a / getting transformed into absolute paths
             if (relative_file_name.startsWith('/'))
                 relative_file_name = relative_file_name.mid(1);
+
+            QString check_name = relative_file_name;
+            while (check_name.startsWith(QLatin1String("./")))
+                check_name = check_name.mid(2);
+            while (check_name.endsWith('/'))
+                check_name.chop(1);
+            if (!check_name.isEmpty()) {
+                const QByteArray checkUtf8 = check_name.toUtf8();
+                if (!pf_is_safe_relative_archive_path(reinterpret_cast<const uint8_t*>(checkUtf8.constData()),
+                                                     static_cast<size_t>(checkUtf8.size()))) {
+                    qWarning() << "Extracting" << original_name << "was cancelled because its archive path is unsafe";
+                    return false;
+                }
+            }
 
             // Fix weird "folders with a single file get squashed" thing
             QString sub_path;

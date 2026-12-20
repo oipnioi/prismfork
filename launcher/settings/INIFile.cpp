@@ -41,12 +41,15 @@
 
 #include <QDebug>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QStringList>
 #include <QTemporaryFile>
 #include <QTextStream>
 
 #include <QSettings>
 #include "Json.h"
+#include "prismfork_rust.h"
 
 INIFile::INIFile() {}
 
@@ -75,33 +78,6 @@ bool INIFile::saveFile(QString fileName)
     return true;
 }
 
-QString unescape(QString orig)
-{
-    QString out;
-    QChar prev = QChar::Null;
-    for (auto c : orig) {
-        if (prev == '\\') {
-            if (c == 'n')
-                out += '\n';
-            else if (c == 't')
-                out += '\t';
-            else if (c == '#')
-                out += '#';
-            else
-                out += c;
-            prev = QChar::Null;
-        } else {
-            if (c == '\\') {
-                prev = c;
-                continue;
-            }
-            out += c;
-            prev = QChar::Null;
-        }
-    }
-    return out;
-}
-
 QString unquote(QString str)
 {
     if ((str.contains(QChar(';')) || str.contains(QChar('=')) || str.contains(QChar(','))) && str.endsWith("\"") && str.startsWith("\"")) {
@@ -117,37 +93,16 @@ QString unquote(QString str)
 
 bool parseOldFileFormat(QIODevice& device, QSettings::SettingsMap& map)
 {
-    QTextStream in(device.readAll());
-#if QT_VERSION <= QT_VERSION_CHECK(6, 0, 0)
-    in.setCodec("UTF-8");
-#endif
-
-    QStringList lines = in.readAll().split('\n');
-    for (int i = 0; i < lines.count(); i++) {
-        QString& lineRaw = lines[i];
-        // Ignore comments.
-        int commentIndex = 0;
-        QString line = lineRaw;
-        // Search for comments until no more escaped # are available
-        while ((commentIndex = line.indexOf('#', commentIndex + 1)) != -1) {
-            if (commentIndex > 0 && line.at(commentIndex - 1) == '\\') {
-                continue;
-            }
-            line = line.left(lineRaw.indexOf('#')).trimmed();
-        }
-
-        int eqPos = line.indexOf('=');
-        if (eqPos == -1)
-            continue;
-        QString key = line.left(eqPos).trimmed();
-        QString valueStr = line.right(line.length() - eqPos - 1).trimmed();
-
-        valueStr = unquote(unescape(valueStr));
-
-        QVariant value(valueStr);
-        map.insert(key, value);
+    const QByteArray raw = device.readAll();
+    PfByteBuffer out{};
+    if (!pf_ini_parse(reinterpret_cast<const uint8_t*>(raw.constData()), static_cast<size_t>(raw.size()), &out))
+        return false;
+    const QByteArray json(reinterpret_cast<const char*>(out.ptr), static_cast<qsizetype>(out.len));
+    pf_free_buffer(out);
+    const QJsonObject obj = QJsonDocument::fromJson(json).object();
+    for (auto it = obj.begin(); it != obj.end(); ++it) {
+        map.insert(it.key(), QVariant(it.value().toString()));
     }
-
     return true;
 }
 

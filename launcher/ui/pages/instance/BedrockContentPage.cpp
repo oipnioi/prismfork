@@ -20,6 +20,7 @@
 #include "FileSystem.h"
 #include "MMCZip.h"
 #include "bedrock/BedrockInstance.h"
+#include "bedrock/BedrockLaunch.h"
 #include "ui/dialogs/ProgressDialog.h"
 
 BedrockContentPage::BedrockContentPage(BedrockInstance* instance, QWidget* parent)
@@ -59,22 +60,10 @@ BedrockContentPage::BedrockContentPage(BedrockInstance* instance, QWidget* paren
         const QStringList files = QFileDialog::getOpenFileNames(
             this, tr("Import Bedrock Content"), QString(),
             tr("Bedrock Packages (*.mcworld *.mcpack *.mcaddon *.mctemplate);;All Files (*)"));
-        const QString base = m_instance->comMojangPath();
         for (const QString& file : files) {
-            const QFileInfo fi(file);
-            const QString ext = fi.suffix().toLower();
-            QString sub = QStringLiteral("resource_packs");
-            if (ext == QLatin1String("mcworld") || ext == QLatin1String("mctemplate"))
-                sub = QStringLiteral("minecraftWorlds");
-            else if (ext == QLatin1String("mcaddon"))
-                sub = QStringLiteral("behavior_packs");
-            const QString fileName = fi.fileName();
-            const QString folderName = ext.isEmpty() ? fileName : fileName.left(fileName.size() - ext.size() - 1);
-            const QString dest = QDir(base).filePath(sub + QLatin1Char('/') + folderName);
-            QDir().mkpath(dest);
-            if (!MMCZip::extractDir(file, dest)) {
-                QDir(dest).removeRecursively();
-                QMessageBox::warning(this, tr("Import Failed"), tr("Failed to extract '%1'.").arg(fi.fileName()));
+            QString err;
+            if (!BedrockLaunch::importContentPackage(m_instance, file, nullptr, &err)) {
+                QMessageBox::warning(this, tr("Import Failed"), err);
             }
         }
         reloadLists();
@@ -147,25 +136,15 @@ void BedrockContentPage::dropEvent(QDropEvent* event)
 {
     if (!m_instance)
         return;
-    const QString base = m_instance->comMojangPath();
     for (const QUrl& url : event->mimeData()->urls()) {
         const QString file = url.toLocalFile();
-        const QFileInfo fi(file);
-        const QString ext = fi.suffix().toLower();
+        const QString ext = QFileInfo(file).suffix().toLower();
         if (ext != QLatin1String("mcworld") && ext != QLatin1String("mcpack") && ext != QLatin1String("mcaddon")
             && ext != QLatin1String("mctemplate"))
             continue;
-        const QString sub = (ext == QLatin1String("mcworld") || ext == QLatin1String("mctemplate"))
-                                ? QStringLiteral("minecraftWorlds")
-                                : (ext == QLatin1String("mcaddon") ? QStringLiteral("behavior_packs")
-                                                                   : QStringLiteral("resource_packs"));
-        const QString fileName = fi.fileName();
-        const QString folderName = ext.isEmpty() ? fileName : fileName.left(fileName.size() - ext.size() - 1);
-        const QString dest = QDir(base).filePath(sub + QLatin1Char('/') + folderName);
-        QDir().mkpath(dest);
-        if (!MMCZip::extractDir(file, dest)) {
-            QDir(dest).removeRecursively();
-            QMessageBox::warning(this, tr("Import Failed"), tr("Failed to extract '%1'.").arg(fi.fileName()));
+        QString err;
+        if (!BedrockLaunch::importContentPackage(m_instance, file, nullptr, &err)) {
+            QMessageBox::warning(this, tr("Import Failed"), err);
         }
     }
     reloadLists();

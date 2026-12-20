@@ -1,5 +1,3 @@
-use std::panic::catch_unwind;
-
 use serde::Serialize;
 
 use crate::PfByteBuffer;
@@ -10,28 +8,34 @@ pub struct GradleSpecifier {
     pub artifact: String,
     pub version: String,
     pub classifier: String,
-    pub ext: String,
+    pub extension: Option<String>,
 }
 
 impl GradleSpecifier {
+    /// Matches launcher/minecraft/GradleSpecifier.h pattern:
+    /// `([^:@]+):([^:@]+):([^:@]+)(?::([^:@]+))?(?:@([^:@]+))?`
     pub fn parse(raw: &str) -> Option<Self> {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
+        if raw.is_empty() {
             return None;
         }
-        let (main, ext) = match trimmed.split_once('@') {
-            Some((m, e)) => (m, if e.is_empty() { "jar" } else { e }),
-            None => (trimmed, "jar"),
+        let (main, extension) = match raw.split_once('@') {
+            Some((m, e)) => {
+                if e.is_empty() || e.contains('@') || e.contains(':') {
+                    return None;
+                }
+                (m, Some(e.to_string()))
+            }
+            None => (raw, None),
         };
         let parts: Vec<&str> = main.split(':').collect();
         if parts.len() < 3 || parts.len() > 4 {
             return None;
         }
-        let group = parts[0].trim();
-        let artifact = parts[1].trim();
-        let version = parts[2].trim();
-        let classifier = if parts.len() == 4 { parts[3].trim() } else { "" };
-        if group.is_empty() || artifact.is_empty() || version.is_empty() {
+        let group = parts[0];
+        let artifact = parts[1];
+        let version = parts[2];
+        let classifier = if parts.len() == 4 { parts[3] } else { "" };
+        if group.is_empty() || artifact.is_empty() || version.is_empty() || (parts.len() == 4 && classifier.is_empty()) {
             return None;
         }
         Some(Self {
@@ -39,7 +43,7 @@ impl GradleSpecifier {
             artifact: artifact.to_string(),
             version: version.to_string(),
             classifier: classifier.to_string(),
-            ext: ext.to_string(),
+            extension,
         })
     }
 
@@ -49,9 +53,9 @@ impl GradleSpecifier {
             out.push(':');
             out.push_str(&self.classifier);
         }
-        if self.ext != "jar" && !self.ext.is_empty() {
+        if let Some(ext) = &self.extension {
             out.push('@');
-            out.push_str(&self.ext);
+            out.push_str(ext);
         }
         out
     }
@@ -63,7 +67,7 @@ impl GradleSpecifier {
             name.push_str(&self.classifier);
         }
         name.push('.');
-        name.push_str(if self.ext.is_empty() { "jar" } else { &self.ext });
+        name.push_str(self.extension.as_deref().unwrap_or("jar"));
         name
     }
 
@@ -75,7 +79,7 @@ impl GradleSpecifier {
             || has_traversal(&self.artifact)
             || has_traversal(&self.version)
             || has_traversal(&self.classifier)
-            || has_traversal(&self.ext)
+            || self.extension.as_deref().is_some_and(has_traversal)
         {
             return None;
         }
@@ -91,6 +95,31 @@ impl GradleSpecifier {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn pf_gradle_parse(
+    input: *const u8,
+    len: usize,
+    out: *mut PfByteBuffer,
+) -> bool {
+    if out.is_null() || (input.is_null() && len > 0) {
+        return false;
+    }
+    crate::catch_ffi(|| {
+        let slice = if len == 0 { &[] } else { std::slice::from_raw_parts(input, len) };
+        let Ok(s) = std::str::from_utf8(slice) else {
+            return false;
+        };
+        let Some(spec) = GradleSpecifier::parse(s) else {
+            return false;
+        };
+        let Ok(bytes) = serde_json::to_vec(&spec) else {
+            return false;
+        };
+        *out = PfByteBuffer::from_vec(bytes);
+        true
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn pf_gradle_to_path(
     input: *const u8,
     len: usize,
@@ -99,19 +128,20 @@ pub unsafe extern "C" fn pf_gradle_to_path(
     if out.is_null() || (input.is_null() && len > 0) {
         return false;
     }
-    let slice = if len == 0 { &[] } else { std::slice::from_raw_parts(input, len) };
-    let res = catch_unwind(|| {
-        let s = std::str::from_utf8(slice).ok()?;
-        let spec = GradleSpecifier::parse(s)?;
-        Some(spec.to_path()?.into_bytes())
-    });
-    match res {
-        Ok(Some(bytes)) => {
-            *out = PfByteBuffer::from_vec(bytes);
-            true
-        }
-        _ => false,
-    }
+    crate::catch_ffi(|| {
+        let slice = if len == 0 { &[] } else { std::slice::from_raw_parts(input, len) };
+        let Ok(s) = std::str::from_utf8(slice) else {
+            return false;
+        };
+        let Some(spec) = GradleSpecifier::parse(s) else {
+            return false;
+        };
+        let Some(path) = spec.to_path() else {
+            return false;
+        };
+        *out = PfByteBuffer::from_vec(path.into_bytes());
+        true
+    })
 }
 
 #[cfg(test)]
@@ -120,19 +150,29 @@ mod tests {
 
     #[test]
     fn test_gradle_parse_and_path() {
-        let spec = GradleSpecifier::parse("com.example:my-lib:1.2.3:natives-linux@zip").unwrap();
-        assert_eq!(spec.serialize(), "com.example:my-lib:1.2.3:natives-linux@zip");
-        assert_eq!(spec.get_file_name(), "my-lib-1.2.3-natives-linux.zip");
+        for raw in [
+            "org.gradle.test.classifiers:service:1.0",
+            "org.gradle.test.classifiers:service:1.0:jdk15",
+            "org.gradle.test.classifiers:service:1.0@jar",
+            "org.gradle.test.classifiers:service:1.0:jdk15@jar",
+            "org.gradle.test.classifiers:service:1.0:jdk15@jar.pack.xz",
+        ] {
+            assert_eq!(GradleSpecifier::parse(raw).unwrap().serialize(), raw);
+        }
         assert_eq!(
-            spec.to_path().unwrap(),
-            "com/example/my-lib/1.2.3/my-lib-1.2.3-natives-linux.zip"
+            GradleSpecifier::parse("id.software:doom:1.666:demons@wad").unwrap().to_path().unwrap(),
+            "id/software/doom/1.666/doom-1.666-demons.wad"
         );
     }
 
     #[test]
     fn test_gradle_rejects_traversal_and_invalid() {
         assert!(GradleSpecifier::parse("").is_none());
-        assert!(GradleSpecifier::parse("only:two").is_none());
+        assert!(GradleSpecifier::parse("herp.derp:artifact").is_none());
+        assert!(GradleSpecifier::parse("org:gradle.test:class:::ifiers:service:1.0::").is_none());
+        assert!(GradleSpecifier::parse("a:b:1.0@").is_none());
+        assert!(GradleSpecifier::parse("a:b:1.0@x@y").is_none());
+        assert!(GradleSpecifier::parse("a:b:1.0:").is_none());
         let bad = GradleSpecifier::parse("com.example:../evil:1.0").unwrap();
         assert!(bad.to_path().is_none());
     }

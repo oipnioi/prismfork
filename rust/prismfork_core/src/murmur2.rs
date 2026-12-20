@@ -60,8 +60,11 @@ pub unsafe extern "C" fn pf_murmur2_four_bytes(data: *const u8, h: *mut u32, len
     if data.is_null() || h.is_null() || len.is_null() {
         return;
     }
-    let slice = std::slice::from_raw_parts(data, 4);
-    four_bytes_murmur2(slice, &mut *h, &mut *len);
+    let _ = crate::catch_ffi(|| {
+        let slice = std::slice::from_raw_parts(data, 4);
+        four_bytes_murmur2(slice, &mut *h, &mut *len);
+        true
+    });
 }
 
 #[cfg(test)]

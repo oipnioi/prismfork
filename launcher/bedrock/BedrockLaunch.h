@@ -38,6 +38,7 @@ class BedrockLaunch : public LaunchStep {
     static QList<qint64> findRunningGamePids(const QString& installLocation);
     static bool activateByAumid(const QString& aumid, qint64* pidOut, QString* errorOut, const QString& arguments = {});
     static bool launchExecutableDirect(const QString& exePath, const QString& workingDir, qint64* pidOut, QString* errorOut, BedrockInstance* instance = nullptr);
+    static bool importContentPackage(BedrockInstance* instance, const QString& filePath, QString* targetDirOut = nullptr, QString* errorOut = nullptr);
 
    private:
     void failWithLog(const QString& reason);

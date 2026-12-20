@@ -7,6 +7,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QtConcurrent>
 #include <QNetworkAccessManager>
 #include <QProcess>
@@ -25,6 +27,7 @@
 #include "net/RawHeaderProxy.h"
 #include "net/Upload.h"
 #include "settings/INISettingsObject.h"
+#include "prismfork_rust.h"
 
 namespace {
 
@@ -87,11 +90,14 @@ void removeAppxPackagingMetadata(const QString& dirPath)
 
 QString sanitizeFolderSegment(QString raw)
 {
-    static const QRegularExpression kInvalid(QStringLiteral("[<>:\"/\\\\|?*\\s]+"));
-    raw = raw.trimmed().replace(kInvalid, QStringLiteral("-"));
-    while (raw.endsWith(QLatin1Char('.')))
-        raw.chop(1);
-    return raw.isEmpty() ? QStringLiteral("unknown") : raw;
+    const QByteArray utf8 = raw.toUtf8();
+    PfByteBuffer out{};
+    if (pf_bedrock_sanitize_folder_segment(reinterpret_cast<const uint8_t*>(utf8.constData()), static_cast<size_t>(utf8.size()), &out)) {
+        const QString clean = QString::fromUtf8(reinterpret_cast<const char*>(out.ptr), static_cast<qsizetype>(out.len));
+        pf_free_buffer(out);
+        return clean;
+    }
+    return QStringLiteral("unknown");
 }
 
 }  // namespace
@@ -156,68 +162,38 @@ bool BedrockInstanceCreationTask::abort()
 QByteArray BedrockInstanceCreationTask::buildWindowsUpdateSoapRequest(const QString& updateId, const QDateTime& utcNow)
 {
     // Wire contract ported from LeviLauncher-1.1.0/internal/uwpdownload/resolve.go
-    const QString created = utcNow.toUTC().toString(Qt::ISODate);
-    const QString expires = utcNow.toUTC().addSecs(300).toString(Qt::ISODate);
-    const QString messageId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    const QString escapedId = updateId.trimmed().toHtmlEscaped();
-
-    return QStringLiteral(
-               "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\" "
-               "xmlns:a=\"http://www.w3.org/2005/08/addressing\" "
-               "xmlns:u=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd\">"
-               "<s:Header>"
-               "<a:Action s:mustUnderstand=\"1\">http://www.microsoft.com/SoftwareDistribution/Server/ClientWebService/GetExtendedUpdateInfo2</a:Action>"
-               "<a:MessageID>urn:uuid:%1</a:MessageID>"
-               "<a:To>%2</a:To>"
-               "<o:Security s:mustUnderstand=\"1\" xmlns:o=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd\">"
-               "<u:Timestamp><u:Created>%3</u:Created><u:Expires>%4</u:Expires></u:Timestamp>"
-               "<t:WindowsUpdateTicketsToken xmlns:t=\"http://schemas.microsoft.com/msus/2014/10/WindowsUpdateAuthorization\" u:id=\"ClientMSA\">"
-               "<t:TicketType Name=\"AAD\" Version=\"1.0\" Policy=\"MBI_SSL\"/>"
-               "</t:WindowsUpdateTicketsToken>"
-               "</o:Security>"
-               "</s:Header>"
-               "<s:Body><GetExtendedUpdateInfo2 xmlns=\"http://www.microsoft.com/SoftwareDistribution/Server/ClientWebService\">"
-               "<protocolVersion>1.81</protocolVersion>"
-               "<updateIDs><UpdateIdentity><UpdateID>%5</UpdateID><RevisionNumber>1</RevisionNumber></UpdateIdentity></updateIDs>"
-               "<infoTypes><XmlUpdateFragmentType>FileUrl</XmlUpdateFragmentType></infoTypes>"
-               "</GetExtendedUpdateInfo2></s:Body>"
-               "</s:Envelope>")
-        .arg(messageId, QLatin1String(kWindowsUpdateEndpoint), created, expires, escapedId)
-        .toUtf8();
+    const QByteArray idUtf8 = updateId.toUtf8();
+    const QByteArray epUtf8(kWindowsUpdateEndpoint);
+    const QByteArray msgUtf8 = QUuid::createUuid().toString(QUuid::WithoutBraces).toUtf8();
+    const QByteArray createdUtf8 = utcNow.toUTC().toString(Qt::ISODate).toUtf8();
+    const QByteArray expiresUtf8 = utcNow.toUTC().addSecs(300).toString(Qt::ISODate).toUtf8();
+    PfByteBuffer out{};
+    if (pf_bedrock_build_wu_soap_request(
+            reinterpret_cast<const uint8_t*>(idUtf8.constData()), static_cast<size_t>(idUtf8.size()),
+            reinterpret_cast<const uint8_t*>(epUtf8.constData()), static_cast<size_t>(epUtf8.size()),
+            reinterpret_cast<const uint8_t*>(msgUtf8.constData()), static_cast<size_t>(msgUtf8.size()),
+            reinterpret_cast<const uint8_t*>(createdUtf8.constData()), static_cast<size_t>(createdUtf8.size()),
+            reinterpret_cast<const uint8_t*>(expiresUtf8.constData()), static_cast<size_t>(expiresUtf8.size()), &out)) {
+        QByteArray result(reinterpret_cast<const char*>(out.ptr), static_cast<qsizetype>(out.len));
+        pf_free_buffer(out);
+        return result;
+    }
+    return {};
 }
 
 BedrockInstanceCreationTask::UwpResolvedPackage BedrockInstanceCreationTask::parseWindowsUpdateLocation(const QByteArray& xml)
 {
-    QXmlStreamReader reader(xml);
-    bool inFileLocation = false;
-    QString currentUrl;
-    QString currentDigest;
-
-    while (!reader.atEnd()) {
-        const auto token = reader.readNext();
-        if (token == QXmlStreamReader::StartElement) {
-            if (reader.name() == QLatin1String("FileLocation")) {
-                inFileLocation = true;
-                currentUrl.clear();
-                currentDigest.clear();
-            } else if (inFileLocation && reader.name() == QLatin1String("Url")) {
-                currentUrl = reader.readElementText().trimmed();
-            } else if (inFileLocation && reader.name() == QLatin1String("FileDigest")) {
-                currentDigest = reader.readElementText().trimmed();
-            }
-        } else if (token == QXmlStreamReader::EndElement && reader.name() == QLatin1String("FileLocation")) {
-            inFileLocation = false;
-            const QUrl url(currentUrl);
-            const QByteArray digest = QByteArray::fromBase64(currentDigest.toLatin1());
-            if (url.isValid() && (url.scheme() == QLatin1String("http") || url.scheme() == QLatin1String("https")) &&
-                url.port() == -1 && url.userInfo().isEmpty() &&
-                url.host().compare(QLatin1String("tlu.dl.delivery.mp.microsoft.com"), Qt::CaseInsensitive) == 0 &&
-                (digest.size() == 20 || digest.size() == 32)) {
-                return { url, digest };
-            }
-        }
-    }
-    return {};
+    PfByteBuffer out{};
+    if (!pf_bedrock_parse_wu_location(reinterpret_cast<const uint8_t*>(xml.constData()), static_cast<size_t>(xml.size()), &out))
+        return {};
+    const QByteArray json(reinterpret_cast<const char*>(out.ptr), static_cast<qsizetype>(out.len));
+    pf_free_buffer(out);
+    const QJsonObject obj = QJsonDocument::fromJson(json).object();
+    const QUrl url(obj.value(QStringLiteral("url")).toString());
+    const QByteArray digest = QByteArray::fromBase64(obj.value(QStringLiteral("digest_b64")).toString().toLatin1());
+    if (!url.isValid() || (digest.size() != 20 && digest.size() != 32))
+        return {};
+    return { url, digest };
 }
 
 QString BedrockInstanceCreationTask::selectBundlePayloadAppx(const QString& bundleManifestPath)
@@ -225,37 +201,13 @@ QString BedrockInstanceCreationTask::selectBundlePayloadAppx(const QString& bund
     QFile file(bundleManifestPath);
     if (!file.open(QIODevice::ReadOnly))
         return {};
-
-    QXmlStreamReader reader(&file);
-    QString x64Candidate;
-    QString x86Candidate;
-    QString fallbackCandidate;
-
-    while (!reader.atEnd()) {
-        if (reader.readNext() == QXmlStreamReader::StartElement && reader.name() == QLatin1String("Package")) {
-            const auto attrs = reader.attributes();
-            const QString type = attrs.value(QLatin1String("Type")).toString().trimmed();
-            const QString arch = attrs.value(QLatin1String("Architecture")).toString().trimmed();
-            const QString fileName = QDir::fromNativeSeparators(attrs.value(QLatin1String("FileName")).toString().trimmed());
-            if (type.compare(QLatin1String("application"), Qt::CaseInsensitive) != 0 || fileName.isEmpty())
-                continue;
-            if (fileName.startsWith(QLatin1Char('/')) || fileName.contains(QLatin1String("..")))
-                continue;
-
-            if (arch.compare(QLatin1String("x64"), Qt::CaseInsensitive) == 0 && x64Candidate.isEmpty())
-                x64Candidate = fileName;
-            else if (arch.compare(QLatin1String("x86"), Qt::CaseInsensitive) == 0 && x86Candidate.isEmpty())
-                x86Candidate = fileName;
-            else if (fallbackCandidate.isEmpty())
-                fallbackCandidate = fileName;
-        }
-    }
-
-    if (!x64Candidate.isEmpty())
-        return x64Candidate;
-    if (!x86Candidate.isEmpty())
-        return x86Candidate;
-    return fallbackCandidate;
+    const QByteArray xml = file.readAll();
+    PfByteBuffer out{};
+    if (!pf_bedrock_select_bundle_payload_appx(reinterpret_cast<const uint8_t*>(xml.constData()), static_cast<size_t>(xml.size()), &out))
+        return {};
+    const QString result = QString::fromUtf8(reinterpret_cast<const char*>(out.ptr), static_cast<qsizetype>(out.len));
+    pf_free_buffer(out);
+    return result;
 }
 
 bool BedrockInstanceCreationTask::finishWritingInstance()

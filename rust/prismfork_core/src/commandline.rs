@@ -1,49 +1,40 @@
 use std::collections::HashMap;
-use std::panic::catch_unwind;
 
 use crate::PfByteBuffer;
 
+// Matches launcher/Commandline.cpp splitArgs behavior:
+// backslashes are literal outside quotes, and inside quotes only escape the matching quote or '\'.
 pub fn split_args(args: &str) -> Vec<String> {
+    let chars: Vec<char> = args.chars().collect();
+    let n = chars.len();
     let mut result = Vec::new();
     let mut current = String::new();
-    let mut in_single = false;
-    let mut in_double = false;
+    let mut in_quote: Option<char> = None;
     let mut escaped = false;
-    let mut has_token = false;
 
-    for ch in args.chars() {
+    for (i, &ch) in chars.iter().enumerate() {
         if escaped {
             current.push(ch);
             escaped = false;
-            has_token = true;
-            continue;
-        }
-        match ch {
-            '\\' if !in_single => {
+        } else if let Some(q) = in_quote {
+            if ch == '\\' && i + 1 < n && (chars[i + 1] == q || chars[i + 1] == '\\') {
                 escaped = true;
-                has_token = true;
-            }
-            '\'' if !in_double => {
-                in_single = !in_single;
-                has_token = true;
-            }
-            '"' if !in_single => {
-                in_double = !in_double;
-                has_token = true;
-            }
-            c if c.is_whitespace() && !in_single && !in_double => {
-                if has_token {
-                    result.push(std::mem::take(&mut current));
-                    has_token = false;
-                }
-            }
-            _ => {
+            } else if ch == q {
+                in_quote = None;
+            } else {
                 current.push(ch);
-                has_token = true;
             }
+        } else if ch.is_whitespace() {
+            if !current.is_empty() {
+                result.push(std::mem::take(&mut current));
+            }
+        } else if ch == '"' || ch == '\'' {
+            in_quote = Some(ch);
+        } else {
+            current.push(ch);
         }
     }
-    if has_token {
+    if !current.is_empty() {
         result.push(current);
     }
     result
@@ -53,47 +44,98 @@ pub fn expand_variables(input: &str, vars: &HashMap<String, String>) -> String {
     let chars: Vec<char> = input.chars().collect();
     let n = chars.len();
     let mut out = String::with_capacity(input.len());
-    let mut i = 0;
 
+    #[derive(Clone, Copy)]
+    enum State {
+        Base,
+        MaybeBrace,
+        Variable(usize),
+        Brace(usize),
+    }
+
+    let mut state = State::Base;
+    let mut i = 0;
     while i < n {
-        if chars[i] == '$' && i + 1 < n {
-            if chars[i + 1] == '{' {
-                if let Some(close_rel) = chars[i + 2..].iter().position(|&c| c == '}') {
-                    let key: String = chars[i + 2..i + 2 + close_rel].iter().collect();
-                    if let Some(val) = vars.get(&key) {
-                        out.push_str(val);
-                    } else {
-                        out.push_str("${");
-                        out.push_str(&key);
-                        out.push('}');
+        let c = chars[i];
+        match state {
+            State::Base => {
+                if c == '$' {
+                    state = State::MaybeBrace;
+                } else {
+                    out.push(c);
+                }
+                i += 1;
+            }
+            State::MaybeBrace => {
+                if c == '{' {
+                    state = State::Brace(i + 1);
+                } else if c.is_alphanumeric() || c == '_' {
+                    state = State::Variable(i);
+                } else {
+                    out.push('$');
+                    out.push(c);
+                    state = State::Base;
+                }
+                i += 1;
+            }
+            State::Brace(start) => {
+                if c == '}' {
+                    let key: String = chars[start..i].iter().collect();
+                    match vars.get(&key) {
+                        Some(val) if !val.is_empty() => out.push_str(val),
+                        _ => {
+                            out.push_str("${");
+                            out.push_str(&key);
+                            out.push('}');
+                        }
                     }
-                    i = i + 2 + close_rel + 1;
+                    state = State::Base;
+                }
+                i += 1;
+            }
+            State::Variable(start) => {
+                if !(c.is_alphanumeric() || c == '_') {
+                    let key: String = chars[start..i].iter().collect();
+                    match vars.get(&key) {
+                        Some(val) if !val.is_empty() => out.push_str(val),
+                        _ => {
+                            out.push('$');
+                            out.push_str(&key);
+                        }
+                    }
+                    state = State::Base;
                     continue;
                 }
-            } else if chars[i + 1].is_ascii_alphabetic() || chars[i + 1] == '_' {
-                let mut end = i + 2;
-                while end < n && (chars[end].is_ascii_alphanumeric() || chars[end] == '_') {
-                    end += 1;
-                }
-                let key: String = chars[i + 1..end].iter().collect();
-                if let Some(val) = vars.get(&key) {
-                    out.push_str(val);
-                } else {
+                i += 1;
+            }
+        }
+    }
+
+    match state {
+        State::Base => {}
+        State::MaybeBrace => out.push('$'),
+        State::Variable(start) => {
+            let key: String = chars[start..].iter().collect();
+            match vars.get(&key) {
+                Some(val) if !val.is_empty() => out.push_str(val),
+                _ => {
                     out.push('$');
                     out.push_str(&key);
                 }
-                i = end;
-                continue;
             }
         }
-        out.push(chars[i]);
-        i += 1;
+        State::Brace(start) => {
+            out.push_str("${");
+            for &ch in &chars[start..] {
+                out.push(ch);
+            }
+        }
     }
     out
 }
 
 pub fn quote_for_split_command(arg: &str) -> String {
-    if !arg.is_empty() && !arg.chars().any(|c| c.is_whitespace() || c == '"' || c == '\\') {
+    if !arg.contains(' ') {
         return arg.to_string();
     }
     let mut out = String::with_capacity(arg.len() + 2);
@@ -117,19 +159,18 @@ pub unsafe extern "C" fn pf_cmdline_split_args(
     if out.is_null() || (input.is_null() && len > 0) {
         return false;
     }
-    let slice = if len == 0 { &[] } else { std::slice::from_raw_parts(input, len) };
-    let res = catch_unwind(|| {
-        let s = std::str::from_utf8(slice).ok()?;
+    crate::catch_ffi(|| {
+        let slice = if len == 0 { &[] } else { std::slice::from_raw_parts(input, len) };
+        let Some(s) = std::str::from_utf8(slice).ok() else {
+            return false;
+        };
         let args = split_args(s);
-        serde_json::to_vec(&args).ok()
-    });
-    match res {
-        Ok(Some(bytes)) => {
-            *out = PfByteBuffer::from_vec(bytes);
-            true
-        }
-        _ => false,
-    }
+        let Ok(bytes) = serde_json::to_vec(&args) else {
+            return false;
+        };
+        *out = PfByteBuffer::from_vec(bytes);
+        true
+    })
 }
 
 #[no_mangle]
@@ -143,24 +184,23 @@ pub unsafe extern "C" fn pf_cmdline_expand_variables(
     if out.is_null() || (input.is_null() && input_len > 0) || (vars_json.is_null() && vars_len > 0) {
         return false;
     }
-    let in_slice = if input_len == 0 { &[] } else { std::slice::from_raw_parts(input, input_len) };
-    let v_slice = if vars_len == 0 { &[] } else { std::slice::from_raw_parts(vars_json, vars_len) };
-    let res = catch_unwind(|| {
-        let s = std::str::from_utf8(in_slice).ok()?;
+    crate::catch_ffi(|| {
+        let in_slice = if input_len == 0 { &[] } else { std::slice::from_raw_parts(input, input_len) };
+        let v_slice = if vars_len == 0 { &[] } else { std::slice::from_raw_parts(vars_json, vars_len) };
+        let Ok(s) = std::str::from_utf8(in_slice) else {
+            return false;
+        };
         let vars: HashMap<String, String> = if v_slice.is_empty() {
             HashMap::new()
         } else {
-            serde_json::from_slice(v_slice).ok()?
+            let Ok(parsed) = serde_json::from_slice(v_slice) else {
+                return false;
+            };
+            parsed
         };
-        Some(expand_variables(s, &vars).into_bytes())
-    });
-    match res {
-        Ok(Some(bytes)) => {
-            *out = PfByteBuffer::from_vec(bytes);
-            true
-        }
-        _ => false,
-    }
+        *out = PfByteBuffer::from_vec(expand_variables(s, &vars).into_bytes());
+        true
+    })
 }
 
 #[no_mangle]
@@ -172,18 +212,14 @@ pub unsafe extern "C" fn pf_cmdline_quote(
     if out.is_null() || (input.is_null() && len > 0) {
         return false;
     }
-    let slice = if len == 0 { &[] } else { std::slice::from_raw_parts(input, len) };
-    let res = catch_unwind(|| {
-        let s = std::str::from_utf8(slice).ok()?;
-        Some(quote_for_split_command(s).into_bytes())
-    });
-    match res {
-        Ok(Some(bytes)) => {
-            *out = PfByteBuffer::from_vec(bytes);
-            true
-        }
-        _ => false,
-    }
+    crate::catch_ffi(|| {
+        let slice = if len == 0 { &[] } else { std::slice::from_raw_parts(input, len) };
+        let Ok(s) = std::str::from_utf8(slice) else {
+            return false;
+        };
+        *out = PfByteBuffer::from_vec(quote_for_split_command(s).into_bytes());
+        true
+    })
 }
 
 #[cfg(test)]
@@ -192,20 +228,25 @@ mod tests {
 
     #[test]
     fn test_split_args() {
-        assert_eq!(split_args(r#"-a "hello world" 'c d' e\ f"#), vec!["-a", "hello world", "c d", "e f"]);
+        assert_eq!(split_args(r#"-a "hello world" 'c d' C:\Users\Bob"#), vec!["-a", "hello world", "c d", r"C:\Users\Bob"]);
+        assert_eq!(split_args(r#""C:\Users\Bob" "a\"b\\c" "" ''"#), vec![r"C:\Users\Bob", r#"a"b\c"#]);
+        assert_eq!(split_args(""), Vec::<String>::new());
     }
 
     #[test]
     fn test_expand_variables() {
         let mut vars = HashMap::new();
         vars.insert("FOO".to_string(), "bar".to_string());
-        assert_eq!(expand_variables("$FOO ${FOO} $BAZ", &vars), "bar bar $BAZ");
+        vars.insert("EMPTY".to_string(), String::new());
+        vars.insert("1VAR".to_string(), "num".to_string());
+        assert_eq!(expand_variables("$FOO ${FOO} $BAZ $EMPTY ${EMPTY} $1VAR $FOO$FOO", &vars), "bar bar $BAZ $EMPTY ${EMPTY} num barbar");
+        assert_eq!(expand_variables("${UNCLOSED", &vars), "${UNCLOSED");
     }
 
     #[test]
     fn test_quote_for_split_command() {
         assert_eq!(quote_for_split_command("plain"), "plain");
-        assert_eq!(quote_for_split_command("two words"), "\"two words\"");
-        assert_eq!(quote_for_split_command(r#"a"b\c"#), r#""a\"b\\c""#);
+        assert_eq!(quote_for_split_command(r"C:\NoSpace\file.exe"), r"C:\NoSpace\file.exe");
+        assert_eq!(quote_for_split_command(r#"two "words" \here"#), r#""two \"words\" \\here""#);
     }
 }
