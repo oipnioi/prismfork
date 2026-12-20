@@ -1,6 +1,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 pub mod archive_path;
+pub mod auth_parsers;
 pub mod bedrock;
 pub mod bedrock_pe;
 pub mod commandline;
@@ -10,6 +11,9 @@ pub mod ini;
 pub mod java_version;
 pub mod log_parser;
 pub mod logs;
+pub mod mc_version_format;
+pub mod meta_format;
+pub mod modplatform_index;
 pub mod murmur2;
 pub mod qdcss;
 pub mod rule;

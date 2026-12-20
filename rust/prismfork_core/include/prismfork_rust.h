@@ -58,6 +58,10 @@ bool pf_log_parse_event(const uint8_t* input, size_t len, PfByteBuffer* out);
 bool pf_natural_compare(const uint8_t* a, size_t a_len, const uint8_t* b, size_t b_len, bool case_sensitive, int32_t* out_cmp);
 bool pf_human_readable_file_size(double bytes, bool use_si, size_t decimals, PfByteBuffer* out);
 bool pf_rule_normalize_json(const uint8_t* input, size_t len, PfByteBuffer* out);
+bool pf_auth_parse_token(const uint8_t* input, size_t len, PfByteBuffer* out);
+bool pf_modplatform_normalize_url(const uint8_t* input, size_t len, PfByteBuffer* out);
+bool pf_meta_parse_index(const uint8_t* input, size_t len, PfByteBuffer* out);
+bool pf_mc_version_parse_summary(const uint8_t* input, size_t len, PfByteBuffer* out);
 
 #ifdef __cplusplus
 }
