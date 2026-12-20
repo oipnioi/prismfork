@@ -22,6 +22,7 @@ fn try_match_ipv4(b: &[u8], i: usize) -> Option<(usize, bool)> {
     }
     let before = &b[..i];
     if before.last().is_some_and(|&c| is_word_byte(c) || c == b'-')
+        || (before.len() >= 2 && before[before.len() - 1] == b'.' && before[before.len() - 2].is_ascii_digit())
         || ends_with_ci(before, b"version ")
         || ends_with_ci(before, b"version: ")
     {
