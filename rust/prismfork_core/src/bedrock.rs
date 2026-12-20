@@ -741,4 +741,46 @@ mod tests {
         assert_eq!(parse_manifest_app_id(xml).unwrap(), "App");
         assert!(parse_manifest_app_id("   ").is_err());
     }
+
+    #[test]
+    fn test_parse_pack_manifest_kind() {
+        assert_eq!(parse_pack_manifest_kind(br#"{"modules":[{"type":"resources"}]}"#), Some("resource_packs"));
+        assert_eq!(parse_pack_manifest_kind(br#"{"modules":[{"type":"data"}]}"#), Some("behavior_packs"));
+        assert_eq!(parse_pack_manifest_kind(br#"{"modules":[{"type":"skin_pack"}]}"#), Some("skin_packs"));
+        assert_eq!(parse_pack_manifest_kind(br#"{"modules":[{"type":"unknown"}]}"#), None);
+    }
+}
+
+pub fn parse_pack_manifest_kind(json: &[u8]) -> Option<&'static str> {
+    let doc: serde_json::Value = serde_json::from_slice(json).ok()?;
+    let modules = doc.get("modules")?.as_array()?;
+    for m in modules {
+        match m.get("type").and_then(|v| v.as_str()).unwrap_or("") {
+            "resources" => return Some("resource_packs"),
+            "data" => return Some("behavior_packs"),
+            "skin_pack" => return Some("skin_packs"),
+            _ => {}
+        }
+    }
+    None
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn pf_bedrock_parse_pack_manifest_kind(
+    json: *const u8,
+    len: usize,
+    out: *mut PfByteBuffer,
+) -> bool {
+    if out.is_null() || (json.is_null() && len > 0) {
+        return false;
+    }
+    let slice = if len == 0 { &[] } else { std::slice::from_raw_parts(json, len) };
+    let res = std::panic::catch_unwind(|| parse_pack_manifest_kind(slice));
+    match res {
+        Ok(Some(kind)) => {
+            *out = PfByteBuffer::from_vec(kind.as_bytes().to_vec());
+            true
+        }
+        _ => false,
+    }
 }

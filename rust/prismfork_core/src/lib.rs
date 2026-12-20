@@ -1,4 +1,6 @@
 pub mod bedrock;
+pub mod bedrock_pe;
+pub mod commandline;
 pub mod gzip;
 pub mod logs;
 pub mod murmur2;

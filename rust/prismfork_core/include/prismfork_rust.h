@@ -35,6 +35,11 @@ bool pf_updater_parse_github_release(const uint8_t* json, size_t len, const uint
 
 bool pf_anonymize_log(const uint8_t* input, size_t len, PfByteBuffer* out);
 bool pf_diagnose_crash(const uint8_t* input, size_t len, PfByteBuffer* out);
+bool pf_bedrock_read_pe_machine(const uint8_t* data, size_t len, uint16_t* out_machine);
+bool pf_bedrock_parse_pack_manifest_kind(const uint8_t* json, size_t len, PfByteBuffer* out);
+bool pf_cmdline_split_args(const uint8_t* input, size_t len, PfByteBuffer* out);
+bool pf_cmdline_expand_variables(const uint8_t* input, size_t input_len, const uint8_t* vars_json, size_t vars_len, PfByteBuffer* out);
+bool pf_cmdline_quote(const uint8_t* input, size_t len, PfByteBuffer* out);
 
 #ifdef __cplusplus
 }
