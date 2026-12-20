@@ -1720,8 +1720,13 @@ void MainWindow::ensureSettingsTab()
 
 void MainWindow::openDownloadTab(const QString& url, const QMap<QString, QString>& extra_info)
 {
-    if (!m_downloadTab || !m_downloadLayout)
+    if (!m_downloadTab || !m_downloadLayout || m_openingDownloadTab)
         return;
+    m_openingDownloadTab = true;
+    struct ResetGuard {
+        bool& flag;
+        ~ResetGuard() { flag = false; }
+    } resetGuard{ m_openingDownloadTab };
 
     QString groupName;
     if (auto* action = qobject_cast<QAction*>(sender())) {
@@ -1737,7 +1742,8 @@ void MainWindow::openDownloadTab(const QString& url, const QMap<QString, QString
         m_embeddedNewInst->setWindowFlags(Qt::Widget);
         m_embeddedNewInst->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         m_embeddedNewInst->setMinimumSize(0, 0);
-        m_downloadLayout->addWidget(m_embeddedNewInst, 1);
+        if (m_downloadLayout->indexOf(m_embeddedNewInst) == -1)
+            m_downloadLayout->addWidget(m_embeddedNewInst, 1);
 
         connect(m_embeddedNewInst, &QDialog::accepted, this, [this] {
             if (!m_embeddedNewInst)

@@ -37,6 +37,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QListWidget>
+#include <QSignalBlocker>
 #include <algorithm>
 #include <list>
 #include "BaseVersionList.h"
@@ -212,31 +213,40 @@ ModFilterWidget::~ModFilterWidget()
 void ModFilterWidget::loadVersionList()
 {
     m_version_list = APPLICATION->metadataIndex()->get("net.minecraft");
+    m_versions_proxy->setSourceModel(m_version_list.get());
     if (!m_version_list->isLoaded()) {
-        QEventLoop load_version_list_loop;
-
-        QTimer time_limit_for_list_load;
-        time_limit_for_list_load.setTimerType(Qt::TimerType::CoarseTimer);
-        time_limit_for_list_load.setSingleShot(true);
-        time_limit_for_list_load.callOnTimeout(&load_version_list_loop, &QEventLoop::quit);
-        time_limit_for_list_load.start(4000);
-
         auto task = m_version_list->getLoadTask();
+        if (!task)
+            return;
 
-        connect(task.get(), &Task::failed, [this] {
+        connect(task.get(), &Task::failed, this, [this] {
             ui->versions->setEnabled(false);
             ui->showAllVersions->setEnabled(false);
         });
-        connect(task.get(), &Task::finished, &load_version_list_loop, &QEventLoop::quit);
+        connect(task.get(), &Task::succeeded, this, [this] {
+            ui->versions->setEnabled(true);
+            ui->showAllVersions->setEnabled(true);
+            if (!m_instance)
+                return;
+            const QString def = m_instance->getPackProfile()->getComponentVersion("net.minecraft");
+            if (def.isEmpty())
+                return;
+            if (ui->versions->checkedItems().isEmpty()) {
+                const QSignalBlocker blocker(ui->versions);
+                ui->versions->setCheckedItems({ def });
+            }
+            if (ui->version->currentIndex() <= 0) {
+                const int idx = ui->version->findText(def);
+                if (idx >= 0) {
+                    const QSignalBlocker blocker(ui->version);
+                    ui->version->setCurrentIndex(idx);
+                }
+            }
+        });
 
         if (!task->isRunning())
             task->start();
-
-        load_version_list_loop.exec();
-        if (time_limit_for_list_load.isActive())
-            time_limit_for_list_load.stop();
     }
-    m_versions_proxy->setSourceModel(m_version_list.get());
 }
 
 void ModFilterWidget::prepareBasicFilter()

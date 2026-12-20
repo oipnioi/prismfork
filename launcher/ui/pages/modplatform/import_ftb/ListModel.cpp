@@ -60,10 +60,13 @@ QString getDynamicPath()
     return {};
 }
 
-ListModel::ListModel(QObject* parent) : QAbstractListModel(parent), m_instances_path(getDynamicPath()) {}
+ListModel::ListModel(QObject* parent) : QAbstractListModel(parent) {}
 
 void ListModel::update()
 {
+    if (m_instances_path.isEmpty())
+        m_instances_path = getDynamicPath();
+
     beginResetModel();
     m_modpacks.clear();
 

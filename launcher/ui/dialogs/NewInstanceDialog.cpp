@@ -63,6 +63,7 @@
 #include <QDirListing>
 #include <QEvent>
 #include <QFileDialog>
+#include <QHBoxLayout>
 #include <QLayout>
 #include <QPushButton>
 #include <QScreen>
@@ -152,10 +153,11 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
 #endif
     }
 
-    auto* checkboxButtonsContainer = new QVBoxLayout();
-    checkboxButtonsContainer->addWidget(m_copyTemplateDirCheckbox);
-    checkboxButtonsContainer->setAlignment(m_copyTemplateDirCheckbox, Qt::AlignRight);
-    checkboxButtonsContainer->addWidget(m_buttons);
+    auto* checkboxButtonsContainer = new QHBoxLayout();
+    checkboxButtonsContainer->setSpacing(12);
+    checkboxButtonsContainer->addWidget(m_copyTemplateDirCheckbox, 0, Qt::AlignVCenter);
+    checkboxButtonsContainer->addStretch(1);
+    checkboxButtonsContainer->addWidget(m_buttons, 0, Qt::AlignVCenter);
     m_container->addButtons(checkboxButtonsContainer);
     connect(m_container, &PageContainer::selectedPageChanged, this, [this](BasePage* previous, BasePage* selected) {
         m_buttons->button(QDialogButtonBox::Ok)->setEnabled(creationTask && !instName().isEmpty());

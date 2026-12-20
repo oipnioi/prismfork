@@ -263,6 +263,7 @@ class MainWindow : public QMainWindow {
     QWidget* m_downloadTab = nullptr;
     QVBoxLayout* m_downloadLayout = nullptr;
     NewInstanceDialog* m_embeddedNewInst = nullptr;
+    bool m_openingDownloadTab = false;
     QWidget* m_settingsTab = nullptr;
     PageContainer* m_settingsContainer = nullptr;
     QFrame* m_heroCard = nullptr;
