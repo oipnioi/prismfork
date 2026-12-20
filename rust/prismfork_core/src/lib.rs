@@ -7,9 +7,13 @@ pub mod commandline;
 pub mod gradle;
 pub mod gzip;
 pub mod ini;
+pub mod java_version;
+pub mod log_parser;
 pub mod logs;
 pub mod murmur2;
 pub mod qdcss;
+pub mod rule;
+pub mod string_utils;
 pub mod updater;
 pub mod version;
 

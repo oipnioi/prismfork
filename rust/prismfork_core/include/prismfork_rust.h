@@ -52,6 +52,12 @@ bool pf_ini_parse(const uint8_t* input, size_t len, PfByteBuffer* out);
 bool pf_version_parse_sections(const uint8_t* input, size_t len, PfByteBuffer* out);
 bool pf_version_compare(const uint8_t* a, size_t a_len, const uint8_t* b, size_t b_len, int32_t* out_cmp);
 bool pf_is_safe_relative_archive_path(const uint8_t* input, size_t len);
+bool pf_java_version_parse(const uint8_t* input, size_t len, PfByteBuffer* out);
+bool pf_java_version_compare(const uint8_t* a, size_t a_len, const uint8_t* b, size_t b_len, int32_t* out_cmp);
+bool pf_log_parse_event(const uint8_t* input, size_t len, PfByteBuffer* out);
+bool pf_natural_compare(const uint8_t* a, size_t a_len, const uint8_t* b, size_t b_len, bool case_sensitive, int32_t* out_cmp);
+bool pf_human_readable_file_size(double bytes, bool use_si, size_t decimals, PfByteBuffer* out);
+bool pf_rule_normalize_json(const uint8_t* input, size_t len, PfByteBuffer* out);
 
 #ifdef __cplusplus
 }
