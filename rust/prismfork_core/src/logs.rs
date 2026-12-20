@@ -13,7 +13,7 @@ pub fn anonymize_log(input: &str) -> String {
     while i < n {
         if starts_with_ci(b, i, b"C:\\Users\\") {
             let mut end = i + 9;
-            while end < n && b[end] != b'\\' && b[end] != b'\r' && b[end] != b'\n' {
+            while end < n && !matches!(b[end], b'\\' | b'/' | b' ' | b'\t' | b'"' | b'\'' | b'\r' | b'\n') {
                 end += 1;
             }
             if end > i + 9 {
@@ -28,7 +28,7 @@ pub fn anonymize_log(input: &str) -> String {
             }
         } else if starts_with_ci(b, i, b"C:/Users/") {
             let mut end = i + 9;
-            while end < n && b[end] != b'/' && b[end] != b'\r' && b[end] != b'\n' {
+            while end < n && !matches!(b[end], b'\\' | b'/' | b' ' | b'\t' | b'"' | b'\'' | b'\r' | b'\n') {
                 end += 1;
             }
             if end > i + 9 {
@@ -46,14 +46,39 @@ pub fn anonymize_log(input: &str) -> String {
         {
             let is_home = starts_with_ci(b, i, b"/home/");
             let prefix_len = if is_home { 6 } else { 7 };
-            let line_end = input[i + prefix_len..].find(['\r', '\n']).map(|p| i + prefix_len + p).unwrap_or(n);
-            if let Some(sep_rel) = input[i + prefix_len..line_end].find('/') {
-                if sep_rel > 0 {
-                    out.push_str(if is_home { "/home/********/" } else { "/Users/********/" });
-                    i = i + prefix_len + sep_rel + 1;
-                    continue;
-                }
+            let mut end = i + prefix_len;
+            while end < n && !matches!(b[end], b'/' | b'\\' | b' ' | b'\t' | b'"' | b'\'' | b':' | b'\r' | b'\n') {
+                end += 1;
             }
+            if end > i + prefix_len {
+                out.push_str(if is_home { "/home/********" } else { "/Users/********" });
+                i = end;
+                continue;
+            }
+        } else if starts_with_ci(b, i, b"Authorization: Bearer ") {
+            let mut end = i + 22;
+            while end < n && !matches!(b[end], b' ' | b'\t' | b'"' | b'\'' | b'\r' | b'\n') {
+                end += 1;
+            }
+            out.push_str("Authorization: Bearer <TOKEN>");
+            i = end;
+            continue;
+        } else if starts_with_ci(b, i, b"XBL3.0 x=") {
+            let mut end = i + 9;
+            while end < n && !matches!(b[end], b' ' | b'\t' | b'"' | b'\'' | b'\r' | b'\n') {
+                end += 1;
+            }
+            out.push_str("XBL3.0 x=<TOKEN>");
+            i = end;
+            continue;
+        } else if starts_with_ci(b, i, b"--accessToken ") {
+            let mut end = i + 14;
+            while end < n && !matches!(b[end], b' ' | b'\t' | b'"' | b'\'' | b'\r' | b'\n') {
+                end += 1;
+            }
+            out.push_str("--accessToken <TOKEN>");
+            i = end;
+            continue;
         } else if starts_with_ci(b, i, b"(Session ID is ") {
             let line_end = input[i + 15..].find(['\r', '\n']).map(|p| i + 15 + p).unwrap_or(n);
             if let Some(end_rel) = input[i + 15..line_end].find(')') {

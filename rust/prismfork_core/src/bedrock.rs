@@ -342,7 +342,18 @@ pub fn parse_manifest_app_id(xml: &str) -> Result<String, String> {
     }
     let mut fallback_id = String::new();
     let mut pos = 0;
-    while let Some(rel) = xml[pos..].find("<Application") {
+    while pos < xml.len() {
+        let next_comment = xml[pos..].find("<!--");
+        let next_app = xml[pos..].find("<Application");
+        let Some(rel) = next_app else { break };
+        if let Some(c_rel) = next_comment {
+            if c_rel < rel {
+                let c_start = pos + c_rel + 4;
+                let Some(c_end) = xml[c_start..].find("-->") else { break };
+                pos = c_start + c_end + 3;
+                continue;
+            }
+        }
         let tag_start = pos + rel + "<Application".len();
         let next_ch = xml.as_bytes().get(tag_start).copied().unwrap_or(b' ');
         if !next_ch.is_ascii_whitespace() && next_ch != b'>' && next_ch != b'/' {

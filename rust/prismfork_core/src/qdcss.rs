@@ -64,8 +64,16 @@ fn parse_rules_block(selector: &str, block: &str, out: &mut Vec<u8>) {
             i += 1;
             let val_start = i;
             while i < n {
-                if bytes[i] == quote && (i == val_start || bytes[i - 1] != b'\\') {
-                    break;
+                if bytes[i] == quote {
+                    let mut backslashes = 0;
+                    let mut j = i;
+                    while j > val_start && bytes[j - 1] == b'\\' {
+                        backslashes += 1;
+                        j -= 1;
+                    }
+                    if backslashes % 2 == 0 {
+                        break;
+                    }
                 }
                 i += 1;
             }
