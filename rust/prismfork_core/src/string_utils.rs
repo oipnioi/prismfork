@@ -41,7 +41,7 @@ pub fn natural_compare(a: &str, b: &str, case_sensitive: bool) -> Ordering {
             j += 1;
         }
     }
-    ab.len().cmp(&bb.len())
+    (i < ab.len()).cmp(&(j < bb.len()))
 }
 
 pub fn human_readable_file_size(bytes: f64, use_si: bool, decimals: usize) -> String {
