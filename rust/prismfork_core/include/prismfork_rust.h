@@ -40,6 +40,9 @@ bool pf_bedrock_parse_pack_manifest_kind(const uint8_t* json, size_t len, PfByte
 bool pf_cmdline_split_args(const uint8_t* input, size_t len, PfByteBuffer* out);
 bool pf_cmdline_expand_variables(const uint8_t* input, size_t input_len, const uint8_t* vars_json, size_t vars_len, PfByteBuffer* out);
 bool pf_cmdline_quote(const uint8_t* input, size_t len, PfByteBuffer* out);
+bool pf_gradle_to_path(const uint8_t* input, size_t len, PfByteBuffer* out);
+bool pf_ini_parse(const uint8_t* input, size_t len, PfByteBuffer* out);
+bool pf_version_compare(const uint8_t* a, size_t a_len, const uint8_t* b, size_t b_len, int32_t* out_cmp);
 
 #ifdef __cplusplus
 }
