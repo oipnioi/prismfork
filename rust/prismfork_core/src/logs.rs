@@ -79,6 +79,30 @@ pub fn anonymize_log(input: &str) -> String {
             out.push_str("--accessToken <TOKEN>");
             i = end;
             continue;
+        } else if starts_with_ci(b, i, b"USERNAME=") {
+            let mut end = i + 9;
+            while end < n && !matches!(b[end], b' ' | b'\t' | b'"' | b'\'' | b'\r' | b'\n') {
+                end += 1;
+            }
+            if end > i + 9 {
+                out.push_str("USERNAME=********");
+                i = end;
+                continue;
+            }
+        } else if starts_with_ci(b, i, b"\"authToken\":\"") {
+            let line_end = input[i + 13..].find(['\r', '\n']).map(|p| i + 13 + p).unwrap_or(n);
+            if let Some(end_rel) = input[i + 13..line_end].find('"') {
+                out.push_str("\"authToken\":\"<TOKEN>\"");
+                i = i + 13 + end_rel + 1;
+                continue;
+            }
+        } else if starts_with_ci(b, i, b"\"refreshToken\":\"") {
+            let line_end = input[i + 16..].find(['\r', '\n']).map(|p| i + 16 + p).unwrap_or(n);
+            if let Some(end_rel) = input[i + 16..line_end].find('"') {
+                out.push_str("\"refreshToken\":\"<TOKEN>\"");
+                i = i + 16 + end_rel + 1;
+                continue;
+            }
         } else if starts_with_ci(b, i, b"(Session ID is ") {
             let line_end = input[i + 15..].find(['\r', '\n']).map(|p| i + 15 + p).unwrap_or(n);
             if let Some(end_rel) = input[i + 15..line_end].find(')') {

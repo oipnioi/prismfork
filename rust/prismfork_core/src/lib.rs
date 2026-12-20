@@ -1,3 +1,4 @@
+pub mod archive_path;
 pub mod bedrock;
 pub mod bedrock_pe;
 pub mod commandline;

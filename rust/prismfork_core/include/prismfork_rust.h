@@ -43,6 +43,7 @@ bool pf_cmdline_quote(const uint8_t* input, size_t len, PfByteBuffer* out);
 bool pf_gradle_to_path(const uint8_t* input, size_t len, PfByteBuffer* out);
 bool pf_ini_parse(const uint8_t* input, size_t len, PfByteBuffer* out);
 bool pf_version_compare(const uint8_t* a, size_t a_len, const uint8_t* b, size_t b_len, int32_t* out_cmp);
+bool pf_is_safe_relative_archive_path(const uint8_t* input, size_t len);
 
 #ifdef __cplusplus
 }
