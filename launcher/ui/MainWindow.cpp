@@ -44,6 +44,7 @@
 
 #include "MainWindow.h"
 
+#include <QClipboard>
 #include <QComboBox>
 #include <QPlainTextEdit>
 #include <QProgressBar>
