@@ -869,6 +869,85 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         m_heroFixBtn->setText(tr("Fix"));
         m_heroFixBtn->setMinimumHeight(42);
         m_heroFixBtn->setVisible(false);
+
+        m_heroFriendsBtn = new QToolButton(m_heroCard);
+        m_heroFriendsBtn->setObjectName(QStringLiteral("pfHeroFriendsBtn"));
+        m_heroFriendsBtn->setText(tr("Co-op"));
+        m_heroFriendsBtn->setToolTip(tr("Play with Friends (LAN Share via e4mc)"));
+        m_heroFriendsBtn->setMinimumHeight(42);
+        m_heroFriendsBtn->setVisible(false);
+        connect(m_heroFriendsBtn, &QToolButton::clicked, this, [this] {
+            if (!m_selectedInstance || m_selectedInstance->typeName() == QLatin1String("Bedrock"))
+                return;
+            const QString modsPath = QDir(m_selectedInstance->gameRoot()).filePath(QStringLiteral("mods"));
+            const QDir modsDir(modsPath);
+            bool hasTunnelMod = false;
+            if (modsDir.exists()) {
+                for (const QString& f : modsDir.entryList({ QStringLiteral("*.jar") }, QDir::Files)) {
+                    const QString lower = f.toLower();
+                    if (lower.contains(QLatin1String("e4mc")) || lower.contains(QLatin1String("essential"))) {
+                        hasTunnelMod = true;
+                        break;
+                    }
+                }
+            }
+            QString detectedAddr;
+            const QString logPath = QDir(m_selectedInstance->gameRoot()).filePath(QStringLiteral("logs/latest.log"));
+            QFile logFile(logPath);
+            if (logFile.open(QIODevice::ReadOnly)) {
+                static const QRegularExpression re(QStringLiteral(R"(\b([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.e4mc\.link)\b)"),
+                                                   QRegularExpression::CaseInsensitiveOption);
+                const QString tail = QString::fromUtf8(logFile.readAll().right(128 * 1024));
+                auto it = re.globalMatch(tail);
+                while (it.hasNext()) {
+                    detectedAddr = it.next().captured(1);
+                }
+            }
+
+            QDialog dlg(this);
+            dlg.setWindowTitle(tr("Play with Friends — Co-op LAN Share"));
+            dlg.resize(440, 230);
+            auto* layout = new QVBoxLayout(&dlg);
+            auto* info = new QLabel(&dlg);
+            info->setWordWrap(true);
+            if (hasTunnelMod) {
+                info->setText(detectedAddr.isEmpty()
+                                  ? tr("LAN tunnel mod detected! Launch the game, click <b>Open to LAN</b>, then reopen this dialog to copy your <code>*.e4mc.link</code> address.")
+                                  : tr("Share this join address with your friends:<br><b>%1</b>").arg(detectedAddr.toHtmlEscaped()));
+            } else if (modsDir.exists()) {
+                info->setText(tr("No LAN-tunnel mod (e.g. <b>e4mc</b>) was found in <code>mods/</code>.<br>Open the instance's Mods page to install <b>e4mc</b> from Modrinth (SHA-verified, explicit user action)."));
+            } else {
+                info->setText(tr("This looks like a Vanilla instance without a mod loader.<br>Install a mod loader (e.g. Fabric) on the Version page and add <b>e4mc</b>, or use manual port forwarding."));
+            }
+            layout->addWidget(info);
+            layout->addStretch(1);
+
+            auto* btnRow = new QHBoxLayout();
+            if (!detectedAddr.isEmpty()) {
+                auto* copyBtn = new QPushButton(tr("Copy Join Address"), &dlg);
+                connect(copyBtn, &QPushButton::clicked, &dlg, [detectedAddr]() {
+                    QApplication::clipboard()->setText(detectedAddr);
+                });
+                btnRow->addWidget(copyBtn);
+            }
+            if (!hasTunnelMod) {
+                const QString targetPage = modsDir.exists() ? QStringLiteral("mods") : QStringLiteral("version");
+                auto* openBtn = new QPushButton(modsDir.exists() ? tr("Open Mods Page") : tr("Open Version Page"), &dlg);
+                connect(openBtn, &QPushButton::clicked, &dlg, [this, targetPage, &dlg]() {
+                    if (m_selectedInstance)
+                        APPLICATION->showInstanceWindow(m_selectedInstance, targetPage);
+                    dlg.accept();
+                });
+                btnRow->addWidget(openBtn);
+            }
+            btnRow->addStretch(1);
+            auto* closeBtn = new QPushButton(tr("Close"), &dlg);
+            connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+            btnRow->addWidget(closeBtn);
+            layout->addLayout(btnRow);
+            dlg.exec();
+        });
+        heroActionRow->addWidget(m_heroFriendsBtn);
         connect(m_heroFixBtn, &QToolButton::clicked, this, [this] {
             if (!m_selectedInstance)
                 return;
@@ -1329,6 +1408,9 @@ void MainWindow::updateHeroCard()
         if (m_heroFixBtn) {
             m_heroFixBtn->setVisible(false);
         }
+        if (m_heroFriendsBtn) {
+            m_heroFriendsBtn->setVisible(false);
+        }
         if (m_heroCard) {
             m_heroCard->setStyleSheet(QString());
         }
@@ -1380,6 +1462,8 @@ void MainWindow::updateHeroCard()
             }
         }
         m_heroEditionChip->setText(isBedrock ? tr("BEDROCK EDITION") : tr("JAVA EDITION"));
+        if (m_heroFriendsBtn)
+            m_heroFriendsBtn->setVisible(!isBedrock);
         m_heroEditionChip->setProperty("edition", isBedrock ? QStringLiteral("bedrock") : QStringLiteral("java"));
         m_heroStatusChip->setText(isRunning ? tr("Running") : (m_selectedInstance->canLaunch() ? tr("Ready") : tr("Unavailable")));
         m_heroStatusChip->setProperty("running", isRunning);

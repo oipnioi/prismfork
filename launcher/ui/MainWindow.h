@@ -278,6 +278,7 @@ class MainWindow : public QMainWindow {
     QToolButton* m_heroLaunchBtn = nullptr;
     QToolButton* m_heroMenuBtn = nullptr;
     QToolButton* m_heroFixBtn = nullptr;
+    QToolButton* m_heroFriendsBtn = nullptr;
     QProgressBar* m_heroProgressBar = nullptr;
     QMetaObject::Connection m_heroTaskProgressConn;
     QMetaObject::Connection m_heroTaskFinishedConn;
