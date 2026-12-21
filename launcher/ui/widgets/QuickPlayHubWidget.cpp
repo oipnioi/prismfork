@@ -17,9 +17,7 @@
 #include "Application.h"
 #include "BaseInstance.h"
 #include "InstanceList.h"
-#include "minecraft/LaunchMode.h"
 #include "minecraft/MinecraftInstance.h"
-#include "minecraft/MinecraftTarget.h"
 
 QuickPlayHubWidget::QuickPlayHubWidget(QWidget* parent) : QWidget(parent)
 {
