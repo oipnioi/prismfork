@@ -68,6 +68,7 @@ class QStackedWidget;
 class QComboBox;
 class QProgressBar;
 class QTabBar;
+class QuickPlayHubWidget;
 class QVBoxLayout;
 class PageContainer;
 class NewInstanceDialog;
@@ -256,6 +257,7 @@ class MainWindow : public QMainWindow {
     InstanceProxyModel* proxymodel = nullptr;
     QWidget* m_navRail = nullptr;
     QToolButton* m_navInstancesBtn = nullptr;
+    QToolButton* m_navPlayHubBtn = nullptr;
     QToolButton* m_navDownloadBtn = nullptr;
     QToolButton* m_navSettingsBtn = nullptr;
     QToolButton* m_navAccountsBtn = nullptr;
@@ -265,6 +267,7 @@ class MainWindow : public QMainWindow {
     NewInstanceDialog* m_embeddedNewInst = nullptr;
     bool m_openingDownloadTab = false;
     QWidget* m_settingsTab = nullptr;
+    QuickPlayHubWidget* m_playHubWidget = nullptr;
     PageContainer* m_settingsContainer = nullptr;
     QFrame* m_heroCard = nullptr;
     QLabel* m_heroIconLabel = nullptr;
