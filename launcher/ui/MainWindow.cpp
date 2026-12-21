@@ -1658,8 +1658,11 @@ void MainWindow::switchMainTab(int tabIndex)
     auto setRailActive = [](QToolButton* btn, bool active) {
         if (!btn)
             return;
-        btn->setProperty("active", active);
-        repolishWidget(btn);
+        const QVariant prev = btn->property("active");
+        if (!prev.isValid() || prev.toBool() != active) {
+            btn->setProperty("active", active);
+            repolishWidget(btn);
+        }
     };
     setRailActive(m_navInstancesBtn, tabIndex == 0);
     setRailActive(m_navDownloadBtn, tabIndex == 1);
@@ -1738,33 +1741,39 @@ void MainWindow::openDownloadTab(const QString& url, const QMap<QString, QString
         groupName = APPLICATION->settings()->get("LastUsedGroupForNewInstance").toString();
 
     if (!m_embeddedNewInst) {
-        m_embeddedNewInst = new NewInstanceDialog(groupName, url, extra_info, m_downloadTab);
-        m_embeddedNewInst->setWindowFlags(Qt::Widget);
-        m_embeddedNewInst->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-        m_embeddedNewInst->setMinimumSize(0, 0);
-        if (m_downloadLayout->indexOf(m_embeddedNewInst) == -1)
-            m_downloadLayout->addWidget(m_embeddedNewInst, 1);
-
-        connect(m_embeddedNewInst, &QDialog::accepted, this, [this] {
-            if (!m_embeddedNewInst)
+        switchMainTab(1);
+        QTimer::singleShot(0, this, [this, groupName, url, extra_info] {
+            if (!m_downloadTab || !m_downloadLayout || m_embeddedNewInst)
                 return;
-            APPLICATION->settings()->set("LastUsedGroupForNewInstance", m_embeddedNewInst->instGroup());
-            APPLICATION->settings()->set("LastUsedInstDirForNewInstance", m_embeddedNewInst->instDir());
-            InstanceTask* creationTask = m_embeddedNewInst->extractTask();
-            m_embeddedNewInst->resetForm();
-            switchMainTab(0);
-            if (creationTask)
-                instanceFromInstanceTask(creationTask);
-        });
-        connect(m_embeddedNewInst, &QDialog::rejected, this, [this] {
-            if (m_embeddedNewInst)
+            m_embeddedNewInst = new NewInstanceDialog(groupName, url, extra_info, m_downloadTab);
+            m_embeddedNewInst->setWindowFlags(Qt::Widget);
+            m_embeddedNewInst->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+            m_embeddedNewInst->setMinimumSize(0, 0);
+            if (m_downloadLayout->indexOf(m_embeddedNewInst) == -1)
+                m_downloadLayout->addWidget(m_embeddedNewInst, 1);
+
+            connect(m_embeddedNewInst, &QDialog::accepted, this, [this] {
+                if (!m_embeddedNewInst)
+                    return;
+                APPLICATION->settings()->set("LastUsedGroupForNewInstance", m_embeddedNewInst->instGroup());
+                APPLICATION->settings()->set("LastUsedInstDirForNewInstance", m_embeddedNewInst->instDir());
+                InstanceTask* creationTask = m_embeddedNewInst->extractTask();
                 m_embeddedNewInst->resetForm();
-            switchMainTab(0);
+                switchMainTab(0);
+                if (creationTask)
+                    instanceFromInstanceTask(creationTask);
+            });
+            connect(m_embeddedNewInst, &QDialog::rejected, this, [this] {
+                if (m_embeddedNewInst)
+                    m_embeddedNewInst->resetForm();
+                switchMainTab(0);
+            });
+            m_embeddedNewInst->show();
         });
-    } else {
-        m_embeddedNewInst->applyTarget(groupName, url, extra_info);
+        return;
     }
 
+    m_embeddedNewInst->applyTarget(groupName, url, extra_info);
     m_embeddedNewInst->show();
     switchMainTab(1);
 }

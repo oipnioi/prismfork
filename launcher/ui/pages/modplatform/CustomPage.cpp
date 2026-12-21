@@ -73,19 +73,21 @@ CustomPage::CustomPage(NewInstanceDialog* dialog, QWidget* parent) : QWidget(par
 void CustomPage::openedImpl()
 {
     if (!initialized) {
-        auto* metaIndex = APPLICATION->metadataIndex();
-        auto vlist = metaIndex->get("net.minecraft");
-        if (!vlist->isLoaded() && vlist->count() == 0) {
-            if (QFile::exists(QDir("meta").absoluteFilePath(metaIndex->localFilename()))) {
-                metaIndex->loadTask(Net::Mode::Offline)->start();
-                vlist = metaIndex->get("net.minecraft");
-            }
-            if (vlist && QFile::exists(QDir("meta").absoluteFilePath(vlist->localFilename()))) {
-                vlist->loadTask(Net::Mode::Offline)->start();
-            }
-        }
-        ui->versionList->initialize(vlist.get());
         initialized = true;
+        QTimer::singleShot(0, this, [this] {
+            auto* metaIndex = APPLICATION->metadataIndex();
+            auto vlist = metaIndex->get("net.minecraft");
+            if (!vlist->isLoaded() && vlist->count() == 0) {
+                if (QFile::exists(QDir("meta").absoluteFilePath(metaIndex->localFilename()))) {
+                    metaIndex->loadTask(Net::Mode::Offline)->start();
+                    vlist = metaIndex->get("net.minecraft");
+                }
+                if (vlist && QFile::exists(QDir("meta").absoluteFilePath(vlist->localFilename()))) {
+                    vlist->loadTask(Net::Mode::Offline)->start();
+                }
+            }
+            ui->versionList->initialize(vlist.get());
+        });
     } else {
         suggestCurrent();
     }

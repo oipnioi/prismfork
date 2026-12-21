@@ -26,8 +26,8 @@ VersionSelectWidget::VersionSelectWidget(QWidget* parent) : QWidget(parent)
     listView->setAlternatingRowColors(true);
     listView->setRootIsDecorated(false);
     listView->setItemsExpandable(false);
-    listView->setWordWrap(true);
-    listView->header()->setCascadingSectionResizes(true);
+    listView->setWordWrap(false);
+    listView->header()->setCascadingSectionResizes(false);
     listView->header()->setStretchLastSection(false);
     listView->setModel(m_proxyModel);
     verticalLayout->addWidget(listView);
