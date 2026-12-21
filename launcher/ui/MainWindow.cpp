@@ -753,6 +753,73 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         m_heroStatusChip = new QLabel(m_heroCard);
         m_heroStatusChip->setObjectName(QStringLiteral("pfHeroStatusChip"));
         heroChipsRow->addWidget(m_heroStatusChip);
+
+        auto* playtimeBtn = new QToolButton(m_heroCard);
+        playtimeBtn->setObjectName(QStringLiteral("pfHeroPlaytimeBtn"));
+        playtimeBtn->setText(tr("Stats"));
+        playtimeBtn->setToolTip(tr("Open Playtime Dashboard"));
+        playtimeBtn->setAutoRaise(true);
+        connect(playtimeBtn, &QToolButton::clicked, this, [this] {
+            const bool noDays = APPLICATION->settings()->get("ShowGameTimeWithoutDays").toBool();
+            struct Row {
+                QString name;
+                QString edition;
+                int64_t secs = 0;
+            };
+            QList<Row> rows;
+            int64_t javaTotal = 0;
+            int64_t bedrockTotal = 0;
+            auto* list = APPLICATION->instances();
+            if (list) {
+                for (int i = 0; i < list->count(); ++i) {
+                    auto inst = list->at(i);
+                    if (!inst)
+                        continue;
+                    const int64_t secs = inst->totalTimePlayed();
+                    const bool isBedrock = inst->typeName() == QLatin1String("Bedrock");
+                    if (isBedrock)
+                        bedrockTotal += secs;
+                    else
+                        javaTotal += secs;
+                    rows.append({ inst->name(), isBedrock ? tr("Bedrock") : tr("Java"), secs });
+                }
+            }
+            std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.secs > b.secs; });
+            const int64_t grandTotal = javaTotal + bedrockTotal;
+            const int64_t maxSecs = rows.isEmpty() ? 1 : qMax<int64_t>(1, rows.first().secs);
+
+            QDialog dlg(this);
+            dlg.setWindowTitle(tr("Playtime Dashboard"));
+            dlg.resize(440, 360);
+            auto* layout = new QVBoxLayout(&dlg);
+            auto* summary = new QLabel(
+                tr("<b>Total:</b> %1  |  <b>Java:</b> %2  |  <b>Bedrock:</b> %3")
+                    .arg(grandTotal > 0 ? Time::prettifyDuration(grandTotal, noDays) : QStringLiteral("0s"),
+                         javaTotal > 0 ? Time::prettifyDuration(javaTotal, noDays) : QStringLiteral("0s"),
+                         bedrockTotal > 0 ? Time::prettifyDuration(bedrockTotal, noDays) : QStringLiteral("0s")),
+                &dlg);
+            layout->addWidget(summary);
+            const int limit = qMin(rows.size(), 8);
+            for (int i = 0; i < limit; ++i) {
+                const auto& r = rows[i];
+                auto* lbl = new QLabel(
+                    QStringLiteral("%1 (%2) — %3").arg(r.name, r.edition, r.secs > 0 ? Time::prettifyDuration(r.secs, noDays) : QStringLiteral("0s")),
+                    &dlg);
+                auto* bar = new QProgressBar(&dlg);
+                bar->setTextVisible(false);
+                bar->setFixedHeight(8);
+                bar->setRange(0, 100);
+                bar->setValue(static_cast<int>((r.secs * 100) / maxSecs));
+                layout->addWidget(lbl);
+                layout->addWidget(bar);
+            }
+            layout->addStretch(1);
+            auto* closeBtn = new QPushButton(tr("Close"), &dlg);
+            connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+            layout->addWidget(closeBtn, 0, Qt::AlignRight);
+            dlg.exec();
+        });
+        heroChipsRow->addWidget(playtimeBtn);
         heroChipsRow->addStretch(1);
         heroMetaCol->addLayout(heroChipsRow);
 
@@ -1262,6 +1329,9 @@ void MainWindow::updateHeroCard()
         if (m_heroFixBtn) {
             m_heroFixBtn->setVisible(false);
         }
+        if (m_heroCard) {
+            m_heroCard->setStyleSheet(QString());
+        }
         if (m_rightIconBtn)
             m_rightIconBtn->setIcon(fallbackIcon);
         if (m_rightInstName)
@@ -1356,6 +1426,46 @@ void MainWindow::updateHeroCard()
                 });
             } else {
                 m_heroProgressBar->setVisible(false);
+            }
+        }
+        if (m_heroCard) {
+            if (APPLICATION->settings()->get("DynamicHeroBackdrop").toBool()) {
+                static QHash<QString, QColor> s_accentCache;
+                const QString iconKey = m_selectedInstance->iconKey();
+                QColor accent = s_accentCache.value(iconKey);
+                if (!accent.isValid()) {
+                    const QImage img = instIcon.pixmap(16, 16).toImage().convertToFormat(QImage::Format_ARGB32);
+                    qint64 rSum = 0, gSum = 0, bSum = 0, count = 0;
+                    for (int y = 0; y < img.height(); ++y) {
+                        for (int x = 0; x < img.width(); ++x) {
+                            const QColor c = img.pixelColor(x, y);
+                            if (c.alpha() < 128 || c.saturation() < 35)
+                                continue;
+                            rSum += c.red();
+                            gSum += c.green();
+                            bSum += c.blue();
+                            ++count;
+                        }
+                    }
+                    accent = (count > 0) ? QColor(static_cast<int>(rSum / count), static_cast<int>(gSum / count),
+                                                  static_cast<int>(bSum / count))
+                                         : QColor(16, 185, 129);
+                    s_accentCache.insert(iconKey, accent);
+                }
+                const bool isDark = palette().color(QPalette::Window).lightness() < 128;
+                const QString base0 = isDark ? QStringLiteral("#14141C") : QStringLiteral("#FFFFFF");
+                const QString base1 = isDark ? QStringLiteral("#161A22") : QStringLiteral("#F9FAFB");
+                const QString border = isDark ? QStringLiteral("#262634") : QStringLiteral("#D1D5DB");
+                const QString tint = QStringLiteral("rgba(%1, %2, %3, %4)")
+                                         .arg(accent.red())
+                                         .arg(accent.green())
+                                         .arg(accent.blue())
+                                         .arg(isDark ? QStringLiteral("0.22") : QStringLiteral("0.14"));
+                m_heroCard->setStyleSheet(
+                    QStringLiteral("QFrame#pfHeroCard { background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 %1, stop:0.6 %2, stop:1 %3); border: 1px solid %4; border-radius: 16px; }")
+                        .arg(base0, base1, tint, border));
+            } else {
+                m_heroCard->setStyleSheet(QString());
             }
         }
         if (m_rightIconBtn)
