@@ -2,9 +2,11 @@
 
 #include "ServersHubWidget.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDialog>
 #include <QDir>
 #include <QDirIterator>
@@ -36,7 +38,7 @@
 #include "FileSystem.h"
 #include "InstanceList.h"
 #include "archive/ExportToZipTask.h"
-#include "minecraft/MinecraftTarget.h"
+#include "minecraft/launch/MinecraftTarget.h"
 #include "ui/dialogs/ProgressDialog.h"
 
 QString ServersHubWidget::sanitizeServerId(const QString& raw)
