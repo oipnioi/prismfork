@@ -943,6 +943,8 @@ SET(LAUNCHER_SOURCES
     ui/pages/instance/NotesPage.h
     ui/widgets/QuickPlayHubWidget.cpp
     ui/widgets/QuickPlayHubWidget.h
+    ui/widgets/ServersHubWidget.cpp
+    ui/widgets/ServersHubWidget.h
     ui/pages/instance/BedrockContentPage.cpp
     ui/pages/instance/BedrockContentPage.h
     ui/pages/instance/BedrockSettingsPage.cpp

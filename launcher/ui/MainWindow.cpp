@@ -128,6 +128,7 @@
 #include "ui/instanceview/InstanceDelegate.h"
 #include "ui/instanceview/InstanceProxyModel.h"
 #include "ui/widgets/QuickPlayHubWidget.h"
+#include "ui/widgets/ServersHubWidget.h"
 #include "ui/instanceview/InstanceView.h"
 #include "ui/pages/BasePage.h"
 #include "ui/pages/BasePageProvider.h"
@@ -695,6 +696,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
                 m_playHubWidget->refreshIfNeeded();
         });
 
+        m_navServersBtn = makeRailButton(makePfIcon(PfIcon::Folder, QColor(52, 211, 153)), tr("Servers Hub"));
+        connect(m_navServersBtn, &QToolButton::clicked, this, [this] {
+            switchMainTab(4);
+            if (m_serversHubWidget)
+                m_serversHubWidget->reloadServers();
+        });
+
         ui->actionAddInstance->setIcon(makePfIcon(PfIcon::Add));
         m_navDownloadBtn = makeRailButton(ui->actionAddInstance->icon(), tr("Download / Add Instance"));
         m_navDownloadBtn->setDefaultAction(ui->actionAddInstance);
@@ -1067,6 +1075,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
 
         m_playHubWidget = new QuickPlayHubWidget(m_mainStack);
         m_mainStack->addWidget(m_playHubWidget);
+
+        m_serversHubWidget = new ServersHubWidget(m_mainStack);
+        m_mainStack->addWidget(m_serversHubWidget);
 
         ui->horizontalLayout->addWidget(m_navRail);
         ui->horizontalLayout->addWidget(m_mainStack, 1);
@@ -1875,6 +1886,7 @@ void MainWindow::switchMainTab(int tabIndex)
     setRailActive(m_navSettingsBtn, tabIndex == 2 && !inAccounts);
     setRailActive(m_navAccountsBtn, inAccounts);
     setRailActive(m_navPlayHubBtn, tabIndex == 3);
+    setRailActive(m_navServersBtn, tabIndex == 4);
 }
 
 void MainWindow::ensureSettingsTab()
