@@ -114,6 +114,10 @@ void FlamePage::retranslate()
 
 void FlamePage::openedImpl()
 {
+    if (!m_categoriesStarted && m_categoriesTask) {
+        m_categoriesStarted = true;
+        m_categoriesTask->start();
+    }
     suggestCurrent();
     triggerSearch();
 }
@@ -318,9 +322,8 @@ void FlamePage::createFilterWidget()
     connect(m_filterWidget.get(), &ModFilterWidget::filterChanged, this, &FlamePage::triggerSearch);
     auto [task, response] = FlameAPI::getCategories(ModPlatform::ResourceType::Modpack);
     m_categoriesTask = task;
-    connect(m_categoriesTask.get(), &Task::succeeded, [this, response]() {
+    connect(m_categoriesTask.get(), &Task::succeeded, this, [this, response]() {
         auto categories = FlameAPI::loadModCategories(*response);
         m_filterWidget->setCategories(categories);
     });
-    m_categoriesTask->start();
 }

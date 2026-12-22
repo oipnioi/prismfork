@@ -113,6 +113,10 @@ void ModrinthPage::retranslate()
 void ModrinthPage::openedImpl()
 {
     BasePage::openedImpl();
+    if (!m_categoriesStarted && m_categoriesTask) {
+        m_categoriesStarted = true;
+        m_categoriesTask->start();
+    }
     suggestCurrent();
     triggerSearch();
 }
@@ -380,9 +384,8 @@ void ModrinthPage::createFilterWidget()
     connect(m_filterWidget.get(), &ModFilterWidget::filterChanged, this, &ModrinthPage::triggerSearch);
     auto [categoriesTask, response] = ModrinthAPI::getModCategories();
     m_categoriesTask = categoriesTask;
-    connect(m_categoriesTask.get(), &Task::succeeded, [this, response]() {
+    connect(m_categoriesTask.get(), &Task::succeeded, this, [this, response]() {
         auto categories = ModrinthAPI::loadCategories(*response, "modpack");
         m_filterWidget->setCategories(categories);
     });
-    m_categoriesTask->start();
 }

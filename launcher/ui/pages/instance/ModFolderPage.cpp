@@ -165,21 +165,31 @@ ModFolderPage::ModFolderPage(BaseInstance* inst, ModFolderModel* model, QWidget*
 
     auto* bisectAct = new QAction(tr("Find Crashing Mod (Bisect)"), this);
     connect(bisectAct, &QAction::triggered, this, [this]() {
+        if (m_instance->isRunning()) {
+            QMessageBox::warning(this, tr("Mod Bisect"), tr("Stop the running instance before running Mod Bisect."));
+            return;
+        }
         const QString modsPath = m_model->dir().absolutePath();
         const QString stateFile = QDir(m_instance->instanceRoot()).filePath(QStringLiteral(".prismfork_bisect.json"));
         ModBisectState st = ModBisectState::loadFromFile(stateFile);
         if (!st.active) {
             QStringList enabled;
             for (const QString& f : QDir(modsPath).entryList({ QStringLiteral("*.jar") }, QDir::Files, QDir::Name)) {
-                enabled.append(f);
+                if (ModBisectState::isSafeModFilename(f))
+                    enabled.append(f);
             }
             if (enabled.size() < 2) {
                 QMessageBox::information(this, tr("Mod Bisect"), tr("Need at least 2 enabled .jar mods to run binary search."));
                 return;
             }
             st.start(enabled);
-            st.saveToFile(stateFile);
-            ModBisectState::applyEnabledSet(modsPath, st.currentEnabledSet(), st.originalEnabled);
+            if (!st.saveToFile(stateFile)) {
+                QMessageBox::warning(this, tr("Mod Bisect"), tr("Failed to save bisect state file. Aborting without modifying mods."));
+                return;
+            }
+            if (!ModBisectState::applyEnabledSet(modsPath, st.currentEnabledSet(), st.originalEnabled)) {
+                QMessageBox::warning(this, tr("Mod Bisect"), tr("Some mod files could not be renamed (locked or inaccessible)."));
+            }
             m_model->update();
         }
 
@@ -195,33 +205,52 @@ ModFolderPage::ModFolderPage(BaseInstance* inst, ModFolderModel* model, QWidget*
                     .arg(st.currentEnabledSet().size()),
                 QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, QMessageBox::Cancel);
             if (reply == QMessageBox::Cancel) {
-                st.restoreOriginal(modsPath);
+                const bool restored = st.restoreOriginal(modsPath);
                 QFile::remove(stateFile);
                 m_model->update();
-                QMessageBox::information(this, tr("Mod Bisect"), tr("Restored all original mod states."));
+                if (restored)
+                    QMessageBox::information(this, tr("Mod Bisect"), tr("Restored all original mod states."));
+                else
+                    QMessageBox::warning(this, tr("Mod Bisect"), tr("Failed to restore some mod files. Check the mods folder manually."));
                 return;
+            }
+            if (m_instance->isRunning()) {
+                QMessageBox::warning(this, tr("Mod Bisect"), tr("Stop the running instance before moving to the next bisect step."));
+                continue;
             }
             if (reply == QMessageBox::Yes)
                 st.markCrashed();
             else
                 st.markWorked();
-            st.saveToFile(stateFile);
+            if (!st.saveToFile(stateFile)) {
+                QMessageBox::warning(this, tr("Mod Bisect"), tr("Failed to update bisect state file."));
+            }
             if (!st.isDone()) {
-                ModBisectState::applyEnabledSet(modsPath, st.currentEnabledSet(), st.originalEnabled);
+                if (!ModBisectState::applyEnabledSet(modsPath, st.currentEnabledSet(), st.originalEnabled)) {
+                    QMessageBox::warning(this, tr("Mod Bisect"), tr("Some mod files could not be renamed (locked or inaccessible)."));
+                }
                 m_model->update();
             }
         }
 
         const QString suspect = st.suspect();
-        st.restoreOriginal(modsPath);
+        const bool restored = st.restoreOriginal(modsPath);
         QFile::remove(stateFile);
-        if (!suspect.isEmpty()) {
+        if (!restored) {
+            QMessageBox::warning(this, tr("Mod Bisect"), tr("Failed to restore some original mod states. Check the mods folder manually."));
+        }
+        if (!suspect.isEmpty() && ModBisectState::isSafeModFilename(suspect)) {
             const auto disable = QMessageBox::question(
                 this, tr("Mod Bisect Complete"),
                 tr("Suspect mod found:\n<b>%1</b>\n\nAll other mods were restored. Disable '%1'?").arg(suspect.toHtmlEscaped()),
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
             if (disable == QMessageBox::Yes) {
-                QFile::rename(QDir(modsPath).filePath(suspect), QDir(modsPath).filePath(suspect + QStringLiteral(".disabled")));
+                const QString enabledPath = QDir(modsPath).filePath(suspect);
+                const QString disabledPath = enabledPath + QStringLiteral(".disabled");
+                if (!ModBisectState::isPathInsideDir(modsPath, enabledPath) || !ModBisectState::isPathInsideDir(modsPath, disabledPath) ||
+                    !QFile::rename(enabledPath, disabledPath)) {
+                    QMessageBox::warning(this, tr("Mod Bisect"), tr("Failed to disable '%1'.").arg(suspect));
+                }
             }
         }
         m_model->update();

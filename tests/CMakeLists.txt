@@ -28,6 +28,7 @@ set(TEST_SOURCES
     BedrockVersionList_test.cpp
     BedrockLaunch_test.cpp
     BedrockIntegration_test.cpp
+    SecurityHardening_test.cpp
 )
 
 # Alias Qt-generated `main` test functions to their respective filenames for `create_test_sourcelist()`

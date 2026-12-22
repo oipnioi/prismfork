@@ -99,5 +99,6 @@ class FlamePage : public QWidget, public ModpackProviderBasePage {
 
     std::unique_ptr<ModFilterWidget> m_filterWidget;
     Task::Ptr m_categoriesTask;
+    bool m_categoriesStarted = false;
     Task::Ptr m_job;
 };

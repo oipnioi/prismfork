@@ -104,6 +104,7 @@ class ModrinthPage : public QWidget, public ModpackProviderBasePage {
 
     std::unique_ptr<ModFilterWidget> m_filterWidget;
     Task::Ptr m_categoriesTask;
+    bool m_categoriesStarted = false;
 
     ModrinthAPI m_api;
     Task::Ptr m_job;

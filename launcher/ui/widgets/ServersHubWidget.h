@@ -36,10 +36,17 @@ class ServersHubWidget : public QWidget {
     ~ServersHubWidget() override;
 
     bool hasRunningServer() const;
+    QString runningServerName() const;
     void stopAllServers();
+    void reloadServersIfNeeded();
     void reloadServers();
 
     static QString sanitizeServerId(const QString& raw);
+    static bool isSafeSingleSegmentName(const QString& name);
+    static bool isPathStrictlyInsideDir(const QString& rootDir, const QString& candidatePath);
+    static bool isAllowedJavaExecutable(const QString& javaPath);
+    static QString sanitizePropertyValue(const QString& value);
+    static QByteArray mergeServerProperties(const QByteArray& existingBytes, const QMap<QString, QString>& updates);
 
    private:
     QString serversRoot() const;
@@ -56,6 +63,7 @@ class ServersHubWidget : public QWidget {
     void saveProperties();
     void updateControls();
     void setState(const QString& stateText);
+    void appendConsoleChunk(const QString& chunk, bool flushRemainder = false);
 
     QListWidget* m_serverList = nullptr;
     QLabel* m_headerLabel = nullptr;
@@ -86,7 +94,11 @@ class ServersHubWidget : public QWidget {
 
     QMap<QString, LocalServerEntry> m_entries;
     QString m_selectedId;
+    QString m_runningServerId;
+    QString m_consoleLineBuffer;
     QPointer<QProcess> m_process;
     QTimer* m_stopTimer = nullptr;
     QString m_stateText = QStringLiteral("Stopped");
+    bool m_loadedOnce = false;
+    bool m_backupInProgress = false;
 };

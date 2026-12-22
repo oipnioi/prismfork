@@ -4,12 +4,14 @@
 
 #include <algorithm>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <QtConcurrent>
@@ -32,8 +34,8 @@ QuickPlayHubWidget::QuickPlayHubWidget(QWidget* parent) : QWidget(parent)
     headerRow->addStretch(1);
 
     m_filterCombo = new QComboBox(this);
-    m_filterCombo->addItem(tr("All"), QStringLiteral("all"));
-    m_filterCombo->addItem(tr("Worlds"), QStringLiteral("worlds"));
+    m_filterCombo->addItem(tr("All Worlds"), QStringLiteral("all"));
+    m_filterCombo->addItem(tr("Recent (7 days)"), QStringLiteral("recent7d"));
     headerRow->addWidget(m_filterCombo);
 
     m_searchEdit = new QLineEdit(this);
@@ -126,9 +128,13 @@ void QuickPlayHubWidget::applyFilter()
 {
     m_listWidget->clear();
     const QString query = m_searchEdit->text().trimmed().toLower();
+    const bool recentOnly = (m_filterCombo->currentData().toString() == QLatin1String("recent7d"));
+    const qint64 cutoffSecs = QDateTime::currentSecsSinceEpoch() - (7LL * 24 * 60 * 60);
     int shown = 0;
     for (int i = 0; i < m_entries.size(); ++i) {
         const auto& e = m_entries[i];
+        if (recentOnly && e.lastModifiedSecs < cutoffSecs)
+            continue;
         if (!query.isEmpty() && !e.displayName.toLower().contains(query) && !e.instanceName.toLower().contains(query))
             continue;
         auto* item = new QListWidgetItem(QStringLiteral("%1  —  %2").arg(e.displayName, e.instanceName), m_listWidget);
@@ -152,6 +158,11 @@ void QuickPlayHubWidget::launchEntry(QListWidgetItem* item)
         return;
     const QString instId = item->data(Qt::UserRole).toString();
     const QString worldFolder = item->data(Qt::UserRole + 1).toString();
+    if (worldFolder.isEmpty() || worldFolder == QLatin1String(".") || worldFolder == QLatin1String("..") ||
+        worldFolder.contains(QLatin1Char('/')) || worldFolder.contains(QLatin1Char('\\'))) {
+        QMessageBox::warning(this, tr("Invalid World"), tr("The selected world folder name is invalid."));
+        return;
+    }
     auto* instances = APPLICATION->instances();
     if (!instances)
         return;

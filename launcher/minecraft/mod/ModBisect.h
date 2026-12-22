@@ -25,6 +25,8 @@ class ModBisectState {
     bool saveToFile(const QString& path) const;
     static ModBisectState loadFromFile(const QString& path);
 
+    static bool isSafeModFilename(const QString& name);
+    static bool isPathInsideDir(const QString& dirPath, const QString& candidatePath);
     static bool applyEnabledSet(const QString& modsDir, const QSet<QString>& enabledSet, const QStringList& originalEnabled);
     bool restoreOriginal(const QString& modsDir) const;
 

@@ -56,6 +56,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QHash>
 #include <QUrl>
 #include <QUrlQuery>
 #include <QVariant>
@@ -692,6 +693,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         m_navPlayHubBtn = makeRailButton(makePfIcon(PfIcon::Play, QColor(52, 211, 153)), tr("Play Hub (Jump Back In)"));
         connect(m_navPlayHubBtn, &QToolButton::clicked, this, [this] {
             switchMainTab(3);
+            if (!m_playHubWidget && m_playHubTab && m_playHubLayout) {
+                m_playHubWidget = new QuickPlayHubWidget(m_playHubTab);
+                m_playHubLayout->addWidget(m_playHubWidget, 1);
+            }
             if (m_playHubWidget)
                 m_playHubWidget->refreshIfNeeded();
         });
@@ -699,8 +704,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         m_navServersBtn = makeRailButton(makePfIcon(PfIcon::Folder, QColor(52, 211, 153)), tr("Servers Hub"));
         connect(m_navServersBtn, &QToolButton::clicked, this, [this] {
             switchMainTab(4);
+            if (!m_serversHubWidget && m_serversTab && m_serversLayout) {
+                m_serversHubWidget = new ServersHubWidget(m_serversTab);
+                m_serversLayout->addWidget(m_serversHubWidget, 1);
+            }
             if (m_serversHubWidget)
-                m_serversHubWidget->reloadServers();
+                m_serversHubWidget->reloadServersIfNeeded();
         });
 
         ui->actionAddInstance->setIcon(makePfIcon(PfIcon::Add));
@@ -814,6 +823,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
                 auto* lbl = new QLabel(
                     QStringLiteral("%1 (%2) — %3").arg(r.name, r.edition, r.secs > 0 ? Time::prettifyDuration(r.secs, noDays) : QStringLiteral("0s")),
                     &dlg);
+                lbl->setTextFormat(Qt::PlainText);
                 auto* bar = new QProgressBar(&dlg);
                 bar->setTextVisible(false);
                 bar->setFixedHeight(8);
@@ -904,12 +914,21 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
             const QString logPath = QDir(m_selectedInstance->gameRoot()).filePath(QStringLiteral("logs/latest.log"));
             QFile logFile(logPath);
             if (logFile.open(QIODevice::ReadOnly)) {
-                static const QRegularExpression re(QStringLiteral(R"(\b([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.e4mc\.link)\b)"),
-                                                   QRegularExpression::CaseInsensitiveOption);
-                const QString tail = QString::fromUtf8(logFile.readAll().right(128 * 1024));
-                auto it = re.globalMatch(tail);
-                while (it.hasNext()) {
-                    detectedAddr = it.next().captured(1);
+                constexpr qint64 kTailBytes = 128 * 1024;
+                if (logFile.size() > kTailBytes)
+                    logFile.seek(logFile.size() - kTailBytes);
+                const QString tail = QString::fromUtf8(logFile.read(kTailBytes));
+                static const QRegularExpression re(
+                    QStringLiteral(R"((?:assigned|domain|hosted)[^<\r\n]{0,40}\b([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.e4mc\.link)\b)"),
+                    QRegularExpression::CaseInsensitiveOption);
+                static const QRegularExpression chatLineRe(QStringLiteral(R"(\[CHAT\]|^\s*<[^>]+>)"),
+                                                           QRegularExpression::CaseInsensitiveOption);
+                for (const QString& line : tail.split(QLatin1Char('\n'))) {
+                    if (chatLineRe.match(line).hasMatch())
+                        continue;
+                    const auto m = re.match(line);
+                    if (m.hasMatch())
+                        detectedAddr = m.captured(1);
                 }
             }
 
@@ -1073,11 +1092,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         m_settingsTab = new QWidget(m_mainStack);
         m_mainStack->addWidget(m_settingsTab);
 
-        m_playHubWidget = new QuickPlayHubWidget(m_mainStack);
-        m_mainStack->addWidget(m_playHubWidget);
+        m_playHubTab = new QWidget(m_mainStack);
+        m_playHubLayout = new QVBoxLayout(m_playHubTab);
+        m_playHubLayout->setContentsMargins(0, 0, 0, 0);
+        m_playHubLayout->setSpacing(0);
+        m_mainStack->addWidget(m_playHubTab);
 
-        m_serversHubWidget = new ServersHubWidget(m_mainStack);
-        m_mainStack->addWidget(m_serversHubWidget);
+        m_serversTab = new QWidget(m_mainStack);
+        m_serversLayout = new QVBoxLayout(m_serversTab);
+        m_serversLayout->setContentsMargins(0, 0, 0, 0);
+        m_serversLayout->setSpacing(0);
+        m_mainStack->addWidget(m_serversTab);
 
         ui->horizontalLayout->addWidget(m_navRail);
         ui->horizontalLayout->addWidget(m_mainStack, 1);
@@ -1525,12 +1550,24 @@ void MainWindow::updateHeroCard()
             }
         }
         if (m_heroCard) {
+            QString nextStyle;
             if (APPLICATION->settings()->get("DynamicHeroBackdrop").toBool()) {
-                static QHash<QString, QColor> s_accentCache;
+                struct CachedAccent {
+                    qint64 pixmapKey = 0;
+                    QColor color;
+                };
+                static QHash<QString, CachedAccent> s_accentCache;
                 const QString iconKey = m_selectedInstance->iconKey();
-                QColor accent = s_accentCache.value(iconKey);
-                if (!accent.isValid()) {
-                    const QImage img = instIcon.pixmap(16, 16).toImage().convertToFormat(QImage::Format_ARGB32);
+                const QPixmap sample = instIcon.pixmap(16, 16);
+                const qint64 cacheKey = sample.cacheKey();
+                QColor accent;
+                auto it = s_accentCache.constFind(iconKey);
+                if (it != s_accentCache.constEnd() && it->pixmapKey == cacheKey && it->color.isValid()) {
+                    accent = it->color;
+                } else {
+                    if (s_accentCache.size() > 256)
+                        s_accentCache.clear();
+                    const QImage img = sample.toImage().convertToFormat(QImage::Format_ARGB32);
                     qint64 rSum = 0, gSum = 0, bSum = 0, count = 0;
                     for (int y = 0; y < img.height(); ++y) {
                         for (int x = 0; x < img.width(); ++x) {
@@ -1546,7 +1583,7 @@ void MainWindow::updateHeroCard()
                     accent = (count > 0) ? QColor(static_cast<int>(rSum / count), static_cast<int>(gSum / count),
                                                   static_cast<int>(bSum / count))
                                          : QColor(16, 185, 129);
-                    s_accentCache.insert(iconKey, accent);
+                    s_accentCache.insert(iconKey, { cacheKey, accent });
                 }
                 const bool isDark = palette().color(QPalette::Window).lightness() < 128;
                 const QString base0 = isDark ? QStringLiteral("#14141C") : QStringLiteral("#FFFFFF");
@@ -1557,11 +1594,13 @@ void MainWindow::updateHeroCard()
                                          .arg(accent.green())
                                          .arg(accent.blue())
                                          .arg(isDark ? QStringLiteral("0.22") : QStringLiteral("0.14"));
-                m_heroCard->setStyleSheet(
+                nextStyle =
                     QStringLiteral("QFrame#pfHeroCard { background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 %1, stop:0.6 %2, stop:1 %3); border: 1px solid %4; border-radius: 16px; }")
-                        .arg(base0, base1, tint, border));
-            } else {
-                m_heroCard->setStyleSheet(QString());
+                        .arg(base0, base1, tint, border);
+            }
+            if (nextStyle != m_lastHeroStyleSheet) {
+                m_lastHeroStyleSheet = nextStyle;
+                m_heroCard->setStyleSheet(nextStyle);
             }
         }
         if (m_rightIconBtn)
@@ -1960,35 +1999,49 @@ void MainWindow::openDownloadTab(const QString& url, const QMap<QString, QString
         groupName = APPLICATION->settings()->get("LastUsedGroupForNewInstance").toString();
 
     if (!m_embeddedNewInst) {
+        m_pendingDownloadGroup = groupName;
+        m_pendingDownloadUrl = url;
+        m_pendingDownloadExtra = extra_info;
+        m_hasPendingDownloadTarget = true;
         switchMainTab(1);
-        QTimer::singleShot(0, this, [this, groupName, url, extra_info] {
-            if (!m_downloadTab || !m_downloadLayout || m_embeddedNewInst)
-                return;
-            m_embeddedNewInst = new NewInstanceDialog(groupName, url, extra_info, m_downloadTab);
-            m_embeddedNewInst->setWindowFlags(Qt::Widget);
-            m_embeddedNewInst->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-            m_embeddedNewInst->setMinimumSize(0, 0);
-            if (m_downloadLayout->indexOf(m_embeddedNewInst) == -1)
-                m_downloadLayout->addWidget(m_embeddedNewInst, 1);
-
-            connect(m_embeddedNewInst, &QDialog::accepted, this, [this] {
-                if (!m_embeddedNewInst)
+        if (!m_creatingEmbeddedNewInst) {
+            m_creatingEmbeddedNewInst = true;
+            QTimer::singleShot(0, this, [this] {
+                m_creatingEmbeddedNewInst = false;
+                if (!m_downloadTab || !m_downloadLayout || m_embeddedNewInst)
                     return;
-                APPLICATION->settings()->set("LastUsedGroupForNewInstance", m_embeddedNewInst->instGroup());
-                APPLICATION->settings()->set("LastUsedInstDirForNewInstance", m_embeddedNewInst->instDir());
-                InstanceTask* creationTask = m_embeddedNewInst->extractTask();
-                m_embeddedNewInst->resetForm();
-                switchMainTab(0);
-                if (creationTask)
-                    instanceFromInstanceTask(creationTask);
-            });
-            connect(m_embeddedNewInst, &QDialog::rejected, this, [this] {
-                if (m_embeddedNewInst)
+                const QString grp = m_hasPendingDownloadTarget ? m_pendingDownloadGroup : QString();
+                const QString pendingUrl = m_hasPendingDownloadTarget ? m_pendingDownloadUrl : QString();
+                const QMap<QString, QString> pendingExtra = m_hasPendingDownloadTarget ? m_pendingDownloadExtra : QMap<QString, QString>();
+                m_hasPendingDownloadTarget = false;
+                m_pendingDownloadExtra.clear();
+
+                m_embeddedNewInst = new NewInstanceDialog(grp, pendingUrl, pendingExtra, m_downloadTab);
+                m_embeddedNewInst->setWindowFlags(Qt::Widget);
+                m_embeddedNewInst->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+                m_embeddedNewInst->setMinimumSize(0, 0);
+                if (m_downloadLayout->indexOf(m_embeddedNewInst) == -1)
+                    m_downloadLayout->addWidget(m_embeddedNewInst, 1);
+
+                connect(m_embeddedNewInst, &QDialog::accepted, this, [this] {
+                    if (!m_embeddedNewInst)
+                        return;
+                    APPLICATION->settings()->set("LastUsedGroupForNewInstance", m_embeddedNewInst->instGroup());
+                    APPLICATION->settings()->set("LastUsedInstDirForNewInstance", m_embeddedNewInst->instDir());
+                    InstanceTask* creationTask = m_embeddedNewInst->extractTask();
                     m_embeddedNewInst->resetForm();
-                switchMainTab(0);
+                    switchMainTab(0);
+                    if (creationTask)
+                        instanceFromInstanceTask(creationTask);
+                });
+                connect(m_embeddedNewInst, &QDialog::rejected, this, [this] {
+                    if (m_embeddedNewInst)
+                        m_embeddedNewInst->resetForm();
+                    switchMainTab(0);
+                });
+                m_embeddedNewInst->show();
             });
-            m_embeddedNewInst->show();
-        });
+        }
         return;
     }
 
@@ -2740,6 +2793,19 @@ void MainWindow::on_actionViewSelectedInstFolder_triggered()
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
+    if (m_serversHubWidget && m_serversHubWidget->hasRunningServer()) {
+        const auto reply = QMessageBox::warning(
+            this, tr("Server Still Running"),
+            tr("Local server '%1' is still running.\nStopping it cleanly before exiting may take a few seconds to save the world.\n\n"
+               "Stop the server and quit?")
+                .arg(m_serversHubWidget->runningServerName()),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+        if (reply != QMessageBox::Yes) {
+            event->ignore();
+            return;
+        }
+        m_serversHubWidget->stopAllServers();
+    }
     // Save the window state and geometry.
     APPLICATION->settings()->set("MainWindowState", QString::fromUtf8(saveState().toBase64()));
     APPLICATION->settings()->set("MainWindowGeometry", QString::fromUtf8(saveGeometry().toBase64()));

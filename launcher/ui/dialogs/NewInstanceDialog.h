@@ -111,6 +111,9 @@ class NewInstanceDialog : public QDialog, public BasePageProvider {
     bool m_nameFieldEditedByUser = false;
 
     QString m_searchTerm;
+    QString m_lastInstDirsKey;
+    QString m_lastTemplateDir;
+    bool m_lastHasTemplate = false;
 
     void importIconNow();
     void applyGroup(const QString& group);

@@ -123,7 +123,9 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
     m_copyTemplateDirCheckbox->setText(tr("Use instance template"));
 
     QString templateDir = APPLICATION->settings()->get("TemplateDir").toString();
-    if (templateDir.isEmpty() || !QDir(templateDir).exists()) {
+    m_lastTemplateDir = templateDir;
+    m_lastHasTemplate = !templateDir.isEmpty() && QDir(templateDir).exists();
+    if (!m_lastHasTemplate) {
         m_copyTemplateDirCheckbox->setChecked(false);
         m_copyTemplateDirCheckbox->setEnabled(false);
         m_copyTemplateDirCheckbox->setToolTip(tr("Template directory does not exist."));
@@ -281,8 +283,10 @@ void NewInstanceDialog::refreshInstDirBox()
     };
 
     auto instDir = APPLICATION->settings()->get("InstanceDir").toString();
+    const QString extraDirsRaw = APPLICATION->settings()->get("AdditionalInstanceDirs").toString();
+    m_lastInstDirsKey = instDir + QLatin1Char('\0') + extraDirsRaw;
     addAccessibleDir(instDir, tr("Default (%1)").arg(instDir));
-    const auto instDirs = Json::toStringList(APPLICATION->settings()->get("AdditionalInstanceDirs").toString());
+    const auto instDirs = Json::toStringList(extraDirsRaw);
     for (const auto& dir : instDirs) {
         addAccessibleDir(dir, {});
     }
@@ -487,7 +491,11 @@ void NewInstanceDialog::applyUrl(const QString& url, const QMap<QString, QString
 
 void NewInstanceDialog::applyTarget(const QString& initialGroup, const QString& url, const QMap<QString, QString>& extra_info)
 {
-    refreshInstDirBox();
+    const QString dirsKey = APPLICATION->settings()->get("InstanceDir").toString() + QLatin1Char('\0') +
+                            APPLICATION->settings()->get("AdditionalInstanceDirs").toString();
+    if (dirsKey != m_lastInstDirsKey) {
+        refreshInstDirBox();
+    }
     if (!initialGroup.isEmpty()) {
         applyGroup(initialGroup);
     }
@@ -517,12 +525,19 @@ void NewInstanceDialog::resetForm()
         ui->instNameTextBox->clear();
     }
 
-    refreshInstDirBox();
+    const QString dirsKey = APPLICATION->settings()->get("InstanceDir").toString() + QLatin1Char('\0') +
+                            APPLICATION->settings()->get("AdditionalInstanceDirs").toString();
+    if (dirsKey != m_lastInstDirsKey) {
+        refreshInstDirBox();
+    }
     applyGroup(APPLICATION->settings()->get("LastUsedGroupForNewInstance").toString());
     const QString templateDir = APPLICATION->settings()->get("TemplateDir").toString();
-    const bool hasTemplate = !templateDir.isEmpty() && QDir(templateDir).exists();
-    m_copyTemplateDirCheckbox->setEnabled(hasTemplate);
-    m_copyTemplateDirCheckbox->setChecked(hasTemplate);
+    if (templateDir != m_lastTemplateDir) {
+        m_lastTemplateDir = templateDir;
+        m_lastHasTemplate = !templateDir.isEmpty() && QDir(templateDir).exists();
+    }
+    m_copyTemplateDirCheckbox->setEnabled(m_lastHasTemplate);
+    m_copyTemplateDirCheckbox->setChecked(m_lastHasTemplate);
 
     m_container->selectPage(QStringLiteral("vanilla"));
     updateDialogState();

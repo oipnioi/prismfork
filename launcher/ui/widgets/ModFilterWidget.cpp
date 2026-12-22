@@ -195,8 +195,18 @@ ModFilterWidget::ModFilterWidget(MinecraftInstance* instance, bool extended)
     connect(ui->archived, &QCheckBox::toggled, this, &ModFilterWidget::onDisclosureFilterChanged);
 
     setHidden(true);
-    loadVersionList();
+    if (m_instance) {
+        loadVersionList();
+    }
     prepareBasicFilter();
+}
+
+void ModFilterWidget::showEvent(QShowEvent* event)
+{
+    QTabWidget::showEvent(event);
+    if (!m_version_list_requested) {
+        loadVersionList();
+    }
 }
 
 auto ModFilterWidget::getFilter() -> std::shared_ptr<Filter>
@@ -212,6 +222,9 @@ ModFilterWidget::~ModFilterWidget()
 
 void ModFilterWidget::loadVersionList()
 {
+    if (m_version_list_requested)
+        return;
+    m_version_list_requested = true;
     m_version_list = APPLICATION->metadataIndex()->get("net.minecraft");
     m_versions_proxy->setSourceModel(m_version_list.get());
     if (!m_version_list->isLoaded()) {

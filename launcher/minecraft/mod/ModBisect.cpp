@@ -5,9 +5,11 @@
 #include <cmath>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 
 void ModBisectState::start(const QStringList& enabledMods, const QStringList& pinnedMods)
 {
@@ -75,6 +77,46 @@ QSet<QString> ModBisectState::currentEnabledSet() const
     return set;
 }
 
+bool ModBisectState::isSafeModFilename(const QString& name)
+{
+    if (name.isEmpty() || name.size() > 255 || name == QLatin1String(".") || name == QLatin1String(".."))
+        return false;
+    if (!name.endsWith(QLatin1String(".jar"), Qt::CaseInsensitive))
+        return false;
+    if (name.endsWith(QLatin1Char(' ')) || name.endsWith(QLatin1Char('.')))
+        return false;
+    for (const QChar ch : name) {
+        const ushort code = ch.unicode();
+        if (code < 0x20 || ch == QLatin1Char('/') || ch == QLatin1Char('\\') || ch == QLatin1Char(':'))
+            return false;
+    }
+    return true;
+}
+
+bool ModBisectState::isPathInsideDir(const QString& dirPath, const QString& candidatePath)
+{
+    const QString rootCanon = QDir::cleanPath(QFileInfo(dirPath).canonicalFilePath());
+    if (rootCanon.isEmpty())
+        return false;
+    QFileInfo candInfo(candidatePath);
+    QString candCanon = candInfo.canonicalFilePath();
+    if (candCanon.isEmpty()) {
+        // File may not exist yet: resolve parent directory canonically.
+        const QString parentCanon = QFileInfo(candInfo.dir().absolutePath()).canonicalFilePath();
+        if (parentCanon.isEmpty())
+            return false;
+        candCanon = QDir(parentCanon).filePath(candInfo.fileName());
+    }
+    candCanon = QDir::cleanPath(candCanon);
+#ifdef Q_OS_WIN
+    const Qt::CaseSensitivity cs = Qt::CaseInsensitive;
+#else
+    const Qt::CaseSensitivity cs = Qt::CaseSensitive;
+#endif
+    const QString prefix = rootCanon.endsWith(QLatin1Char('/')) ? rootCanon : (rootCanon + QLatin1Char('/'));
+    return candCanon.startsWith(prefix, cs);
+}
+
 bool ModBisectState::saveToFile(const QString& path) const
 {
     QJsonObject obj;
@@ -84,10 +126,13 @@ bool ModBisectState::saveToFile(const QString& path) const
     obj.insert(QStringLiteral("pinned"), QJsonArray::fromStringList(pinned));
     obj.insert(QStringLiteral("candidates"), QJsonArray::fromStringList(candidates));
     obj.insert(QStringLiteral("currentTestHalf"), QJsonArray::fromStringList(currentTestHalf));
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    QSaveFile f(path);
+    if (!f.open(QIODevice::WriteOnly))
         return false;
-    return f.write(QJsonDocument(obj).toJson(QJsonDocument::Compact)) > 0;
+    const QByteArray data = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+    if (f.write(data) != data.size())
+        return false;
+    return f.commit();
 }
 
 ModBisectState ModBisectState::loadFromFile(const QString& path)
@@ -101,17 +146,31 @@ ModBisectState ModBisectState::loadFromFile(const QString& path)
         return st;
     const QJsonObject obj = doc.object();
     st.active = obj.value(QStringLiteral("active")).toBool();
-    st.step = obj.value(QStringLiteral("step")).toInt();
-    auto readList = [&obj](const QString& key) {
+    st.step = qMax(1, obj.value(QStringLiteral("step")).toInt(1));
+    auto readSafeList = [&obj](const QString& key) {
         QStringList out;
-        for (const auto& v : obj.value(key).toArray())
-            out.append(v.toString());
+        for (const auto& v : obj.value(key).toArray()) {
+            const QString s = v.toString();
+            if (isSafeModFilename(s))
+                out.append(s);
+        }
         return out;
     };
-    st.originalEnabled = readList(QStringLiteral("originalEnabled"));
-    st.pinned = readList(QStringLiteral("pinned"));
-    st.candidates = readList(QStringLiteral("candidates"));
-    st.currentTestHalf = readList(QStringLiteral("currentTestHalf"));
+    st.originalEnabled = readSafeList(QStringLiteral("originalEnabled"));
+    const QSet<QString> origSet(st.originalEnabled.begin(), st.originalEnabled.end());
+    auto filterSubset = [&origSet](const QStringList& list) {
+        QStringList out;
+        for (const QString& s : list) {
+            if (origSet.contains(s))
+                out.append(s);
+        }
+        return out;
+    };
+    st.pinned = filterSubset(readSafeList(QStringLiteral("pinned")));
+    st.candidates = filterSubset(readSafeList(QStringLiteral("candidates")));
+    st.currentTestHalf = filterSubset(readSafeList(QStringLiteral("currentTestHalf")));
+    if (st.active && st.originalEnabled.isEmpty())
+        st.active = false;
     return st;
 }
 
@@ -120,9 +179,17 @@ bool ModBisectState::applyEnabledSet(const QString& modsDir, const QSet<QString>
     const QDir dir(modsDir);
     bool allOk = true;
     for (const QString& name : originalEnabled) {
+        if (!isSafeModFilename(name)) {
+            allOk = false;
+            continue;
+        }
         const bool shouldEnable = enabledSet.contains(name);
         const QString enabledPath = dir.filePath(name);
         const QString disabledPath = enabledPath + QStringLiteral(".disabled");
+        if (!isPathInsideDir(modsDir, enabledPath) || !isPathInsideDir(modsDir, disabledPath)) {
+            allOk = false;
+            continue;
+        }
         if (shouldEnable) {
             if (QFile::exists(disabledPath) && !QFile::exists(enabledPath))
                 allOk = QFile::rename(disabledPath, enabledPath) && allOk;
