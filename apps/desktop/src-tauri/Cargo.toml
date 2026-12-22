@@ -1,0 +1,19 @@
+[package]
+name = "prismfork-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+dirs.workspace = true
+prismfork-core = { path = "../../../crates/prismfork-core" }
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tauri.workspace = true
+tokio.workspace = true

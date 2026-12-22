@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  check-and-build:
+    name: Build (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Windows-MSVC
+            os: windows-latest
+            tauri_args: --no-bundle
+          - label: Linux x86_64
+            os: ubuntu-22.04
+            tauri_args: --no-bundle
+          - label: macOS Universal (12+)
+            os: macos-14
+            tauri_args: --target universal-apple-darwin --no-bundle
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: ${{ runner.os == 'macOS' && 'x86_64-apple-darwin,aarch64-apple-darwin' || '' }}
+
+      - name: Install frontend dependencies
+        working-directory: apps/desktop
+        run: npm install
+
+      - name: Typecheck & build frontend
+        working-directory: apps/desktop
+        run: npm run build
+
+      - name: Cargo test
+        run: cargo test --workspace --exclude prismfork-desktop
+
+      - name: Cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tauri build check
+        working-directory: apps/desktop
+        run: npx @tauri-apps/cli@2 build ${{ matrix.tauri_args }}
