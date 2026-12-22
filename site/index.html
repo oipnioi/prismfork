@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PrismFork — Unified Minecraft Java &amp; Bedrock Launcher</title>
+  <meta name="description" content="Tải PrismFork cho Windows, macOS (12+) và Linux. Hợp nhất Java & Bedrock, Servers Hub, Play Hub, Co-op LAN Share, Mod Bisect và lõi Rust tốc độ cao." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2334d399'/%3E%3Cstop offset='1' stop-color='%23059669'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%2311151d'/%3E%3Cpath d='M32 11 52 47H12Z' fill='none' stroke='url(%23g)' stroke-width='5' stroke-linejoin='round'/%3E%3Cpath d='M32 23 42 41H22Z' fill='%2334d399' fill-opacity='.25'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --surface: #131620;
+      --surface-2: #191d2b;
+      --border: #252b3d;
+      --text: #eef2f7;
+      --muted: #9aa4b8;
+      --accent: #34d399;
+      --accent-dark: #059669;
+      --accent-ink: #032117;
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      background:
+        radial-gradient(900px 480px at 15% -10%, rgba(52, 211, 153, 0.14), transparent 60%),
+        radial-gradient(700px 420px at 90% 10%, rgba(16, 185, 129, 0.09), transparent 55%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      min-height: 100vh;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 20px 0; border-bottom: 1px solid rgba(37, 43, 61, 0.6);
+      gap: 16px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; color: var(--text); font-weight: 700; font-size: 1.12rem; }
+    .brand:hover { text-decoration: none; }
+    .badge {
+      font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em;
+      padding: 3px 9px; border-radius: 999px;
+      border: 1px solid rgba(52, 211, 153, 0.35);
+      background: rgba(52, 211, 153, 0.1); color: var(--accent);
+    }
+    .nav-right { display: flex; align-items: center; gap: 12px; font-size: 0.92rem; }
+    .nav-right a { color: var(--muted); }
+    .nav-right a:hover { color: var(--text); text-decoration: none; }
+    .lang-btn {
+      background: var(--surface); border: 1px solid var(--border); color: var(--text);
+      padding: 6px 12px; border-radius: 10px; cursor: pointer; font-weight: 600; font-size: 0.82rem;
+    }
+    .lang-btn:hover { border-color: var(--accent); }
+
+    .hero {
+      text-align: center; padding: 72px 0 42px;
+    }
+    .hero h1 {
+      font-size: clamp(2.1rem, 5vw, 3.5rem);
+      line-height: 1.1; margin: 18px 0 16px; letter-spacing: -0.03em;
+    }
+    .hero h1 span {
+      background: linear-gradient(120deg, #6ee7b7, #10b981);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    .hero p {
+      max-width: 680px; margin: 0 auto 30px;
+      color: var(--muted); font-size: 1.08rem;
+    }
+    .cta-row {
+      display: flex; align-items: center; justify-content: center; gap: 14px; flex-wrap: wrap;
+    }
+    .btn-primary {
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 14px 26px; border-radius: 14px; border: none;
+      background: linear-gradient(135deg, #34d399, #10b981);
+      color: var(--accent-ink); font-weight: 700; font-size: 1rem;
+      box-shadow: 0 12px 32px rgba(16, 185, 129, 0.25);
+      transition: transform 0.12s ease, filter 0.12s ease;
+    }
+    .btn-primary:hover { transform: translateY(-1px); filter: brightness(1.06); text-decoration: none; }
+    .btn-secondary {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 14px 22px; border-radius: 14px;
+      background: var(--surface); border: 1px solid var(--border);
+      color: var(--text); font-weight: 600; font-size: 0.96rem;
+    }
+    .btn-secondary:hover { border-color: var(--accent); text-decoration: none; }
+    .release-meta {
+      margin-top: 16px; font-size: 0.88rem; color: var(--muted);
+    }
+
+    section { padding: 36px 0; }
+    h2 { font-size: 1.55rem; margin: 0 0 8px; letter-spacing: -0.02em; }
+    .section-sub { color: var(--muted); margin: 0 0 22px; font-size: 0.96rem; }
+
+    .downloads-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px;
+    }
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 22px;
+    }
+    .card.recommended {
+      border-color: rgba(52, 211, 153, 0.55);
+      box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.15) inset;
+    }
+    .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 8px; }
+    .card-title { font-weight: 700; font-size: 1.08rem; }
+    .asset-list { display: flex; flex-direction: column; gap: 10px; }
+    .asset-link {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 11px 14px; border-radius: 12px;
+      background: var(--surface-2); border: 1px solid var(--border);
+      color: var(--text); font-size: 0.9rem; font-weight: 500;
+      transition: border-color 0.12s ease;
+    }
+    .asset-link:hover { border-color: var(--accent); text-decoration: none; }
+    .asset-link small { color: var(--muted); font-size: 0.78rem; white-space: nowrap; }
+    .hint {
+      margin-top: 14px; padding: 10px 12px; border-radius: 10px;
+      background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(37, 43, 61, 0.8);
+      font-size: 0.82rem; color: var(--muted);
+    }
+    .hint code {
+      background: rgba(52, 211, 153, 0.1); color: #a7f3d0;
+      padding: 1px 5px; border-radius: 5px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+
+    .features-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px;
+    }
+    .feature-title { font-weight: 700; margin: 0 0 6px; font-size: 1rem; color: var(--text); }
+    .feature-desc { margin: 0; color: var(--muted); font-size: 0.9rem; }
+
+    .status-note {
+      padding: 14px 16px; border-radius: 12px;
+      background: var(--surface); border: 1px solid var(--border);
+      color: var(--muted); font-size: 0.9rem;
+    }
+    footer {
+      border-top: 1px solid var(--border); margin-top: 48px; padding: 26px 0 38px;
+      color: var(--muted); font-size: 0.86rem;
+      display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <a class="brand" href="#">
+        <svg width="32" height="32" viewBox="0 0 64 64" aria-hidden="true">
+          <defs>
+            <linearGradient id="pg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#34d399" />
+              <stop offset="1" stop-color="#059669" />
+            </linearGradient>
+          </defs>
+          <rect width="64" height="64" rx="16" fill="#131620" stroke="#252b3d" stroke-width="2"/>
+          <path d="M32 12 51 46H13Z" fill="none" stroke="url(#pg)" stroke-width="4.5" stroke-linejoin="round"/>
+          <path d="M32 23 41.5 40.5H22.5Z" fill="#34d399" fill-opacity="0.28"/>
+        </svg>
+        <span>PrismFork</span>
+        <span class="badge">UNIFIED EDITION</span>
+      </a>
+      <nav class="nav-right">
+        <a href="#downloads" data-i18n="nav_dl">Tải xuống</a>
+        <a href="#features" data-i18n="nav_feat">Tính năng</a>
+        <a href="https://github.com/oipnioi/prismfork/releases" target="_blank" rel="noopener" data-i18n="nav_rel">Releases</a>
+        <a href="https://github.com/oipnioi/prismfork" target="_blank" rel="noopener">GitHub</a>
+        <button id="langToggle" class="lang-btn" type="button">EN</button>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <span class="badge" id="versionBadge">Đang tải phiên bản mới nhất…</span>
+        <h1 data-i18n-html="hero_title">Minecraft Launcher <span>nhanh &amp; hợp nhất</span></h1>
+        <p data-i18n="hero_sub">
+          Chạy cả Minecraft Java &amp; Bedrock trong một ứng dụng Qt6 nhẹ nhàng, tích hợp Servers Hub, Play Hub, Co-op LAN Share, Mod Bisect và lõi Rust tăng tốc.
+        </p>
+        <div class="cta-row">
+          <a id="primaryDownloadBtn" class="btn-primary" href="https://github.com/oipnioi/prismfork/releases/latest">
+            <span id="primaryBtnText">Tải bản mới nhất</span>
+          </a>
+          <a class="btn-secondary" href="#downloads" data-i18n="all_platforms">Xem mọi nền tảng</a>
+        </div>
+        <div class="release-meta" id="releaseMeta"></div>
+      </section>
+
+      <section id="downloads">
+        <h2 data-i18n="dl_heading">Tải xuống cho thiết bị của bạn</h2>
+        <p class="section-sub" data-i18n="dl_sub">Liên kết được lấy trực tiếp từ GitHub Releases chính thức của oipnioi/prismfork.</p>
+        <div id="downloadsContainer" class="downloads-grid">
+          <div class="status-note" id="loadingNote" data-i18n="loading">Đang lấy danh sách bản dựng từ GitHub…</div>
+        </div>
+      </section>
+
+      <section id="features">
+        <h2 data-i18n="feat_heading">Điểm nổi bật so với Prism Launcher gốc</h2>
+        <p class="section-sub" data-i18n="feat_sub">Thiết kế gọn nhẹ, mã nguồn mở (GPL-3.0), không quảng cáo.</p>
+        <div class="features-grid">
+          <article class="card">
+            <h3 class="feature-title" data-i18n="f1_t">Java + Bedrock hợp nhất</h3>
+            <p class="feature-desc" data-i18n="f1_d">Quản lý cả hai phiên bản trên Windows, macOS (12+) và Linux (qua mcpelauncher / Flatpak).</p>
+          </article>
+          <article class="card">
+            <h3 class="feature-title" data-i18n="f2_t">Play Hub &amp; Servers Hub</h3>
+            <p class="feature-desc" data-i18n="f2_d">Vào thẳng world singleplayer (Quick Play) và tạo/quản lý dedicated server nội bộ với console live &amp; backup.</p>
+          </article>
+          <article class="card">
+            <h3 class="feature-title" data-i18n="f3_t">Co-op LAN &amp; Mod Bisect</h3>
+            <p class="feature-desc" data-i18n="f3_d">Hỗ trợ chia sẻ phòng LAN (e4mc) và tự động tìm mod gây crash bằng tìm kiếm nhị phân có khôi phục an toàn.</p>
+          </article>
+          <article class="card">
+            <h3 class="feature-title" data-i18n="f4_t">Lõi Rust &amp; giao diện động</h3>
+            <p class="feature-desc" data-i18n="f4_d">Tăng tốc parser &amp; ẩn danh log bằng Rust; Hero Card đổi màu theo icon instance và thống kê giờ chơi trực quan.</p>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>PrismFork — fork từ Prism Launcher (GPL-3.0).</span>
+      <span>
+        <a href="https://github.com/oipnioi/prismfork/issues" target="_blank" rel="noopener" data-i18n="report_bug">Báo lỗi</a> ·
+        <a href="https://github.com/oipnioi/prismfork/releases" target="_blank" rel="noopener" data-i18n="all_releases">Lịch sử bản phát hành</a>
+      </span>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      const REPO = "oipnioi/prismfork";
+      const ALLOWED_PREFIX = `https://github.com/${REPO}/releases/download/`;
+
+      const i18n = {
+        vi: {
+          toggle: "EN",
+          nav_dl: "Tải xuống",
+          nav_feat: "Tính năng",
+          nav_rel: "Releases",
+          hero_title: 'Minecraft Launcher <span>nhanh &amp; hợp nhất</span>',
+          hero_sub: "Chạy cả Minecraft Java & Bedrock trong một ứng dụng Qt6 nhẹ nhàng, tích hợp Servers Hub, Play Hub, Co-op LAN Share, Mod Bisect và lõi Rust tăng tốc.",
+          all_platforms: "Xem mọi nền tảng",
+          dl_heading: "Tải xuống cho thiết bị của bạn",
+          dl_sub: "Liên kết được lấy trực tiếp từ GitHub Releases chính thức của oipnioi/prismfork.",
+          loading: "Đang lấy danh sách bản dựng từ GitHub…",
+          feat_heading: "Điểm nổi bật so với Prism Launcher gốc",
+          feat_sub: "Thiết kế gọn nhẹ, mã nguồn mở (GPL-3.0), không quảng cáo.",
+          f1_t: "Java + Bedrock hợp nhất",
+          f1_d: "Quản lý cả hai phiên bản trên Windows, macOS (12+) và Linux (qua mcpelauncher / Flatpak).",
+          f2_t: "Play Hub & Servers Hub",
+          f2_d: "Vào thẳng world singleplayer (Quick Play) và tạo/quản lý dedicated server nội bộ với console live & backup.",
+          f3_t: "Co-op LAN & Mod Bisect",
+          f3_d: "Hỗ trợ chia sẻ phòng LAN (e4mc) và tự động tìm mod gây crash bằng tìm kiếm nhị phân có khôi phục an toàn.",
+          f4_t: "Lõi Rust & giao diện động",
+          f4_d: "Tăng tốc parser & ẩn danh log bằng Rust; Hero Card đổi màu theo icon instance và thống kê giờ chơi trực quan.",
+          report_bug: "Báo lỗi",
+          all_releases: "Lịch sử bản phát hành",
+          recommended: "Đề xuất",
+          dl_for: (os) => `Tải cho ${os}`,
+          fallback_btn: "Mở trang Releases",
+          meta: (tag, date, count) => `Phiên bản ${tag} · Phát hành ${date} · ${count} lượt tải`,
+          prerelease: "Bản thử nghiệm",
+          win_hint: "Nếu Windows SmartScreen cảnh báo (chưa ký chứng chỉ), chọn <code>More info</code> → <code>Run anyway</code>.",
+          mac_hint: "Hỗ trợ macOS 12+. Nếu Gatekeeper chặn bản chưa ký, chạy: <code>xattr -cr /Applications/PrismFork.app</code>",
+          linux_hint: "Với AppImage, cấp quyền chạy: <code>chmod +x PrismFork-Linux-x86_64.AppImage</code>",
+          source_title: "Mã nguồn",
+          source_desc: "Tải gói mã nguồn tar.gz",
+          api_err: "Không tải được danh sách tự động từ GitHub API (có thể bị giới hạn lượt gọi). Bạn vẫn có thể tải trực tiếp tại trang Releases.",
+        },
+        en: {
+          toggle: "VI",
+          nav_dl: "Downloads",
+          nav_feat: "Features",
+          nav_rel: "Releases",
+          hero_title: 'Fast &amp; Unified <span>Minecraft Launcher</span>',
+          hero_sub: "Run both Minecraft Java & Bedrock in a lightweight Qt6 app with Servers Hub, Play Hub, Co-op LAN Share, Mod Bisect, and a Rust core.",
+          all_platforms: "All platforms",
+          dl_heading: "Download for your device",
+          dl_sub: "Links are pulled directly from official oipnioi/prismfork GitHub Releases.",
+          loading: "Loading builds from GitHub…",
+          feat_heading: "Standout features beyond upstream Prism Launcher",
+          feat_sub: "Lightweight, open source (GPL-3.0), zero ads.",
+          f1_t: "Unified Java + Bedrock",
+          f1_d: "Manage both editions on Windows, macOS (12+), and Linux (via mcpelauncher / Flatpak).",
+          f2_t: "Play Hub & Servers Hub",
+          f2_d: "Jump straight into singleplayer worlds (Quick Play) and run local dedicated servers with live console & backups.",
+          f3_t: "Co-op LAN & Mod Bisect",
+          f3_d: "Easy LAN share (e4mc) and binary-search crash suspect finder with automatic rollback.",
+          f4_t: "Rust core & dynamic UI",
+          f4_d: "Hardened Rust parsers & log anonymization, dynamic instance-tinted Hero Card, and playtime dashboard.",
+          report_bug: "Report issue",
+          all_releases: "Release history",
+          recommended: "Recommended",
+          dl_for: (os) => `Download for ${os}`,
+          fallback_btn: "Open Releases",
+          meta: (tag, date, count) => `Version ${tag} · Released ${date} · ${count} downloads`,
+          prerelease: "Pre-release",
+          win_hint: "If Windows SmartScreen warns (unsigned binary), click <code>More info</code> → <code>Run anyway</code>.",
+          mac_hint: "Supports macOS 12+. If Gatekeeper blocks an unsigned build, run: <code>xattr -cr /Applications/PrismFork.app</code>",
+          linux_hint: "For AppImage, make it executable: <code>chmod +x PrismFork-Linux-x86_64.AppImage</code>",
+          source_title: "Source Code",
+          source_desc: "Download tar.gz source archive",
+          api_err: "Could not load release data from GitHub API (rate limit or offline). You can still download directly on the Releases page.",
+        }
+      };
+
+      let lang = (navigator.language || "").toLowerCase().startsWith("vi") ? "vi" : "en";
+      let latestRelease = null;
+
+      function detectOS() {
+        const ua = navigator.userAgent.toLowerCase();
+        if (ua.includes("win")) return "windows";
+        if (ua.includes("mac")) return "macos";
+        if (ua.includes("linux")) return "linux";
+        return "windows";
+      }
+
+      function formatSize(bytes) {
+        if (!bytes || bytes <= 0) return "";
+        return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+      }
+
+      function safeDownloadUrl(url) {
+        return typeof url === "string" && url.startsWith(ALLOWED_PREFIX) ? url : null;
+      }
+
+      function classifyAsset(name) {
+        const lower = name.toLowerCase();
+        if (lower.includes("windows")) {
+          if (lower.includes("setup") && lower.endsWith(".exe")) return { os: "windows", label: "Windows Installer (.exe)", priority: 1 };
+          if (lower.includes("portable") && lower.endsWith(".zip")) return { os: "windows", label: "Windows Portable (.zip)", priority: 2 };
+          if (lower.endsWith(".zip")) return { os: "windows", label: "Windows Archive (.zip)", priority: 3 };
+        }
+        if (lower.includes("macos")) {
+          if (lower.endsWith(".dmg")) return { os: "macos", label: "macOS Universal (.dmg)", priority: 1 };
+          if (lower.endsWith(".zip")) return { os: "macos", label: "macOS Universal (.zip)", priority: 2 };
+        }
+        if (lower.includes("linux")) {
+          if (lower.endsWith(".appimage")) return { os: "linux", label: "Linux x86_64 (.AppImage)", priority: 1 };
+          if (lower.includes("portable") && lower.endsWith(".tar.gz")) return { os: "linux", label: "Linux Portable (.tar.gz)", priority: 2 };
+          if (lower.endsWith(".zsync")) return { os: "linux", label: "AppImage Update (.zsync)", priority: 3 };
+        }
+        if (lower.endsWith(".tar.gz")) return { os: "source", label: name, priority: 1 };
+        return null;
+      }
+
+      function applyStaticText() {
+        const t = i18n[lang];
+        document.documentElement.lang = lang;
+        document.getElementById("langToggle").textContent = t.toggle;
+        document.querySelectorAll("[data-i18n]").forEach((el) => {
+          const key = el.getAttribute("data-i18n");
+          if (t[key]) el.textContent = t[key];
+        });
+        document.querySelectorAll("[data-i18n-html]").forEach((el) => {
+          const key = el.getAttribute("data-i18n-html");
+          if (t[key]) el.innerHTML = t[key];
+        });
+      }
+
+      function renderRelease() {
+        const t = i18n[lang];
+        const container = document.getElementById("downloadsContainer");
+        const badge = document.getElementById("versionBadge");
+        const meta = document.getElementById("releaseMeta");
+        const primaryBtn = document.getElementById("primaryDownloadBtn");
+        const primaryText = document.getElementById("primaryBtnText");
+
+        container.replaceChildren();
+
+        if (!latestRelease) {
+          badge.textContent = "GitHub Releases";
+          primaryBtn.href = `https://github.com/${REPO}/releases`;
+          primaryText.textContent = t.fallback_btn;
+          const note = document.createElement("div");
+          note.className = "status-note";
+          note.textContent = t.api_err;
+          container.appendChild(note);
+          return;
+        }
+
+        const tag = latestRelease.tag_name || "latest";
+        badge.textContent = latestRelease.prerelease ? `${tag} · ${t.prerelease}` : tag;
+
+        const totalDownloads = (latestRelease.assets || []).reduce((sum, a) => sum + (Number(a.download_count) || 0), 0);
+        const dateStr = latestRelease.published_at ? new Date(latestRelease.published_at).toLocaleDateString(lang === "vi" ? "vi-VN" : "en-US") : "";
+        meta.textContent = t.meta(tag, dateStr, totalDownloads.toLocaleString());
+
+        const groups = { windows: [], macos: [], linux: [], source: [] };
+        for (const asset of (latestRelease.assets || [])) {
+          const url = safeDownloadUrl(asset.browser_download_url);
+          if (!url) continue;
+          const info = classifyAsset(asset.name);
+          if (!info) continue;
+          groups[info.os].push({ ...info, name: asset.name, size: formatSize(asset.size), url });
+        }
+        for (const k of Object.keys(groups)) {
+          groups[k].sort((a, b) => a.priority - b.priority);
+        }
+
+        const userOs = detectOS();
+        const osNames = { windows: "Windows", macos: "macOS", linux: "Linux" };
+        const bestAsset = groups[userOs]?.[0];
+        if (bestAsset) {
+          primaryBtn.href = bestAsset.url;
+          primaryText.textContent = `${t.dl_for(osNames[userOs])} (${tag})`;
+        } else {
+          primaryBtn.href = latestRelease.html_url || `https://github.com/${REPO}/releases`;
+          primaryText.textContent = t.fallback_btn;
+        }
+
+        const cardsSpec = [
+          { key: "windows", title: "Windows (x64)", hint: t.win_hint },
+          { key: "macos", title: "macOS (Universal · 12+)", hint: t.mac_hint },
+          { key: "linux", title: "Linux (x86_64)", hint: t.linux_hint },
+        ];
+
+        for (const spec of cardsSpec) {
+          if (!groups[spec.key].length) continue;
+          const card = document.createElement("div");
+          card.className = "card" + (spec.key === userOs ? " recommended" : "");
+
+          const head = document.createElement("div");
+          head.className = "card-head";
+          const title = document.createElement("div");
+          title.className = "card-title";
+          title.textContent = spec.title;
+          head.appendChild(title);
+          if (spec.key === userOs) {
+            const b = document.createElement("span");
+            b.className = "badge";
+            b.textContent = t.recommended;
+            head.appendChild(b);
+          }
+          card.appendChild(head);
+
+          const list = document.createElement("div");
+          list.className = "asset-list";
+          for (const asset of groups[spec.key]) {
+            const a = document.createElement("a");
+            a.className = "asset-link";
+            a.href = asset.url;
+            const span = document.createElement("span");
+            span.textContent = asset.label;
+            const small = document.createElement("small");
+            small.textContent = asset.size;
+            a.appendChild(span);
+            a.appendChild(small);
+            list.appendChild(a);
+          }
+          card.appendChild(list);
+
+          const hint = document.createElement("div");
+          hint.className = "hint";
+          hint.innerHTML = spec.hint;
+          card.appendChild(hint);
+
+          container.appendChild(card);
+        }
+
+        if (groups.source.length) {
+          const srcCard = document.createElement("div");
+          srcCard.className = "card";
+          const srcTitle = document.createElement("div");
+          srcTitle.className = "card-title";
+          srcTitle.style.marginBottom = "12px";
+          srcTitle.textContent = t.source_title;
+          srcCard.appendChild(srcTitle);
+          const list = document.createElement("div");
+          list.className = "asset-list";
+          for (const asset of groups.source) {
+            const a = document.createElement("a");
+            a.className = "asset-link";
+            a.href = asset.url;
+            const span = document.createElement("span");
+            span.textContent = t.source_desc;
+            const small = document.createElement("small");
+            small.textContent = asset.size;
+            a.appendChild(span);
+            a.appendChild(small);
+            list.appendChild(a);
+          }
+          srcCard.appendChild(list);
+          container.appendChild(srcCard);
+        }
+      }
+
+      document.getElementById("langToggle").addEventListener("click", () => {
+        lang = lang === "vi" ? "en" : "vi";
+        applyStaticText();
+        renderRelease();
+      });
+
+      applyStaticText();
+
+      fetch(`https://api.github.com/repos/${REPO}/releases?per_page=10`, {
+        headers: { Accept: "application/vnd.github+json" }
+      })
+        .then((res) => (res.ok ? res.json() : Promise.reject(new Error("HTTP " + res.status))))
+        .then((releases) => {
+          const published = (releases || []).filter((r) => !r.draft && (r.assets || []).length > 0);
+          latestRelease = published.find((r) => !r.prerelease) || published[0] || null;
+          renderRelease();
+        })
+        .catch(() => {
+          latestRelease = null;
+          renderRelease();
+        });
+    })();
+  </script>
+</body>
+</html>
