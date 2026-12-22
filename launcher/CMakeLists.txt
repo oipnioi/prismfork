@@ -935,6 +935,8 @@ SET(LAUNCHER_SOURCES
     ui/pages/instance/ResourcePackPage.cpp
     ui/pages/instance/ShaderPackPage.h
     ui/pages/instance/ShaderPackPage.cpp
+    minecraft/mod/ModBisect.cpp
+    minecraft/mod/ModBisect.h
     ui/pages/instance/ModFolderPage.cpp
     ui/pages/instance/ModFolderPage.h
     ui/pages/instance/NotesPage.cpp

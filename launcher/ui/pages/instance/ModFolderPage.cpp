@@ -38,6 +38,7 @@
 
 #include "FileSystem.h"
 #include "MMCZip.h"
+#include "minecraft/mod/ModBisect.h"
 #include "ModFolderPage.h"
 #include "minecraft/mod/Resource.h"
 #include "ui/dialogs/ExportToModListDialog.h"
@@ -161,6 +162,71 @@ ModFolderPage::ModFolderPage(BaseInstance* inst, ModFolderModel* model, QWidget*
     });
     rollbackAct->setObjectName(QStringLiteral("pfRollbackAct"));
     ui->actionsToolbar->insertActionAfter(ui->actionUnlockUpdates, rollbackAct);
+
+    auto* bisectAct = new QAction(tr("Find Crashing Mod (Bisect)"), this);
+    connect(bisectAct, &QAction::triggered, this, [this]() {
+        const QString modsPath = m_model->dir().absolutePath();
+        const QString stateFile = QDir(m_instance->instanceRoot()).filePath(QStringLiteral(".prismfork_bisect.json"));
+        ModBisectState st = ModBisectState::loadFromFile(stateFile);
+        if (!st.active) {
+            QStringList enabled;
+            for (const QString& f : QDir(modsPath).entryList({ QStringLiteral("*.jar") }, QDir::Files, QDir::Name)) {
+                enabled.append(f);
+            }
+            if (enabled.size() < 2) {
+                QMessageBox::information(this, tr("Mod Bisect"), tr("Need at least 2 enabled .jar mods to run binary search."));
+                return;
+            }
+            st.start(enabled);
+            st.saveToFile(stateFile);
+            ModBisectState::applyEnabledSet(modsPath, st.currentEnabledSet(), st.originalEnabled);
+            m_model->update();
+        }
+
+        while (st.active && !st.isDone()) {
+            const auto reply = QMessageBox::question(
+                this, tr("Mod Bisect — Step %1 of ~%2").arg(st.step).arg(st.estimatedTotalSteps()),
+                tr("Remaining suspects: %1\nCurrently enabled for test: %2 mod(s)\n\n"
+                   "Launch and test the game now, then choose:\n"
+                   "• Yes = Crashed (keep enabled half)\n"
+                   "• No = Worked (keep disabled half)\n"
+                   "• Cancel = Abort & Restore")
+                    .arg(st.candidates.size())
+                    .arg(st.currentEnabledSet().size()),
+                QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, QMessageBox::Cancel);
+            if (reply == QMessageBox::Cancel) {
+                st.restoreOriginal(modsPath);
+                QFile::remove(stateFile);
+                m_model->update();
+                QMessageBox::information(this, tr("Mod Bisect"), tr("Restored all original mod states."));
+                return;
+            }
+            if (reply == QMessageBox::Yes)
+                st.markCrashed();
+            else
+                st.markWorked();
+            st.saveToFile(stateFile);
+            if (!st.isDone()) {
+                ModBisectState::applyEnabledSet(modsPath, st.currentEnabledSet(), st.originalEnabled);
+                m_model->update();
+            }
+        }
+
+        const QString suspect = st.suspect();
+        st.restoreOriginal(modsPath);
+        QFile::remove(stateFile);
+        if (!suspect.isEmpty()) {
+            const auto disable = QMessageBox::question(
+                this, tr("Mod Bisect Complete"),
+                tr("Suspect mod found:\n<b>%1</b>\n\nAll other mods were restored. Disable '%1'?").arg(suspect.toHtmlEscaped()),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+            if (disable == QMessageBox::Yes) {
+                QFile::rename(QDir(modsPath).filePath(suspect), QDir(modsPath).filePath(suspect + QStringLiteral(".disabled")));
+            }
+        }
+        m_model->update();
+    });
+    ui->actionsToolbar->insertActionAfter(rollbackAct, bisectAct);
 }
 
 bool ModFolderPage::shouldDisplay() const
