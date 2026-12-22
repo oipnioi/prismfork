@@ -31,19 +31,26 @@ TexturePackResourceModel::TexturePackResourceModel(const BaseInstance& inst,
 
 void waitOnVersionListLoad(Meta::VersionList::Ptr version_list)
 {
+    if (!version_list || version_list->isLoaded() || !version_list->versions().isEmpty())
+        return;
+
+    auto task = version_list->getLoadTask();
+    if (!task)
+        return;
+
     QEventLoop load_version_list_loop;
 
     QTimer time_limit_for_list_load;
     time_limit_for_list_load.setTimerType(Qt::TimerType::CoarseTimer);
     time_limit_for_list_load.setSingleShot(true);
     time_limit_for_list_load.callOnTimeout(&load_version_list_loop, &QEventLoop::quit);
-    time_limit_for_list_load.start(4000);
+    time_limit_for_list_load.start(2500);
 
-    auto task = version_list->getLoadTask();
     QObject::connect(task.get(), &Task::finished, &load_version_list_loop, &QEventLoop::quit);
     if (!task->isRunning())
         task->start();
-    load_version_list_loop.exec();
+    if (task->isRunning())
+        load_version_list_loop.exec();
     if (time_limit_for_list_load.isActive())
         time_limit_for_list_load.stop();
 }

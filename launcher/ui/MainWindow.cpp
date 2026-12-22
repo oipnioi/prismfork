@@ -1450,6 +1450,7 @@ void MainWindow::updateHeroCard()
         }
         if (m_heroCard) {
             m_heroCard->setStyleSheet(QString());
+            m_lastHeroStyleSheet.clear();
         }
         if (m_rightIconBtn)
             m_rightIconBtn->setIcon(fallbackIcon);

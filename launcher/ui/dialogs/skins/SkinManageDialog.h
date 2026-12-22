@@ -40,6 +40,7 @@ class SkinManageDialog : public QDialog, public SkinProvider {
 
     virtual SkinModel* getSelectedSkin() override;
     virtual QHash<QString, QImage> capes() override;
+    static bool isValidMinecraftUsername(const QString& user);
 
    public slots:
     void selectionChanged(QItemSelection, QItemSelection);

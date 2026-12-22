@@ -10,6 +10,7 @@
 #include <QTest>
 
 #include "minecraft/mod/ModBisect.h"
+#include "ui/dialogs/skins/SkinManageDialog.h"
 #include "ui/widgets/ServersHubWidget.h"
 
 class SecurityHardeningTest : public QObject {
@@ -147,6 +148,19 @@ class SecurityHardeningTest : public QObject {
         QVERIFY(merged.contains(QStringLiteral("level-name=world")));
         QVERIFY(!merged.contains(QStringLiteral("\nonline-mode=false")));
         QVERIFY(!merged.contains(QStringLiteral("\nenable-rcon=true")));
+    }
+
+    void skinUsernameValidation()
+    {
+        QVERIFY(SkinManageDialog::isValidMinecraftUsername(QStringLiteral("Steve")));
+        QVERIFY(SkinManageDialog::isValidMinecraftUsername(QStringLiteral("a_1_2_3_4_5_6_78")));
+        QVERIFY(!SkinManageDialog::isValidMinecraftUsername(QString()));
+        QVERIFY(!SkinManageDialog::isValidMinecraftUsername(QStringLiteral("12345678901234567")));
+        QVERIFY(!SkinManageDialog::isValidMinecraftUsername(QStringLiteral("../steve")));
+        QVERIFY(!SkinManageDialog::isValidMinecraftUsername(QStringLiteral("a/b")));
+        QVERIFY(!SkinManageDialog::isValidMinecraftUsername(QStringLiteral("a\\b")));
+        QVERIFY(!SkinManageDialog::isValidMinecraftUsername(QStringLiteral("steve?x=1")));
+        QVERIFY(!SkinManageDialog::isValidMinecraftUsername(QStringLiteral("steve name")));
     }
 };
 

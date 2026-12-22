@@ -121,6 +121,18 @@ void Version::parse()
 
 std::strong_ordering Version::operator<=>(const Version& other) const
 {
+    if (!m_sections.isEmpty() && !other.m_sections.isEmpty()) {
+        const auto size = qMax(m_sections.size(), other.m_sections.size());
+        for (int i = 0; i < size; ++i) {
+            auto sec1 = (i >= m_sections.size()) ? Section() : m_sections.at(i);
+            auto sec2 = (i >= other.m_sections.size()) ? Section() : other.m_sections.at(i);
+
+            if (auto cmpSec = sec1 <=> sec2; cmpSec != std::strong_ordering::equal) {
+                return cmpSec;
+            }
+        }
+        return std::strong_ordering::equal;
+    }
     const QByteArray aUtf8 = m_string.toUtf8();
     const QByteArray bUtf8 = other.m_string.toUtf8();
     int32_t cmp = 0;
@@ -131,15 +143,6 @@ std::strong_ordering Version::operator<=>(const Version& other) const
         if (cmp > 0)
             return std::strong_ordering::greater;
         return std::strong_ordering::equal;
-    }
-    const auto size = qMax(m_sections.size(), other.m_sections.size());
-    for (int i = 0; i < size; ++i) {
-        auto sec1 = (i >= m_sections.size()) ? Section() : m_sections.at(i);
-        auto sec2 = (i >= other.m_sections.size()) ? Section() : other.m_sections.at(i);
-
-        if (auto cmpSec = sec1 <=> sec2; cmpSec != std::strong_ordering::equal) {
-            return cmpSec;
-        }
     }
     return std::strong_ordering::equal;
 }

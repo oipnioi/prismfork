@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "FlameAPI.h"
+#include <QTimer>
 #include <algorithm>
 #include <memory>
 #include <optional>
@@ -36,71 +37,62 @@ std::pair<Task::Ptr, QByteArray*> FlameAPI::matchFingerprints(const QList<uint>&
     return { netJob, response };
 }
 
-QString FlameAPI::getModFileChangelog(int modId, int fileId)
+namespace {
+QString fetchFlameDataString(const QString& url, const QString& jobName)
 {
     QEventLoop lock;
-    QString changelog;
+    QString result;
 
-    auto netJob = makeShared<NetJob>(QString("Flame::FileChangelog"), APPLICATION->network());
-    auto [action, response] = Net::ApiDownload::makeByteArray(
-        QString(BuildConfig.FLAME_BASE_URL + "/mods/%1/files/%2/changelog")
-            .arg(QString::fromStdString(std::to_string(modId)), QString::fromStdString(std::to_string(fileId))));
+    auto netJob = makeShared<NetJob>(jobName, APPLICATION->network());
+    auto [action, response] = Net::ApiDownload::makeByteArray(url);
     netJob->addNetAction(action);
 
-    QObject::connect(netJob.get(), &NetJob::succeeded, [&netJob, response, &changelog] {
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    timeout.setTimerType(Qt::TimerType::CoarseTimer);
+    QObject::connect(&timeout, &QTimer::timeout, &lock, [&netJob, &lock, &jobName] {
+        qWarning() << jobName << "timed out after 15s; aborting request.";
+        netJob->abort();
+        lock.quit();
+    });
+
+    QObject::connect(netJob.get(), &NetJob::succeeded, &lock, [&netJob, response, &result, &jobName] {
         QJsonParseError parse_error{};
         QJsonDocument doc = QJsonDocument::fromJson(*response, &parse_error);
         if (parse_error.error != QJsonParseError::NoError) {
-            qWarning() << "Error while parsing JSON response from Flame::FileChangelog at" << parse_error.offset
+            qWarning() << "Error while parsing JSON response from" << jobName << "at" << parse_error.offset
                        << "reason:" << parse_error.errorString();
             qWarning() << *response;
-
             netJob->failed(parse_error.errorString());
             return;
         }
-
-        changelog = doc.object()["data"].toString();
+        result = doc.object()["data"].toString();
     });
 
-    QObject::connect(netJob.get(), &NetJob::finished, [&lock] { lock.quit(); });
+    QObject::connect(netJob.get(), &NetJob::finished, &lock, &QEventLoop::quit);
 
+    timeout.start(15000);
     netJob->start();
-    lock.exec();
+    if (netJob->isRunning())
+        lock.exec();
+    if (timeout.isActive())
+        timeout.stop();
 
-    return changelog;
+    return result;
+}
+}  // namespace
+
+QString FlameAPI::getModFileChangelog(int modId, int fileId)
+{
+    return fetchFlameDataString(QString(BuildConfig.FLAME_BASE_URL + "/mods/%1/files/%2/changelog")
+                                    .arg(QString::number(modId), QString::number(fileId)),
+                                QStringLiteral("Flame::FileChangelog"));
 }
 
 QString FlameAPI::getModDescription(int modId)
 {
-    QEventLoop lock;
-    QString description;
-
-    auto netJob = makeShared<NetJob>(QString("Flame::ModDescription"), APPLICATION->network());
-    auto [action, response] =
-        Net::ApiDownload::makeByteArray(QString(BuildConfig.FLAME_BASE_URL + "/mods/%1/description").arg(QString::number(modId)));
-    netJob->addNetAction(action);
-
-    QObject::connect(netJob.get(), &NetJob::succeeded, [&netJob, response, &description] {
-        QJsonParseError parse_error{};
-        QJsonDocument doc = QJsonDocument::fromJson(*response, &parse_error);
-        if (parse_error.error != QJsonParseError::NoError) {
-            qWarning() << "Error while parsing JSON response from Flame::ModDescription at" << parse_error.offset
-                       << "reason:" << parse_error.errorString();
-            qWarning() << *response;
-
-            netJob->failed(parse_error.errorString());
-            return;
-        }
-
-        description = doc.object()["data"].toString();
-    });
-
-    QObject::connect(netJob.get(), &NetJob::finished, [&lock] { lock.quit(); });
-
-    netJob->start();
-    lock.exec();
-
-    return description;
+    return fetchFlameDataString(QString(BuildConfig.FLAME_BASE_URL + "/mods/%1/description").arg(QString::number(modId)),
+                                QStringLiteral("Flame::ModDescription"));
 }
 
 std::pair<Task::Ptr, QByteArray*> FlameAPI::getProjects(QStringList addonIds) const

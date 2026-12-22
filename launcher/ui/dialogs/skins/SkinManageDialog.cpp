@@ -31,6 +31,8 @@
 #include <QMenu>
 #include <QMimeDatabase>
 #include <QPainter>
+#include <QRegularExpression>
+#include <QTimer>
 #include <QUrl>
 
 #include "Application.h"
@@ -450,8 +452,15 @@ class WaitTask : public Task {
    protected:
     virtual void executeTask()
     {
-        if (!m_done)
+        if (!m_done) {
+            QTimer timeout;
+            timeout.setSingleShot(true);
+            QObject::connect(&timeout, &QTimer::timeout, &m_loop, &QEventLoop::quit);
+            timeout.start(15000);
             m_loop.exec();
+            if (timeout.isActive())
+                timeout.stop();
+        }
         emitSucceeded();
     };
 
@@ -460,10 +469,23 @@ class WaitTask : public Task {
     bool m_done;
 };
 
+bool SkinManageDialog::isValidMinecraftUsername(const QString& user)
+{
+    static const QRegularExpression usernameRe(QStringLiteral("^[A-Za-z0-9_]{1,16}$"));
+    return usernameRe.match(user).hasMatch();
+}
+
 void SkinManageDialog::on_userBtn_clicked()
 {
-    auto user = m_ui->urlLine->text();
+    auto user = m_ui->urlLine->text().trimmed();
     if (user.isEmpty()) {
+        return;
+    }
+    if (!isValidMinecraftUsername(user)) {
+        CustomMessageBox::selectable(this, tr("Invalid username"),
+                                     tr("Minecraft usernames must be 1–16 characters containing only letters, numbers, and underscores."),
+                                     QMessageBox::Warning)
+            ->show();
         return;
     }
     MinecraftProfile mcProfile;
@@ -475,7 +497,9 @@ void SkinManageDialog::on_userBtn_clicked()
     auto uuidLoop = makeShared<WaitTask>();
     auto profileLoop = makeShared<WaitTask>();
 
-    auto [getUUID, uuidOut] = Net::Download::makeByteArray("https://api.minecraftservices.com/minecraft/profile/lookup/name/" + user);
+    auto [getUUID, uuidOut] =
+        Net::Download::makeByteArray(QStringLiteral("https://api.minecraftservices.com/minecraft/profile/lookup/name/") +
+                                     QString::fromLatin1(QUrl::toPercentEncoding(user)));
     auto [getProfile, profileOut] = Net::Download::makeByteArray(QUrl());
     auto downloadSkin = Net::Download::makeFile(QUrl(), path);
 
@@ -511,10 +535,11 @@ void SkinManageDialog::on_userBtn_clicked()
             }
             const auto root = doc.object();
             auto id = root["id"].toString();
-            if (!id.isEmpty()) {
+            static const QRegularExpression uuidRe(QStringLiteral("^[0-9a-fA-F]{32}$"));
+            if (uuidRe.match(id).hasMatch()) {
                 getProfile->setUrl("https://sessionserver.mojang.com/session/minecraft/profile/" + id);
             } else {
-                failReason = tr("user id is empty");
+                failReason = tr("user id is empty or invalid");
                 job->abort();
             }
         } catch (const Exception& e) {
