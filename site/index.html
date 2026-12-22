@@ -319,121 +319,24 @@
       margin-left: 2px;
     }
 
-    /* Realistic PrismFork UI Mockup Preview */
+    /* Real PrismFork UI Preview Screenshot */
     .preview-frame {
+      display: block;
       background: #0e1016;
       border: 1px solid #2c3342;
       border-radius: 10px;
       overflow: hidden;
       box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
-      user-select: none;
+      transition: border-color 0.14s ease, transform 0.14s ease;
     }
-    .win-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 7px 11px;
-      background: #141720;
-      border-bottom: 1px solid #232936;
-      font-size: 0.72rem;
-      color: #b7c0d1;
+    .preview-frame:hover {
+      border-color: rgba(52, 211, 153, 0.55);
+      transform: translateY(-1px);
     }
-    .win-dots { display: flex; gap: 6px; align-items: center; }
-    .win-dots i { width: 9px; height: 9px; border-radius: 50%; display: block; }
-    .win-body {
-      display: grid;
-      grid-template-columns: 36px 1fr;
-      min-height: 252px;
-    }
-    .mock-rail {
-      background: #10131b;
-      border-right: 1px solid #222735;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      padding: 10px 0;
-      gap: 9px;
-    }
-    .rail-dot {
-      width: 22px;
-      height: 22px;
-      border-radius: 6px;
-      background: #1d2230;
-      display: grid;
-      place-items: center;
-      font-size: 10px;
-      color: #8f9bb0;
-    }
-    .rail-dot.active {
-      background: rgba(52, 211, 153, 0.2);
-      border: 1px solid rgba(52, 211, 153, 0.5);
-      color: #34d399;
-    }
-    .mock-content { padding: 12px; display: flex; flex-direction: column; gap: 11px; }
-    .mock-hero {
-      background: linear-gradient(125deg, #161923 0%, #162124 65%, rgba(52, 211, 153, 0.22) 100%);
-      border: 1px solid #29363a;
-      border-radius: 10px;
-      padding: 11px 13px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-    .mock-hero-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-    .mock-icon {
-      width: 38px; height: 38px; border-radius: 9px; flex-shrink: 0;
-      background: linear-gradient(180deg, #4ade80 0%, #4ade80 32%, #8b5a2b 32%, #5c3a1a 100%);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-    }
-    .mock-chip {
-      display: inline-block;
-      font-size: 0.58rem;
-      font-weight: 800;
-      padding: 1px 6px;
-      border-radius: 999px;
-      background: rgba(52, 211, 153, 0.18);
-      color: #6ee7b7;
-      margin-right: 4px;
-    }
-    .mock-chip.blue { background: rgba(74, 130, 201, 0.25); color: #93c5fd; }
-    .mock-title { font-size: 0.85rem; font-weight: 800; color: #fff; margin-top: 2px; }
-    .mock-launch {
-      background: #10b981;
-      color: #032117;
-      font-weight: 800;
-      font-size: 0.7rem;
-      padding: 6px 11px;
-      border-radius: 7px;
-      white-space: nowrap;
-    }
-    .mock-tabs { display: flex; gap: 6px; }
-    .mock-tab {
-      font-size: 0.62rem; font-weight: 700; padding: 3px 8px;
-      border-radius: 6px; background: #171b24; border: 1px solid #252c3b; color: #9aa4b8;
-    }
-    .mock-tab.active { color: #fff; border-color: #34d399; }
-    .mock-grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 8px;
-    }
-    .mock-inst {
-      background: #151923;
-      border: 1px solid #242a38;
-      border-radius: 8px;
-      padding: 8px 6px;
-      text-align: center;
-      font-size: 0.6rem;
-      color: #c7d0df;
-    }
-    .mock-inst.sel { border-color: #34d399; background: #172124; }
-    .mock-tile {
-      width: 28px; height: 28px; margin: 0 auto 5px; border-radius: 6px;
-    }
-    .mock-foot {
-      display: flex; justify-content: space-between; font-size: 0.6rem; color: #7e889b;
-      border-top: 1px solid #222735; padding: 6px 11px; background: #12151d;
+    .preview-frame img {
+      display: block;
+      width: 100%;
+      height: auto;
     }
 
     /* Secondary cards (Advanced Install + Features) */
@@ -595,70 +498,11 @@
         <div class="split-grid">
           <div class="arch-stack" id="archStack"></div>
 
-          <!-- Inline UI Preview -->
+          <!-- Real PrismFork Screenshot Preview -->
           <div>
-            <div class="preview-frame" aria-label="PrismFork application preview">
-              <div class="win-bar">
-                <div class="win-dots">
-                  <i style="background:#ef4444"></i>
-                  <i style="background:#f59e0b"></i>
-                  <i style="background:#22c55e"></i>
-                </div>
-                <span id="previewTitle">PrismFork 1.0.2</span>
-                <span>Java + Bedrock</span>
-              </div>
-              <div class="win-body">
-                <div class="mock-rail">
-                  <div class="rail-dot active">⊞</div>
-                  <div class="rail-dot">▶</div>
-                  <div class="rail-dot">S</div>
-                  <div class="rail-dot">+</div>
-                  <div class="rail-dot" style="margin-top:auto">⚙</div>
-                </div>
-                <div class="mock-content">
-                  <div class="mock-hero">
-                    <div class="mock-hero-left">
-                      <div class="mock-icon"></div>
-                      <div>
-                        <div>
-                          <span class="mock-chip">JAVA EDITION</span>
-                          <span class="mock-chip blue">Ready</span>
-                        </div>
-                        <div class="mock-title">Fabric 1.21.4</div>
-                      </div>
-                    </div>
-                    <div class="mock-launch">▶ Launch</div>
-                  </div>
-                  <div class="mock-tabs">
-                    <span class="mock-tab active">All Instances</span>
-                    <span class="mock-tab">Java Edition</span>
-                    <span class="mock-tab">Bedrock Edition</span>
-                  </div>
-                  <div class="mock-grid">
-                    <div class="mock-inst sel">
-                      <div class="mock-tile" style="background:linear-gradient(135deg,#34d399,#059669)"></div>
-                      Fabric 1.21
-                    </div>
-                    <div class="mock-inst">
-                      <div class="mock-tile" style="background:linear-gradient(135deg,#38bdf8,#1d4ed8)"></div>
-                      Bedrock
-                    </div>
-                    <div class="mock-inst">
-                      <div class="mock-tile" style="background:linear-gradient(135deg,#fb923c,#b45309)"></div>
-                      Forge Pack
-                    </div>
-                    <div class="mock-inst">
-                      <div class="mock-tile" style="background:linear-gradient(135deg,#a78bfa,#6d28d9)"></div>
-                      Vanilla
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div class="mock-foot">
-                <span>Play Hub · Servers Hub · Co-op LAN · Mod Bisect</span>
-                <span>Rust Core</span>
-              </div>
-            </div>
+            <a class="preview-frame" href="preview.png" target="_blank" rel="noopener" title="Xem ảnh gốc">
+              <img src="preview.png" alt="PrismFork Unified Edition screenshot" loading="eager" />
+            </a>
             <div class="release-meta" id="releaseMeta"></div>
           </div>
         </div>
@@ -907,7 +751,6 @@
 
         const tag = release.tag_name || DEFAULT_TAG;
         document.getElementById("versionPill").textContent = tag;
-        document.getElementById("previewTitle").textContent = `PrismFork ${tag.replace(/^v/, "")}`;
         document.getElementById("osHeading").textContent = t.os_heading[activeOs];
         document.getElementById("advHeading").textContent = t.adv_heading[activeOs];
 
