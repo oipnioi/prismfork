@@ -20,7 +20,7 @@ jobs:
             os: ubuntu-22.04
             tauri_args: --no-bundle
           - label: macOS Universal (12+)
-            os: macos-14
+            os: macos-latest
             tauri_args: --target universal-apple-darwin --no-bundle
 
     steps:

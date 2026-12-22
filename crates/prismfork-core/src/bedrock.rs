@@ -78,10 +78,10 @@ fn normalize_urls(urls_val: Option<&Value>, url_val: Option<&Value>, allow_http:
             }
         }
     }
-    if raw_urls.is_empty() {
-        if let Some(Value::String(s)) = url_val {
-            raw_urls.push(s.trim().to_string());
-        }
+    if raw_urls.is_empty()
+        && let Some(Value::String(s)) = url_val
+    {
+        raw_urls.push(s.trim().to_string());
     }
 
     let mut seen = HashSet::new();
@@ -347,13 +347,13 @@ pub fn parse_manifest_app_id(xml: &str) -> Result<String, String> {
         let next_comment = xml[pos..].find("<!--");
         let next_app = xml[pos..].find("<Application");
         let Some(rel) = next_app else { break };
-        if let Some(c_rel) = next_comment {
-            if c_rel < rel {
-                let c_start = pos + c_rel + 4;
-                let Some(c_end) = xml[c_start..].find("-->") else { break };
-                pos = c_start + c_end + 3;
-                continue;
-            }
+        if let Some(c_rel) = next_comment
+            && c_rel < rel
+        {
+            let c_start = pos + c_rel + 4;
+            let Some(c_end) = xml[c_start..].find("-->") else { break };
+            pos = c_start + c_end + 3;
+            continue;
         }
         let tag_start = pos + rel + "<Application".len();
         let next_ch = xml.as_bytes().get(tag_start).copied().unwrap_or(b' ');
@@ -610,7 +610,7 @@ fn base64_decoded_len(raw: &str) -> Option<usize> {
             return None;
         }
     }
-    if clean_len == 0 || clean_len % 4 != 0 || pad > 2 {
+    if clean_len == 0 || !clean_len.is_multiple_of(4) || pad > 2 {
         return None;
     }
     Some((clean_len / 4) * 3 - pad)
@@ -832,6 +832,20 @@ pub fn select_bundle_payload_appx(xml: &str) -> Option<String> {
 
 
 
+pub fn parse_pack_manifest_kind(json: &[u8]) -> Option<&'static str> {
+    let doc: serde_json::Value = serde_json::from_slice(json).ok()?;
+    let modules = doc.get("modules")?.as_array()?;
+    for m in modules {
+        match m.get("type").and_then(|v| v.as_str()).unwrap_or("") {
+            "resources" => return Some("resource_packs"),
+            "data" => return Some("behavior_packs"),
+            "skin_pack" => return Some("skin_packs"),
+            _ => {}
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -909,19 +923,5 @@ mod tests {
         assert_eq!(parse_pack_manifest_kind(br#"{"modules":[{"type":"skin_pack"}]}"#), Some("skin_packs"));
         assert_eq!(parse_pack_manifest_kind(br#"{"modules":[{"type":"unknown"}]}"#), None);
     }
-}
-
-pub fn parse_pack_manifest_kind(json: &[u8]) -> Option<&'static str> {
-    let doc: serde_json::Value = serde_json::from_slice(json).ok()?;
-    let modules = doc.get("modules")?.as_array()?;
-    for m in modules {
-        match m.get("type").and_then(|v| v.as_str()).unwrap_or("") {
-            "resources" => return Some("resource_packs"),
-            "data" => return Some("behavior_packs"),
-            "skin_pack" => return Some("skin_packs"),
-            _ => {}
-        }
-    }
-    None
 }
 

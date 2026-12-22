@@ -14,13 +14,13 @@ fn is_windows_reserved_device_name(component: &str) -> bool {
         return true;
     }
     for prefix in ["COM", "LPT"] {
-        if let Some(rest) = upper.strip_prefix(prefix) {
-            if matches!(
+        if let Some(rest) = upper.strip_prefix(prefix)
+            && matches!(
                 rest,
                 "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-            ) {
-                return true;
-            }
+            )
+        {
+            return true;
         }
     }
     false

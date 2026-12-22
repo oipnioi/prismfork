@@ -41,7 +41,7 @@ pub async fn scan_worlds(saves_dir: &Path) -> Vec<DiscoveredWorld> {
         });
     }
 
-    worlds.sort_by(|a, b| b.last_modified_secs.cmp(&a.last_modified_secs));
+    worlds.sort_by_key(|w| std::cmp::Reverse(w.last_modified_secs));
     worlds
 }
 

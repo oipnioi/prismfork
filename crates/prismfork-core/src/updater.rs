@@ -71,13 +71,12 @@ pub fn parse_github_release(json: &[u8], current_version: &str) -> Option<Parsed
     let doc: Value = serde_json::from_slice(json).ok()?;
     let release_obj = if let Some(obj) = doc.as_object() {
         obj.clone()
-    } else if let Some(arr) = doc.as_array() {
-        arr.iter()
+    } else {
+        doc.as_array()?
+            .iter()
             .filter_map(|v| v.as_object())
             .find(|obj| !obj.get("draft").and_then(|v| v.as_bool()).unwrap_or(false))?
             .clone()
-    } else {
-        return None;
     };
 
     let tag = release_obj.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();

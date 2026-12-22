@@ -44,11 +44,10 @@ pub fn four_bytes_murmur2(data: &[u8], h: &mut u32, len: &mut u32) {
 pub fn murmur2_hash_bytes(data: &[u8]) -> u32 {
     let mut len = data.len() as u32;
     let mut h = 1u32 ^ len;
-    let mut chunks = data.chunks_exact(4);
-    for chunk in &mut chunks {
+    let (chunks, rem) = data.as_chunks::<4>();
+    for chunk in chunks {
         four_bytes_murmur2(chunk, &mut h, &mut len);
     }
-    let rem = chunks.remainder();
     let mut tail = [0u8; 4];
     tail[..rem.len()].copy_from_slice(rem);
     four_bytes_murmur2(&tail, &mut h, &mut len);

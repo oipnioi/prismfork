@@ -30,7 +30,7 @@ fn try_match_ipv4(b: &[u8], i: usize) -> Option<(usize, bool)> {
 
     let mut pos = i;
     let mut octets = [0u8; 4];
-    for idx in 0..4 {
+    for (idx, octet) in octets.iter_mut().enumerate() {
         let start = pos;
         while pos < b.len() && b[pos].is_ascii_digit() && pos - start < 3 {
             pos += 1;
@@ -39,7 +39,7 @@ fn try_match_ipv4(b: &[u8], i: usize) -> Option<(usize, bool)> {
             return None;
         }
         let s = std::str::from_utf8(&b[start..pos]).ok()?;
-        octets[idx] = s.parse::<u8>().ok()?;
+        *octet = s.parse::<u8>().ok()?;
         if idx < 3 {
             if pos >= b.len() || b[pos] != b'.' {
                 return None;
@@ -243,21 +243,21 @@ pub fn anonymize_log(input: &str) -> String {
             }
         } else if starts_with_ci(b, i, b"(Session ID is ") {
             let line_end = input[i + 15..].find(['\r', '\n']).map(|p| i + 15 + p).unwrap_or(n);
-            if let Some(end_rel) = input[i + 15..line_end].find(')') {
-                if end_rel > 0 {
-                    out.push_str("(Session ID is <SESSION_TOKEN>)");
-                    i = i + 15 + end_rel + 1;
-                    continue;
-                }
+            if let Some(end_rel) = input[i + 15..line_end].find(')')
+                && end_rel > 0
+            {
+                out.push_str("(Session ID is <SESSION_TOKEN>)");
+                i = i + 15 + end_rel + 1;
+                continue;
             }
         } else if starts_with_ci(b, i, b"new refresh token: \"") {
             let line_end = input[i + 20..].find(['\r', '\n']).map(|p| i + 20 + p).unwrap_or(n);
-            if let Some(end_rel) = input[i + 20..line_end].find('"') {
-                if end_rel > 0 {
-                    out.push_str("new refresh token: \"<TOKEN>\"");
-                    i = i + 20 + end_rel + 1;
-                    continue;
-                }
+            if let Some(end_rel) = input[i + 20..line_end].find('"')
+                && end_rel > 0
+            {
+                out.push_str("new refresh token: \"<TOKEN>\"");
+                i = i + 20 + end_rel + 1;
+                continue;
             }
         } else if starts_with_ci(b, i, b"\"device_code\"") {
             let mut p = i + 13;
@@ -272,13 +272,13 @@ pub fn anonymize_log(input: &str) -> String {
                 if p < n && b[p] == b'"' {
                     p += 1;
                     let line_end = input[p..].find(['\r', '\n']).map(|e| p + e).unwrap_or(n);
-                    if let Some(end_rel) = input[p..line_end].find('"') {
-                        if end_rel > 0 {
-                            out.push_str(&input[i..p]);
-                            out.push_str("<DEVICE_CODE>\"");
-                            i = p + end_rel + 1;
-                            continue;
-                        }
+                    if let Some(end_rel) = input[p..line_end].find('"')
+                        && end_rel > 0
+                    {
+                        out.push_str(&input[i..p]);
+                        out.push_str("<DEVICE_CODE>\"");
+                        i = p + end_rel + 1;
+                        continue;
                     }
                 }
             }
