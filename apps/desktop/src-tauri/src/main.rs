@@ -182,7 +182,7 @@ async fn ping_minecraft_server(host: String, port: u16) -> ServerPingResult {
 
 fn main() {
     let data_dir = dirs::data_local_dir()
-        .unwrap_or_else(|| std::env::temp_dir())
+        .unwrap_or_else(std::env::temp_dir)
         .join("PrismFork");
     let db_path = data_dir.join("prismfork.sqlite");
 
