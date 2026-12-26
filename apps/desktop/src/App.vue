@@ -2,6 +2,10 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
+import CreateInstanceView from './views/CreateInstanceView.vue'
+import ServersHubView from './views/ServersHubView.vue'
+import PlayHubView from './views/PlayHubView.vue'
+import SettingsView from './views/SettingsView.vue'
 
 type NavKey = 'instances' | 'playHub' | 'servers' | 'create' | 'settings' | 'accounts'
 type EditionFilter = 'all' | 'java' | 'bedrock'
@@ -48,24 +52,10 @@ interface PlaytimeStats {
   mostPlayedName: string | null
 }
 
-interface DiscoveredWorld {
-  folderName: string
-  path: string
-  lastModifiedSecs: number | null
-}
-
-interface ModrinthProjectHit {
-  project_id: string
-  slug: string
-  title: string
-  description: string
-  project_type: string
-  downloads: number
-}
-
 const { t, locale } = useI18n()
 
 const activeNav = ref<NavKey>('instances')
+const settingsCategory = ref('general')
 const editionFilter = ref<EditionFilter>('all')
 const searchQuery = ref('')
 const sortMode = ref<'name' | 'lastPlayed' | 'playtime'>('name')
@@ -90,33 +80,6 @@ const coopLogPath = ref('')
 const coopFoundLink = ref<string | null>(null)
 const coopSearched = ref(false)
 const scanningCoop = ref(false)
-
-// Create Instance form
-const newName = ref('')
-const newEdition = ref<'java' | 'bedrock'>('java')
-const newVersion = ref('1.21.4')
-const newLoader = ref('fabric')
-const newMemoryMb = ref(4096)
-const mojangVersions = ref<string[]>([])
-const loadingVersions = ref(false)
-
-// Add Offline Account form
-const newUsername = ref('')
-
-// Servers Hub — live safe server.properties merger
-const serverPropsRaw = ref('# Minecraft server properties\nmotd=A PrismFork Server\nserver-port=25565\nonline-mode=true\n')
-const serverPropKey = ref('motd')
-const serverPropVal = ref('Welcome to PrismFork-RS')
-
-// Play Hub — async world scanner
-const savesDirInput = ref('')
-const discoveredWorlds = ref<DiscoveredWorld[]>([])
-const scanningWorlds = ref(false)
-
-// Modrinth search
-const modrinthQuery = ref('')
-const modrinthResults = ref<ModrinthProjectHit[]>([])
-const searchingModrinth = ref(false)
 
 const filteredInstances = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
@@ -176,21 +139,35 @@ async function runDiscoverJava() {
   javaList.value = await invoke<DiscoveredJava[]>('discover_java')
 }
 
-async function handleCreateInstance() {
+function openSettings(category: string) {
+  settingsCategory.value = category
+  activeNav.value = 'settings'
+}
+
+async function handleCreateFromView(payload: {
+  name: string
+  edition: 'java' | 'bedrock'
+  gameVersion: string
+  loader: string
+  memoryMb: number
+}) {
   statusMessage.value = null
   try {
-    const created = await invoke<InstanceRecord>('create_instance', {
-      name: newName.value,
-      edition: newEdition.value,
-      gameVersion: newVersion.value,
-      loader: newLoader.value,
-      memoryMb: newMemoryMb.value,
-    })
+    const created = await invoke<InstanceRecord>('create_instance', payload)
     instances.value.unshift(created)
     selectedId.value = created.id
-    newName.value = ''
     playtimeStats.value = await invoke<PlaytimeStats>('get_playtime_stats')
     activeNav.value = 'instances'
+  } catch (e) {
+    statusMessage.value = String(e)
+  }
+}
+
+async function handleAddOfflineFromView(username: string) {
+  statusMessage.value = null
+  try {
+    const acc = await invoke<AccountRecord>('add_offline_account', { username })
+    accounts.value.unshift(acc)
   } catch (e) {
     statusMessage.value = String(e)
   }
@@ -205,78 +182,9 @@ async function handleDeleteInstance(id: string) {
   playtimeStats.value = await invoke<PlaytimeStats>('get_playtime_stats')
 }
 
-async function handleAddOfflineAccount() {
-  statusMessage.value = null
-  try {
-    const acc = await invoke<AccountRecord>('add_offline_account', { username: newUsername.value })
-    accounts.value.unshift(acc)
-    newUsername.value = ''
-  } catch (e) {
-    statusMessage.value = String(e)
-  }
-}
-
 async function handleDeleteAccount(id: string) {
   await invoke('delete_account', { id })
   accounts.value = accounts.value.filter((a) => a.id !== id)
-}
-
-async function handleLoadMojangVersions() {
-  if (!isTauri.value) return
-  loadingVersions.value = true
-  statusMessage.value = null
-  try {
-    const list = await invoke<{ id: string }[]>('fetch_mojang_versions', { includeSnapshots: false })
-    mojangVersions.value = list.slice(0, 30).map((v) => v.id)
-    if (mojangVersions.value.length > 0 && !newVersion.value) {
-      newVersion.value = mojangVersions.value[0]
-    }
-  } catch (e) {
-    statusMessage.value = String(e)
-  } finally {
-    loadingVersions.value = false
-  }
-}
-
-async function handleMergeServerProp() {
-  if (!isTauri.value) return
-  const key = serverPropKey.value.trim()
-  if (!key) return
-  serverPropsRaw.value = await invoke<string>('merge_server_properties', {
-    existing: serverPropsRaw.value,
-    updates: { [key]: serverPropVal.value },
-  })
-}
-
-async function handleScanWorlds() {
-  if (!isTauri.value) return
-  const dir = savesDirInput.value.trim()
-  if (!dir) return
-  scanningWorlds.value = true
-  try {
-    discoveredWorlds.value = await invoke<DiscoveredWorld[]>('scan_worlds', { savesDir: dir })
-  } finally {
-    scanningWorlds.value = false
-  }
-}
-
-async function handleSearchModrinth() {
-  if (!isTauri.value) return
-  const q = modrinthQuery.value.trim()
-  if (!q) return
-  searchingModrinth.value = true
-  statusMessage.value = null
-  try {
-    modrinthResults.value = await invoke<ModrinthProjectHit[]>('search_modrinth', {
-      query: q,
-      projectType: 'mod',
-      limit: 12,
-    })
-  } catch (e) {
-    statusMessage.value = String(e)
-  } finally {
-    searchingModrinth.value = false
-  }
 }
 
 async function handleScanCoop() {
@@ -341,10 +249,22 @@ onMounted(async () => {
         <button
           type="button"
           class="flex items-center gap-2 rounded-[12px] border border-[#2A2A35] bg-[#181820] py-[3px] pl-[5px] pr-2.5 text-[11px] font-medium text-[#D4D4D8] transition hover:border-[#3A3A4A] hover:bg-[#20202C] hover:text-[#FAFAFA]"
-          @click="activeNav = 'accounts'"
+          @click="openSettings('accounts')"
         >
-          <span class="flex h-5 w-5 items-center justify-center rounded-[4px] bg-[#E11D48]/85 text-[10px] font-bold text-white">
-            {{ activeAccount ? activeAccount.username[0].toUpperCase() : '?' }}
+          <span
+            v-if="activeAccount"
+            class="flex h-5 w-5 items-center justify-center rounded-[4px] bg-[#E11D48]/85 text-[10px] font-bold text-white"
+          >
+            {{ activeAccount.username[0].toUpperCase() }}
+          </span>
+          <span
+            v-else
+            class="flex h-5 w-5 items-center justify-center rounded-[4px] bg-[#24242F] text-[#9CA3AF]"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="8" r="4" />
+              <path d="M5 20a7 7 0 0 1 14 0" />
+            </svg>
           </span>
           <span class="max-w-[110px] truncate">{{ activeAccount ? activeAccount.username : t('brand.noAccount') }}</span>
           <span class="text-[9px] text-[#71717A]">▾</span>
@@ -455,11 +375,11 @@ onMounted(async () => {
             :title="t('nav.settings')"
             class="flex h-10 w-10 items-center justify-center rounded-[12px] border transition"
             :class="
-              activeNav === 'settings'
+              activeNav === 'settings' && settingsCategory !== 'accounts'
                 ? 'border-[#10B981]/35 border-l-[3px] border-l-[#10B981] bg-[#10B981]/[0.14] text-[#34D399]'
                 : 'border-transparent text-[#9CA3AF] hover:bg-[#181822] hover:text-[#FAFAFA]'
             "
-            @click="activeNav = 'settings'"
+            @click="openSettings('general')"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="3" />
@@ -489,11 +409,11 @@ onMounted(async () => {
             :title="t('nav.accounts')"
             class="flex h-10 w-10 items-center justify-center rounded-[12px] border transition"
             :class="
-              activeNav === 'accounts'
+              activeNav === 'settings' && settingsCategory === 'accounts'
                 ? 'border-[#10B981]/35 border-l-[3px] border-l-[#10B981] bg-[#10B981]/[0.14] text-[#34D399]'
                 : 'border-transparent text-[#9CA3AF] hover:bg-[#181822] hover:text-[#FAFAFA]'
             "
-            @click="activeNav = 'accounts'"
+            @click="openSettings('accounts')"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="8" r="4" />
@@ -711,252 +631,40 @@ onMounted(async () => {
           </section>
         </template>
 
-        <!-- Create / Download View -->
-        <section v-else-if="activeNav === 'create'" class="max-w-lg rounded-[16px] border border-[#24242F] bg-[#14141A] p-6">
-          <h2 class="mb-4 text-lg font-semibold text-[#FAFAFA]">{{ t('nav.create') }}</h2>
-          <form class="space-y-3" @submit.prevent="handleCreateInstance">
-            <div>
-              <label class="mb-1 block text-xs text-[#A1A1AA]">Name</label>
-              <input
-                v-model="newName"
-                required
-                placeholder="Fabric 1.21.4"
-                class="w-full rounded-[8px] border border-[#262632] bg-[#0B0B0F] px-3 py-2 text-sm text-[#FAFAFA] focus:border-[#10B981] focus:outline-none"
-              />
-            </div>
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label class="mb-1 block text-xs text-[#A1A1AA]">Edition</label>
-                <select
-                  v-model="newEdition"
-                  class="w-full rounded-[8px] border border-[#262632] bg-[#0B0B0F] px-3 py-2 text-sm text-[#FAFAFA]"
-                >
-                  <option value="java">Java Edition</option>
-                  <option value="bedrock">Bedrock Edition</option>
-                </select>
-              </div>
-              <div>
-                <label class="mb-1 block text-xs text-[#A1A1AA]">Version</label>
-                <div class="flex gap-1.5">
-                  <input
-                    v-model="newVersion"
-                    required
-                    list="mojang-versions-list"
-                    class="min-w-0 flex-1 rounded-[8px] border border-[#262632] bg-[#0B0B0F] px-3 py-2 text-sm text-[#FAFAFA]"
-                  />
-                  <button
-                    type="button"
-                    :disabled="!isTauri || loadingVersions"
-                    class="shrink-0 rounded-[8px] border border-[#2A2A38] bg-[#181822] px-2.5 text-[11px] text-[#E4E4E7] hover:border-[#10B981] disabled:opacity-40"
-                    @click="handleLoadMojangVersions"
-                  >
-                    {{ loadingVersions ? '...' : 'Fetch' }}
-                  </button>
-                </div>
-                <datalist id="mojang-versions-list">
-                  <option v-for="v in mojangVersions" :key="v" :value="v" />
-                </datalist>
-              </div>
-            </div>
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label class="mb-1 block text-xs text-[#A1A1AA]">Loader</label>
-                <select
-                  v-model="newLoader"
-                  class="w-full rounded-[8px] border border-[#262632] bg-[#0B0B0F] px-3 py-2 text-sm text-[#FAFAFA]"
-                >
-                  <option value="vanilla">Vanilla</option>
-                  <option value="fabric">Fabric</option>
-                  <option value="quilt">Quilt</option>
-                  <option value="forge">Forge</option>
-                  <option value="neoforge">NeoForge</option>
-                </select>
-              </div>
-              <div>
-                <label class="mb-1 block text-xs text-[#A1A1AA]">RAM (MB)</label>
-                <input
-                  v-model.number="newMemoryMb"
-                  type="number"
-                  min="512"
-                  max="65536"
-                  step="512"
-                  class="w-full rounded-[8px] border border-[#262632] bg-[#0B0B0F] px-3 py-2 text-sm text-[#FAFAFA]"
-                />
-              </div>
-            </div>
-            <button
-              type="submit"
-              :disabled="!isTauri"
-              class="w-full rounded-[8px] bg-[#10B981] py-2 text-sm font-bold text-[#022C22] transition hover:bg-[#34D399] disabled:cursor-not-allowed disabled:bg-[#1E1E28] disabled:text-[#71717A]"
-            >
-              Create Instance
-            </button>
-          </form>
+        <!-- Create / Download View (full height) -->
+        <CreateInstanceView
+          v-else-if="activeNav === 'create'"
+          :is-tauri="isTauri"
+          @created="handleCreateFromView"
+          @cancel="activeNav = 'instances'"
+          @help="showHelpModal = true"
+        />
 
-          <div class="mt-6 border-t border-[#22222B] pt-5">
-            <h3 class="mb-2 text-sm font-semibold text-[#FAFAFA]">Modrinth Mod Search</h3>
-            <form class="flex gap-2" @submit.prevent="handleSearchModrinth">
-              <input
-                v-model="modrinthQuery"
-                placeholder="Search mods (e.g. sodium, lithium)..."
-                class="flex-1 rounded-[8px] border border-[#262632] bg-[#0B0B0F] px-3 py-1.5 text-xs text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
-              />
-              <button
-                type="submit"
-                :disabled="!isTauri || searchingModrinth"
-                class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-xs font-bold text-[#022C22] disabled:bg-[#1E1E28] disabled:text-[#71717A]"
-              >
-                {{ searchingModrinth ? '...' : 'Search' }}
-              </button>
-            </form>
-            <div class="mt-3 space-y-2">
-              <div
-                v-for="hit in modrinthResults"
-                :key="hit.project_id"
-                class="rounded-[8px] border border-[#24242F] bg-[#111116] px-3 py-2 text-xs"
-              >
-                <div class="flex items-center justify-between gap-2">
-                  <span class="font-semibold text-[#34D399]">{{ hit.title }}</span>
-                  <span class="text-[10px] text-[#71717A]">{{ hit.downloads.toLocaleString() }} dl</span>
-                </div>
-                <div class="mt-0.5 line-clamp-2 text-[#A1A1AA]">{{ hit.description }}</div>
-              </div>
-            </div>
-          </div>
-        </section>
+        <!-- Play Hub (full height) -->
+        <PlayHubView
+          v-else-if="activeNav === 'playHub'"
+          :is-tauri="isTauri"
+        />
 
-        <!-- Play Hub -->
-        <section v-else-if="activeNav === 'playHub'" class="max-w-2xl space-y-4 rounded-[16px] border border-[#24242F] bg-[#14141A] p-6">
-          <div>
-            <h2 class="text-base font-semibold text-[#FAFAFA]">{{ t('nav.playHub') }}</h2>
-            <p class="mt-0.5 text-xs text-[#A1A1AA]">
-              Scan a Minecraft <code>saves/</code> folder asynchronously for worlds with <code>level.dat</code>.
-            </p>
-          </div>
-          <form class="flex gap-2" @submit.prevent="handleScanWorlds">
-            <input
-              v-model="savesDirInput"
-              placeholder="Path to instance saves/ directory"
-              class="flex-1 rounded-[8px] border border-[#262632] bg-[#0B0B0F] px-3 py-1.5 text-xs text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
-            />
-            <button
-              type="submit"
-              :disabled="!isTauri || scanningWorlds"
-              class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-xs font-bold text-[#022C22] disabled:bg-[#1E1E28] disabled:text-[#71717A]"
-            >
-              {{ scanningWorlds ? 'Scanning...' : 'Scan' }}
-            </button>
-          </form>
-          <div v-if="discoveredWorlds.length === 0" class="text-xs text-[#71717A]">No worlds found yet.</div>
-          <div
-            v-for="w in discoveredWorlds"
-            :key="w.path"
-            class="rounded-[10px] border border-[#24242F] bg-[#111116] px-4 py-2.5 text-xs"
-          >
-            <div class="font-semibold text-[#34D399]">{{ w.folderName }}</div>
-            <div class="truncate font-mono text-[#71717A]">{{ w.path }}</div>
-          </div>
-        </section>
+        <!-- Servers Hub (full height) -->
+        <ServersHubView
+          v-else-if="activeNav === 'servers'"
+          :is-tauri="isTauri"
+          :instances="instances"
+        />
 
-        <!-- Servers Hub -->
-        <section v-else-if="activeNav === 'servers'" class="max-w-2xl space-y-4 rounded-[16px] border border-[#24242F] bg-[#14141A] p-6">
-          <div>
-            <h2 class="text-base font-semibold text-[#FAFAFA]">{{ t('nav.servers') }}</h2>
-            <p class="mt-0.5 text-xs text-[#A1A1AA]">
-              Safe <code>server.properties</code> merger preserving comments and unknown keys.
-            </p>
-          </div>
-          <form class="flex flex-wrap gap-2" @submit.prevent="handleMergeServerProp">
-            <input
-              v-model="serverPropKey"
-              placeholder="Key (e.g. motd)"
-              class="w-40 rounded-[8px] border border-[#262632] bg-[#0B0B0F] px-3 py-1.5 text-xs text-[#FAFAFA] focus:border-[#10B981] focus:outline-none"
-            />
-            <input
-              v-model="serverPropVal"
-              placeholder="Value"
-              class="min-w-[180px] flex-1 rounded-[8px] border border-[#262632] bg-[#0B0B0F] px-3 py-1.5 text-xs text-[#FAFAFA] focus:border-[#10B981] focus:outline-none"
-            />
-            <button
-              type="submit"
-              :disabled="!isTauri"
-              class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-xs font-bold text-[#022C22] disabled:bg-[#1E1E28] disabled:text-[#71717A]"
-            >
-              Apply
-            </button>
-          </form>
-          <textarea
-            v-model="serverPropsRaw"
-            rows="8"
-            class="w-full rounded-[10px] border border-[#262632] bg-[#0B0B0F] p-3 font-mono text-xs text-[#E4E4E7] focus:border-[#10B981] focus:outline-none"
-          />
-        </section>
-
-        <!-- Accounts View -->
-        <section v-else-if="activeNav === 'accounts'" class="max-w-lg space-y-4">
-          <div class="rounded-[16px] border border-[#24242F] bg-[#14141A] p-5">
-            <h2 class="mb-3 text-base font-semibold text-[#FAFAFA]">{{ t('nav.accounts') }}</h2>
-            <form class="flex gap-2" @submit.prevent="handleAddOfflineAccount">
-              <input
-                v-model="newUsername"
-                required
-                maxlength="16"
-                placeholder="Offline username (A-Z, 0-9, _)"
-                class="flex-1 rounded-[8px] border border-[#262632] bg-[#0B0B0F] px-3 py-1.5 text-sm text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
-              />
-              <button
-                type="submit"
-                :disabled="!isTauri"
-                class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-xs font-bold text-[#022C22] disabled:bg-[#1E1E28] disabled:text-[#71717A]"
-              >
-                Add
-              </button>
-            </form>
-          </div>
-          <div class="space-y-2">
-            <div
-              v-for="acc in accounts"
-              :key="acc.id"
-              class="flex items-center justify-between rounded-[12px] border border-[#24242F] bg-[#14141A] px-4 py-3 text-sm"
-            >
-              <div>
-                <div class="font-medium text-[#FAFAFA]">{{ acc.username }}</div>
-                <div class="text-[11px] uppercase text-[#71717A]">{{ acc.accountType }}</div>
-              </div>
-              <button
-                type="button"
-                class="text-xs text-[#F87171] hover:text-rose-300"
-                @click="handleDeleteAccount(acc.id)"
-              >
-                Remove
-              </button>
-            </div>
-          </div>
-        </section>
-
-        <!-- Settings / Java Discovery View -->
-        <section v-else-if="activeNav === 'settings'" class="max-w-2xl space-y-4 rounded-[16px] border border-[#24242F] bg-[#14141A] p-6">
-          <div class="flex items-center justify-between">
-            <h2 class="text-base font-semibold text-[#FAFAFA]">Java Runtimes</h2>
-            <button
-              type="button"
-              :disabled="!isTauri"
-              class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 text-xs font-semibold text-[#FAFAFA] hover:border-[#3A3A4E] disabled:opacity-40"
-              @click="runDiscoverJava"
-            >
-              Scan
-            </button>
-          </div>
-          <div v-if="javaList.length === 0" class="text-xs text-[#71717A]">No Java runtimes discovered yet.</div>
-          <div
-            v-for="j in javaList"
-            :key="j.path"
-            class="rounded-[10px] border border-[#24242F] bg-[#111116] px-3 py-2 text-xs"
-          >
-            <div class="font-semibold text-[#34D399]">Java {{ j.version }} ({{ j.arch }})</div>
-            <div class="truncate font-mono text-[#71717A]">{{ j.path }}</div>
-          </div>
-        </section>
+        <!-- Settings & Accounts Shared View (full height) -->
+        <SettingsView
+          v-else-if="activeNav === 'settings' || activeNav === 'accounts'"
+          :is-tauri="isTauri"
+          :initial-category="activeNav === 'accounts' ? 'accounts' : settingsCategory"
+          :accounts="accounts"
+          :java-list="javaList"
+          @back="activeNav = 'instances'"
+          @refresh-java="runDiscoverJava"
+          @add-offline="handleAddOfflineFromView"
+          @delete-account="handleDeleteAccount"
+        />
       </main>
 
       <!-- Right Dock (instanceToolBar, 228px) -->
