@@ -1268,10 +1268,13 @@ onBeforeUnmount(() => {
           :is-tauri="isTauri"
           :instance="selectedInstance"
           :java-list="javaList"
+          :launch-state="selectedLaunchState"
           @back="activeNav = 'instances'"
           @updated="handleInstanceUpdated"
           @open-live-log="showLogModal = true"
           @quick-play="handleQuickPlay"
+          @launch="handleLaunchSelected"
+          @kill="handleKillSelected"
         />
 
         <!-- Create / Download View (full height) -->

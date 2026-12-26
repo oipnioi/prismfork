@@ -30,6 +30,186 @@ pub struct ContentItem {
     pub is_dir: bool,
     pub size_bytes: u64,
     pub modified_secs: Option<i64>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub icon_data_url: Option<String>,
+}
+
+const MAX_MOD_ICON_BYTES: usize = 64 * 1024;
+const MAX_MOD_JSON_BYTES: u64 = 128 * 1024;
+
+#[derive(Default)]
+struct JarModMeta {
+    title: Option<String>,
+    version: Option<String>,
+    provider: Option<String>,
+    icon_data_url: Option<String>,
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+fn image_mime_from_magic(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+fn read_zip_text<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, name: &str) -> Option<String> {
+    let entry = archive.by_name(name).ok()?;
+    if entry.size() > MAX_MOD_JSON_BYTES {
+        return None;
+    }
+    let mut text = String::new();
+    entry.take(MAX_MOD_JSON_BYTES).read_to_string(&mut text).ok()?;
+    Some(text)
+}
+
+fn read_zip_icon_data_url<R: Read + Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    icon_path: &str,
+) -> Option<String> {
+    let norm = icon_path.trim().trim_start_matches('/').replace('\\', "/");
+    if !crate::archive_path::is_safe_relative_archive_path(&norm) {
+        return None;
+    }
+    let entry = archive.by_name(&norm).ok()?;
+    if entry.size() == 0 || entry.size() > MAX_MOD_ICON_BYTES as u64 {
+        return None;
+    }
+    let mut buf = Vec::with_capacity(entry.size() as usize);
+    entry.take(MAX_MOD_ICON_BYTES as u64).read_to_end(&mut buf).ok()?;
+    let mime = image_mime_from_magic(&buf)?;
+    Some(format!("data:{mime};base64,{}", base64_encode(&buf)))
+}
+
+fn extract_toml_string_field(toml_text: &str, key: &str) -> Option<String> {
+    for line in toml_text.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix(key) else {
+            continue;
+        };
+        let Some(val) = rest.trim_start().strip_prefix('=') else {
+            continue;
+        };
+        let v = val.trim();
+        if let Some(inner) = v.strip_prefix('"').and_then(|s| s.split('"').next()) {
+            let cleaned = inner.trim();
+            if !cleaned.is_empty() && !cleaned.contains("${") {
+                return Some(cleaned.to_string());
+            }
+        }
+        if let Some(inner) = v.strip_prefix('\'').and_then(|s| s.split('\'').next()) {
+            let cleaned = inner.trim();
+            if !cleaned.is_empty() && !cleaned.contains("${") {
+                return Some(cleaned.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn extract_jar_mod_meta(jar_path: &Path) -> JarModMeta {
+    let Ok(file) = std::fs::File::open(jar_path) else {
+        return JarModMeta::default();
+    };
+    let Ok(mut archive) = zip::ZipArchive::new(file) else {
+        return JarModMeta::default();
+    };
+
+    let mut icon_rel: Option<String> = None;
+    let mut meta = JarModMeta::default();
+
+    if let Some(text) = read_zip_text(&mut archive, "fabric.mod.json")
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&text)
+    {
+        meta.title = val
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        meta.version = val
+            .get("version")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.contains("${"))
+            .map(ToString::to_string);
+        icon_rel = val
+            .get("icon")
+            .and_then(|v| v.as_str())
+            .map(ToString::to_string);
+        meta.provider = Some("Fabric".to_string());
+    } else if let Some(text) = read_zip_text(&mut archive, "quilt.mod.json")
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&text)
+    {
+        let ql = val.get("quilt_loader");
+        let md = ql.and_then(|q| q.get("metadata"));
+        meta.title = md
+            .and_then(|m| m.get("name"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        meta.version = ql
+            .and_then(|q| q.get("version"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        icon_rel = md
+            .and_then(|m| m.get("icon"))
+            .and_then(|v| v.as_str())
+            .map(ToString::to_string);
+        meta.provider = Some("Quilt".to_string());
+    } else if let Some(text) = read_zip_text(&mut archive, "META-INF/neoforge.mods.toml") {
+        meta.title = extract_toml_string_field(&text, "displayName");
+        meta.version = extract_toml_string_field(&text, "version");
+        icon_rel = extract_toml_string_field(&text, "logoFile");
+        meta.provider = Some("NeoForge".to_string());
+    } else if let Some(text) = read_zip_text(&mut archive, "META-INF/mods.toml") {
+        meta.title = extract_toml_string_field(&text, "displayName");
+        meta.version = extract_toml_string_field(&text, "version");
+        icon_rel = extract_toml_string_field(&text, "logoFile");
+        meta.provider = Some("Forge".to_string());
+    }
+
+    if let Some(rel) = icon_rel {
+        meta.icon_data_url = read_zip_icon_data_url(&mut archive, &rel);
+    }
+    meta
 }
 
 /// Strict single-segment filename validator (no slashes, `..`, NUL, or empty).
@@ -223,6 +403,14 @@ pub fn list_content_items(instance_dir: &Path, category: &str) -> Result<Vec<Con
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs() as i64);
+        let jar_meta = if cat == "mods"
+            && !meta.is_dir()
+            && display_name.to_ascii_lowercase().ends_with(".jar")
+        {
+            extract_jar_mod_meta(&entry.path())
+        } else {
+            JarModMeta::default()
+        };
         items.push(ContentItem {
             file_name,
             display_name,
@@ -230,10 +418,16 @@ pub fn list_content_items(instance_dir: &Path, category: &str) -> Result<Vec<Con
             is_dir: meta.is_dir(),
             size_bytes: if meta.is_dir() { 0 } else { meta.len() },
             modified_secs,
+            title: jar_meta.title,
+            version: jar_meta.version,
+            provider: jar_meta.provider,
+            icon_data_url: jar_meta.icon_data_url,
         });
     }
     items.sort_by(|a, b| {
-        crate::string_utils::natural_compare(&a.display_name, &b.display_name, false)
+        let la = a.title.as_deref().unwrap_or(&a.display_name);
+        let lb = b.title.as_deref().unwrap_or(&b.display_name);
+        crate::string_utils::natural_compare(la, lb, false)
     });
     Ok(items)
 }
@@ -676,6 +870,35 @@ mod tests {
         let zf = std::fs::File::open(&zip_out).unwrap();
         let archive = zip::ZipArchive::new(zf).unwrap();
         assert!(archive.len() >= 4);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn extracts_fabric_mod_meta_and_png_icon() {
+        let root = std::env::temp_dir().join(format!("prismfork_jar_{}", uuid::Uuid::new_v4()));
+        let mods = root.join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        let jar_path = mods.join("demo-1.0.jar");
+        let f = std::fs::File::create(&jar_path).unwrap();
+        let mut zw = zip::ZipWriter::new(f);
+        let opts = zip::write::SimpleFileOptions::default();
+        zw.start_file("fabric.mod.json", opts).unwrap();
+        zw.write_all(br#"{"id":"demo","name":"Demo Mod","version":"1.2.3","icon":"icon.png"}"#)
+            .unwrap();
+        zw.start_file("icon.png", opts).unwrap();
+        zw.write_all(b"\x89PNG\r\n\x1a\nfake").unwrap();
+        zw.finish().unwrap();
+
+        let items = list_content_items(&root, "mods").unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title.as_deref(), Some("Demo Mod"));
+        assert_eq!(items[0].version.as_deref(), Some("1.2.3"));
+        assert_eq!(items[0].provider.as_deref(), Some("Fabric"));
+        assert!(items[0]
+            .icon_data_url
+            .as_deref()
+            .is_some_and(|u| u.starts_with("data:image/png;base64,")));
 
         let _ = std::fs::remove_dir_all(&root);
     }
