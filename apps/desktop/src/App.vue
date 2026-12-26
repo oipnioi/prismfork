@@ -232,7 +232,7 @@ async function handleCreateFromView(payload: {
 }) {
   statusMessage.value = null
   try {
-    const created = await invoke<InstanceRecord>('create_instance', payload)
+    const created = await invoke<InstanceRecord>('create_instance', { payload })
     instances.value.unshift(created)
     selectedId.value = created.id
     playtimeStats.value = await invoke<PlaytimeStats>('get_playtime_stats')

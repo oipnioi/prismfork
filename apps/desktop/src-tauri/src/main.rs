@@ -16,7 +16,7 @@ use prismfork_core::{
     server_props,
     LauncherInfo,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -82,32 +82,39 @@ async fn list_instances(state: State<'_, AppState>) -> Result<Vec<InstanceRecord
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-#[allow(clippy::too_many_arguments)]
-async fn create_instance(
-    state: State<'_, AppState>,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateInstancePayload {
     name: String,
     edition: String,
     game_version: String,
     loader: String,
     memory_mb: i64,
     group_name: Option<String>,
+}
+
+#[tauri::command]
+async fn create_instance(
+    state: State<'_, AppState>,
+    payload: CreateInstancePayload,
 ) -> Result<InstanceRecord, String> {
-    if name.trim().is_empty() {
+    if payload.name.trim().is_empty() {
         return Err("Instance name cannot be empty".to_string());
     }
-    if edition != "java" && edition != "bedrock" {
+    if payload.edition != "java" && payload.edition != "bedrock" {
         return Err("Invalid edition".to_string());
     }
     db::create_instance_with_dir(
         &state.pool,
         &state.instances_root,
-        &name,
-        &edition,
-        &game_version,
-        &loader,
-        memory_mb,
-        group_name.as_deref().unwrap_or(""),
+        db::NewInstanceParams {
+            name: &payload.name,
+            edition: &payload.edition,
+            game_version: &payload.game_version,
+            loader: &payload.loader,
+            memory_mb: payload.memory_mb,
+            group_name: payload.group_name.as_deref().unwrap_or(""),
+        },
     )
     .await
 }

@@ -451,13 +451,9 @@ pub async fn authorize_xsts(user_token: &XToken) -> Result<XToken, MsaAuthError>
         .await
         .map_err(|e| MsaAuthError::Http(e.to_string()))?;
     if !status.is_success() {
-        if let Some(msg) = parse_xsts_error_response(&body) {
-            return Err(MsaAuthError::Auth(msg));
-        }
-        return Err(MsaAuthError::Auth(format!(
-            "XSTS authorization failed (HTTP {})",
-            status.as_u16()
-        )));
+        let msg = parse_xsts_error_response(&body)
+            .unwrap_or_else(|| format!("XSTS authorization failed (HTTP {})", status.as_u16()));
+        return Err(MsaAuthError::Auth(msg));
     }
 
     let xsts = parse_x_token_response(&body)?;

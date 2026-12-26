@@ -331,32 +331,35 @@ pub async fn get_instance(pool: &SqlitePool, id: &str) -> Result<Option<Instance
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
+pub struct NewInstanceParams<'a> {
+    pub name: &'a str,
+    pub edition: &'a str,
+    pub game_version: &'a str,
+    pub loader: &'a str,
+    pub memory_mb: i64,
+    pub group_name: &'a str,
+}
+
 pub async fn create_instance_with_dir(
     pool: &SqlitePool,
     instances_root: &Path,
-    name: &str,
-    edition: &str,
-    game_version: &str,
-    loader: &str,
-    memory_mb: i64,
-    group_name: &str,
+    params: NewInstanceParams<'_>,
 ) -> Result<InstanceRecord, String> {
     let now = chrono::Utc::now().timestamp();
     let id = Uuid::new_v4().to_string();
-    let dir = ensure_instance_dir(instances_root, &id, name).await?;
+    let dir = ensure_instance_dir(instances_root, &id, params.name).await?;
     let dir_str = dir.to_string_lossy().to_string();
 
     let rec = InstanceRecord {
         id,
-        name: name.trim().to_string(),
-        edition: edition.to_string(),
-        game_version: game_version.trim().to_string(),
-        loader: loader.to_string(),
+        name: params.name.trim().to_string(),
+        edition: params.edition.to_string(),
+        game_version: params.game_version.trim().to_string(),
+        loader: params.loader.to_string(),
         loader_version: None,
         java_path: None,
-        memory_mb: memory_mb.clamp(512, 65536),
-        group_name: normalize_group_name(group_name),
+        memory_mb: params.memory_mb.clamp(512, 65536),
+        group_name: normalize_group_name(params.group_name),
         icon_key: "default".to_string(),
         notes: String::new(),
         instance_dir: Some(dir_str),
