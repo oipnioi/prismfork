@@ -915,7 +915,7 @@ pub async fn download_temurin_java(
         .map_err(|e| RuntimeError::Http(e.to_string()))?;
 
     let pkg = parse_adoptium_package(&meta_bytes)
-        .ok_or_else(|| RuntimeError::MissingField("Adoptium JRE package metadata"))?;
+        .ok_or(RuntimeError::MissingField("Adoptium JRE package metadata"))?;
 
     let target_dir = runtime_root.join(format!("jre-{major}"));
     let archive_path = runtime_root.join(format!("jre-{major}-{}", pkg.filename));
