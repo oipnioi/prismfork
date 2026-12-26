@@ -491,6 +491,8 @@ pub async fn prepare_java_launch<F>(
     meta_root: &Path,
     instance_dir: &Path,
     game_version: &str,
+    loader: &str,
+    loader_version: Option<&str>,
     memory_mb: i64,
     java_installs: &[DiscoveredJava],
     java_override: Option<&str>,
@@ -597,6 +599,49 @@ where
         }
     }
 
+    // Resolve optional Fabric / Quilt loader profile and prepend its libraries.
+    let mut loader_main_class: Option<String> = None;
+    let mut loader_jvm_vals: Vec<Value> = Vec::new();
+    let mut loader_game_vals: Vec<Value> = Vec::new();
+    let mut loader_classpath: Vec<PathBuf> = Vec::new();
+    let loader_norm = loader.trim().to_ascii_lowercase();
+    if matches!(loader_norm.as_str(), "fabric" | "quilt") {
+        on_progress(LaunchProgress {
+            stage: "loader".to_string(),
+            message: format!("Resolving {loader_norm} loader for {game_version}..."),
+            current: 0,
+            total: 1,
+        });
+        let resolved_ver = match loader_version.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(v) => v.to_string(),
+            None => {
+                let list = crate::loaders::fetch_loader_versions(&loader_norm, game_version)
+                    .await
+                    .map_err(|e| RuntimeError::Http(e.to_string()))?;
+                list.iter()
+                    .find(|v| v.stable)
+                    .or_else(|| list.first())
+                    .map(|v| v.version.clone())
+                    .ok_or_else(|| RuntimeError::VersionNotFound(format!("{loader_norm} for {game_version}")))?
+            }
+        };
+        let profile = crate::loaders::fetch_loader_profile(&loader_norm, game_version, &resolved_ver)
+            .await
+            .map_err(|e| RuntimeError::Http(e.to_string()))?;
+        loader_main_class = Some(profile.main_class);
+        if let Some(args) = profile.arguments {
+            loader_jvm_vals = args.jvm;
+            loader_game_vals = args.game;
+        }
+        for lib in &profile.libraries {
+            let (url, rel) = crate::loaders::loader_library_url(&loader_norm, lib)
+                .map_err(|e| RuntimeError::InvalidPath(e.to_string()))?;
+            let target = join_safe_relative(&libraries_dir, &rel)?;
+            loader_classpath.push(target.clone());
+            lib_downloads.push((url, target, lib.sha1.clone()));
+        }
+    }
+
     let total_libs = lib_downloads.len();
     on_progress(LaunchProgress {
         stage: "libraries".to_string(),
@@ -653,10 +698,12 @@ where
     });
     download_batch(&client, asset_downloads, "assets", &mut on_progress).await?;
 
-    // Assemble classpath and launch arguments.
-    classpath_entries.push(client_jar_path);
+    // Assemble classpath (loader libraries first so patched dependencies win) and launch arguments.
+    let mut final_cp = loader_classpath;
+    final_cp.extend(classpath_entries);
+    final_cp.push(client_jar_path);
     let sep = if cfg!(windows) { ";" } else { ":" };
-    let classpath = classpath_entries
+    let classpath = final_cp
         .iter()
         .map(|p| p.to_string_lossy().to_string())
         .collect::<Vec<_>>()
@@ -716,6 +763,13 @@ where
         return Err(RuntimeError::MissingField("arguments or minecraftArguments"));
     }
 
+    if !loader_jvm_vals.is_empty() {
+        jvm_args.extend(expand_arg_values(&loader_jvm_vals, &vars, os_key, arch_key));
+    }
+    if !loader_game_vals.is_empty() {
+        game_args.extend(expand_arg_values(&loader_game_vals, &vars, os_key, arch_key));
+    }
+
     if let Some(qp) = quick_play {
         game_args.extend(build_quick_play_args(qp));
     }
@@ -724,7 +778,7 @@ where
         java_path,
         working_dir: instance_dir.to_path_buf(),
         jvm_args,
-        main_class: details.main_class,
+        main_class: loader_main_class.unwrap_or(details.main_class),
         game_args,
         required_java_major,
     })

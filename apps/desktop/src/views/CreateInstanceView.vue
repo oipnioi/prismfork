@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 
 export interface MojangVersionRow {
@@ -27,6 +27,7 @@ const emit = defineEmits<{
     edition: 'java' | 'bedrock'
     gameVersion: string
     loader: string
+    loaderVersion: string | null
     memoryMb: number
     groupName: string
   }): void
@@ -71,6 +72,44 @@ const versionError = ref<string | null>(null)
 const loaderOptions = ['None', 'NeoForge', 'Forge', 'Fabric', 'Quilt', 'LiteLoader'] as const
 const selectedLoader = ref<(typeof loaderOptions)[number]>('None')
 const loaderSearch = ref('')
+const loaderVersions = ref<{ version: string; stable: boolean }[]>([])
+const selectedLoaderVersion = ref<string>('')
+const loadingLoaders = ref(false)
+const loaderError = ref<string | null>(null)
+
+const filteredLoaderVersions = computed(() => {
+  const q = loaderSearch.value.trim().toLowerCase()
+  return q ? loaderVersions.value.filter((l) => l.version.toLowerCase().includes(q)) : loaderVersions.value
+})
+
+async function refreshLoaderVersions() {
+  if (!props.isTauri) return
+  const key = selectedLoader.value.toLowerCase()
+  if (key !== 'fabric' && key !== 'quilt') {
+    loaderVersions.value = []
+    selectedLoaderVersion.value = ''
+    loaderError.value = null
+    return
+  }
+  loadingLoaders.value = true
+  loaderError.value = null
+  try {
+    const list = await invoke<{ version: string; stable: boolean }[]>('fetch_loader_versions', {
+      loader: key,
+      mcVersion: selectedVersion.value,
+    })
+    loaderVersions.value = list
+    selectedLoaderVersion.value = list.find((l) => l.stable)?.version ?? list[0]?.version ?? ''
+  } catch (e) {
+    loaderError.value = String(e)
+  } finally {
+    loadingLoaders.value = false
+  }
+}
+
+watch([selectedLoader, selectedVersion], () => {
+  void refreshLoaderVersions()
+})
 
 // Bedrock state
 const bedrockVersion = ref('1.21.50')
@@ -156,6 +195,10 @@ function handleOk() {
     edition,
     gameVersion,
     loader,
+    loaderVersion:
+      edition === 'java' && (loader === 'fabric' || loader === 'quilt')
+        ? selectedLoaderVersion.value || null
+        : null,
     memoryMb: 4096,
     groupName: instanceGroup.value.trim(),
   })
@@ -307,9 +350,42 @@ function handleOk() {
           <!-- Bottom: Mod Loader Section -->
           <div class="mt-3 flex h-[175px] shrink-0 gap-3">
             <div class="flex min-h-0 flex-1 flex-col gap-2">
-              <div class="flex min-h-0 flex-1 items-center justify-center rounded-[10px] border border-[#24242E] bg-[#111116] text-[12px] text-[#71717A]">
-                <span v-if="selectedLoader === 'None'">No mod loader is selected.</span>
-                <span v-else class="text-[#34D399]">{{ selectedLoader }} selected for Minecraft {{ selectedVersion }}</span>
+              <div class="min-h-0 flex-1 overflow-auto rounded-[10px] border border-[#24242E] bg-[#111116] text-[12px]">
+                <div v-if="selectedLoader === 'None'" class="flex h-full items-center justify-center text-[#71717A]">
+                  No mod loader is selected.
+                </div>
+                <div
+                  v-else-if="selectedLoader !== 'Fabric' && selectedLoader !== 'Quilt'"
+                  class="flex h-full items-center justify-center px-4 text-center text-[#A1A1AA]"
+                >
+                  {{ selectedLoader }} installer support arrives in a follow-up slice.
+                </div>
+                <div v-else-if="loadingLoaders" class="flex h-full items-center justify-center text-[#A1A1AA]">
+                  Loading {{ selectedLoader }} versions...
+                </div>
+                <div v-else-if="loaderError" class="p-3 text-[#F87171]">{{ loaderError }}</div>
+                <table v-else class="w-full border-collapse text-left">
+                  <thead class="sticky top-0 bg-[#16161E] text-[#9CA3AF]">
+                    <tr class="border-b border-[#24242E]">
+                      <th class="px-3 py-1 font-semibold">{{ selectedLoader }} Version</th>
+                      <th class="px-3 py-1 font-semibold">Stability</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="lv in filteredLoaderVersions"
+                      :key="lv.version"
+                      class="cursor-pointer border-b border-[#1C1C24]"
+                      :class="selectedLoaderVersion === lv.version ? 'bg-[#10B981]/[0.18] text-[#34D399]' : 'text-[#E4E4E7] hover:bg-[#181822]'"
+                      @click="selectedLoaderVersion = lv.version"
+                    >
+                      <td class="px-3 py-1 font-mono">{{ lv.version }}</td>
+                      <td class="px-3 py-1 text-[11px]" :class="lv.stable ? 'text-[#34D399]' : 'text-[#71717A]'">
+                        {{ lv.stable ? 'stable' : 'beta' }}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
               <div class="flex shrink-0 items-center gap-2">
                 <input
@@ -319,9 +395,9 @@ function handleOk() {
                 />
                 <button
                   type="button"
-                  disabled
-                  title="Coming in Part B"
-                  class="cursor-not-allowed rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1 text-[12px] font-semibold text-[#71717A]"
+                  :disabled="!isTauri || loadingLoaders || (selectedLoader !== 'Fabric' && selectedLoader !== 'Quilt')"
+                  class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1 text-[12px] font-semibold text-[#FAFAFA] hover:border-[#3A3A4E] disabled:opacity-40"
+                  @click="refreshLoaderVersions"
                 >
                   Refresh
                 </button>

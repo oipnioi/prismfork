@@ -336,8 +336,21 @@ pub struct NewInstanceParams<'a> {
     pub edition: &'a str,
     pub game_version: &'a str,
     pub loader: &'a str,
+    pub loader_version: Option<&'a str>,
     pub memory_mb: i64,
     pub group_name: &'a str,
+}
+
+pub struct InstanceUpdateParams<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub game_version: &'a str,
+    pub loader: &'a str,
+    pub loader_version: Option<&'a str>,
+    pub java_path: Option<&'a str>,
+    pub memory_mb: i64,
+    pub group_name: &'a str,
+    pub notes: &'a str,
 }
 
 pub async fn create_instance_with_dir(
@@ -356,7 +369,7 @@ pub async fn create_instance_with_dir(
         edition: params.edition.to_string(),
         game_version: params.game_version.trim().to_string(),
         loader: params.loader.to_string(),
-        loader_version: None,
+        loader_version: params.loader_version.map(str::trim).filter(|s| !s.is_empty()).map(ToString::to_string),
         java_path: None,
         memory_mb: params.memory_mb.clamp(512, 65536),
         group_name: normalize_group_name(params.group_name),
@@ -403,6 +416,109 @@ pub async fn delete_instance(pool: &SqlitePool, id: &str) -> Result<(), sqlx::Er
         .execute(pool)
         .await?;
     Ok(())
+}
+
+pub async fn update_instance(
+    pool: &SqlitePool,
+    params: InstanceUpdateParams<'_>,
+) -> Result<Option<InstanceRecord>, String> {
+    let name = params.name.trim();
+    if name.is_empty() {
+        return Err("Instance name cannot be empty.".to_string());
+    }
+    let game_version = params.game_version.trim();
+    if game_version.is_empty() {
+        return Err("Minecraft version cannot be empty.".to_string());
+    }
+    let loader_version = params
+        .loader_version
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let java_path = params.java_path.map(str::trim).filter(|s| !s.is_empty());
+    let group_name = normalize_group_name(params.group_name);
+    let memory_mb = params.memory_mb.clamp(512, 65536);
+
+    sqlx::query(
+        "UPDATE instances SET name = ?, game_version = ?, loader = ?, loader_version = ?, java_path = ?, memory_mb = ?, group_name = ?, notes = ? WHERE id = ?",
+    )
+    .bind(name)
+    .bind(game_version)
+    .bind(params.loader.trim())
+    .bind(loader_version)
+    .bind(java_path)
+    .bind(memory_mb)
+    .bind(group_name)
+    .bind(params.notes)
+    .bind(params.id)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    get_instance(pool, params.id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn set_instance_group(
+    pool: &SqlitePool,
+    id: &str,
+    group_name: &str,
+) -> Result<Option<InstanceRecord>, sqlx::Error> {
+    let normalized = normalize_group_name(group_name);
+    sqlx::query("UPDATE instances SET group_name = ? WHERE id = ?")
+        .bind(normalized)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    get_instance(pool, id).await
+}
+
+pub async fn insert_copied_instance(
+    pool: &SqlitePool,
+    source: &InstanceRecord,
+    new_id: &str,
+    new_name: &str,
+    new_dir: &Path,
+) -> Result<InstanceRecord, sqlx::Error> {
+    let now = chrono::Utc::now().timestamp();
+    let rec = InstanceRecord {
+        id: new_id.to_string(),
+        name: new_name.trim().to_string(),
+        edition: source.edition.clone(),
+        game_version: source.game_version.clone(),
+        loader: source.loader.clone(),
+        loader_version: source.loader_version.clone(),
+        java_path: source.java_path.clone(),
+        memory_mb: source.memory_mb,
+        group_name: source.group_name.clone(),
+        icon_key: source.icon_key.clone(),
+        notes: source.notes.clone(),
+        instance_dir: Some(new_dir.to_string_lossy().to_string()),
+        last_played: None,
+        total_playtime_secs: 0,
+        created_at: now,
+    };
+    sqlx::query(
+        "INSERT INTO instances (id, name, edition, game_version, loader, loader_version, java_path, memory_mb, group_name, icon_key, notes, instance_dir, last_played, total_playtime_secs, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&rec.id)
+    .bind(&rec.name)
+    .bind(&rec.edition)
+    .bind(&rec.game_version)
+    .bind(&rec.loader)
+    .bind(&rec.loader_version)
+    .bind(&rec.java_path)
+    .bind(rec.memory_mb)
+    .bind(&rec.group_name)
+    .bind(&rec.icon_key)
+    .bind(&rec.notes)
+    .bind(&rec.instance_dir)
+    .bind(rec.last_played)
+    .bind(rec.total_playtime_secs)
+    .bind(rec.created_at)
+    .execute(pool)
+    .await?;
+    Ok(rec)
 }
 
 pub async fn record_playtime(

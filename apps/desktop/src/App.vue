@@ -4,11 +4,12 @@ import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import CreateInstanceView from './views/CreateInstanceView.vue'
+import EditInstanceView from './views/EditInstanceView.vue'
 import ServersHubView from './views/ServersHubView.vue'
 import PlayHubView from './views/PlayHubView.vue'
 import SettingsView from './views/SettingsView.vue'
 
-type NavKey = 'instances' | 'playHub' | 'servers' | 'create' | 'settings' | 'accounts'
+type NavKey = 'instances' | 'editInstance' | 'playHub' | 'servers' | 'create' | 'settings' | 'accounts'
 type EditionFilter = 'all' | 'java' | 'bedrock'
 
 interface LauncherInfo {
@@ -25,6 +26,8 @@ interface InstanceRecord {
   edition: 'java' | 'bedrock'
   gameVersion: string
   loader: string
+  loaderVersion: string | null
+  javaPath: string | null
   memoryMb: number
   groupName: string
   iconKey: string
@@ -87,6 +90,12 @@ const showCoopModal = ref(false)
 const showHelpModal = ref(false)
 const showLogModal = ref(false)
 const showLaunchMenu = ref(false)
+const showGroupModal = ref(false)
+const showCopyModal = ref(false)
+const showDeleteModal = ref(false)
+const groupInput = ref('')
+const copyNameInput = ref('')
+const actionNotice = ref<string | null>(null)
 
 // Live Java Launch state
 interface LaunchProgressPayload {
@@ -323,6 +332,7 @@ async function handleCreateFromView(payload: {
   edition: 'java' | 'bedrock'
   gameVersion: string
   loader: string
+  loaderVersion: string | null
   memoryMb: number
   groupName: string
 }) {
@@ -350,6 +360,7 @@ async function handleAddOfflineFromView(username: string) {
 
 async function handleDeleteInstance(id: string) {
   statusMessage.value = null
+  showDeleteModal.value = false
   try {
     await invoke('delete_instance', { id })
     instances.value = instances.value.filter((i) => i.id !== id)
@@ -359,6 +370,99 @@ async function handleDeleteInstance(id: string) {
     playtimeStats.value = await invoke<PlaytimeStats>('get_playtime_stats')
   } catch (e) {
     statusMessage.value = String(e)
+  }
+}
+
+function handleInstanceUpdated(updated: InstanceRecord) {
+  instances.value = instances.value.map((i) => (i.id === updated.id ? updated : i))
+}
+
+function openChangeGroupModal() {
+  if (!selectedInstance.value) return
+  groupInput.value = selectedInstance.value.groupName ?? ''
+  showGroupModal.value = true
+}
+
+async function submitChangeGroup() {
+  if (!selectedInstance.value) return
+  statusMessage.value = null
+  try {
+    const updated = await invoke<InstanceRecord>('set_instance_group', {
+      id: selectedInstance.value.id,
+      groupName: groupInput.value,
+    })
+    handleInstanceUpdated(updated)
+    showGroupModal.value = false
+  } catch (e) {
+    statusMessage.value = String(e)
+  }
+}
+
+async function handleOpenFolder() {
+  if (!selectedInstance.value) return
+  statusMessage.value = null
+  try {
+    await invoke('open_instance_folder', { id: selectedInstance.value.id, subfolder: null })
+  } catch (e) {
+    statusMessage.value = String(e)
+  }
+}
+
+async function handleExportSelected() {
+  if (!selectedInstance.value) return
+  statusMessage.value = null
+  actionNotice.value = null
+  try {
+    const res = await invoke<{ path: string; fileName: string }>('export_instance', {
+      id: selectedInstance.value.id,
+    })
+    actionNotice.value = `Exported to ${res.path}`
+  } catch (e) {
+    statusMessage.value = String(e)
+  }
+}
+
+function openCopyModal() {
+  if (!selectedInstance.value) return
+  copyNameInput.value = `${selectedInstance.value.name} Copy`
+  showCopyModal.value = true
+}
+
+async function submitCopyInstance() {
+  if (!selectedInstance.value || !copyNameInput.value.trim()) return
+  statusMessage.value = null
+  try {
+    const copied = await invoke<InstanceRecord>('copy_instance', {
+      id: selectedInstance.value.id,
+      newName: copyNameInput.value.trim(),
+    })
+    instances.value.unshift(copied)
+    selectedId.value = copied.id
+    showCopyModal.value = false
+    playtimeStats.value = await invoke<PlaytimeStats>('get_playtime_stats')
+  } catch (e) {
+    statusMessage.value = String(e)
+  }
+}
+
+async function handleCreateShortcut() {
+  if (!selectedInstance.value) return
+  statusMessage.value = null
+  actionNotice.value = null
+  try {
+    const path = await invoke<string>('create_instance_shortcut', { id: selectedInstance.value.id })
+    actionNotice.value = `Shortcut created: ${path}`
+  } catch (e) {
+    statusMessage.value = String(e)
+  }
+}
+
+function handleCardDoubleClick(inst: InstanceRecord) {
+  selectedId.value = inst.id
+  if (savedSettings.value.editOnDoubleClick === 'true') {
+    activeNav.value = 'editInstance'
+  } else if (inst.edition === 'java' && !instanceStates.value[inst.id]) {
+    void handleLaunchSelected()
   }
 }
 
@@ -672,6 +776,13 @@ onBeforeUnmount(() => {
           <span>{{ statusMessage }}</span>
           <button type="button" class="text-rose-300 hover:text-white" @click="statusMessage = null">×</button>
         </div>
+        <div
+          v-if="actionNotice"
+          class="flex items-center justify-between gap-2 rounded-lg border border-[#10B981]/35 bg-[#10B981]/10 px-3 py-2 text-xs text-[#34D399]"
+        >
+          <span class="truncate">{{ actionNotice }}</span>
+          <button type="button" class="hover:text-white" @click="actionNotice = null">×</button>
+        </div>
 
         <!-- Instances View -->
         <template v-if="activeNav === 'instances'">
@@ -914,6 +1025,7 @@ onBeforeUnmount(() => {
                       : 'border border-[#24242E] bg-[#111116] hover:border-[#363646]'
                   "
                   @click="selectedId = inst.id"
+                  @dblclick="handleCardDoubleClick(inst)"
                 >
                   <div
                     class="flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-lg text-[12px] font-bold"
@@ -948,6 +1060,17 @@ onBeforeUnmount(() => {
             </div>
           </section>
         </template>
+
+        <!-- Edit Instance View (full height) -->
+        <EditInstanceView
+          v-else-if="activeNav === 'editInstance' && selectedInstance"
+          :is-tauri="isTauri"
+          :instance="selectedInstance"
+          :java-list="javaList"
+          @back="activeNav = 'instances'"
+          @updated="handleInstanceUpdated"
+          @open-live-log="showLogModal = true"
+        />
 
         <!-- Create / Download View (full height) -->
         <CreateInstanceView
@@ -1022,9 +1145,9 @@ onBeforeUnmount(() => {
         <div class="flex flex-col gap-[5px]">
           <button
             type="button"
-            disabled
-            :title="t('hero.comingInPartB')"
-            class="flex w-full cursor-not-allowed items-center gap-2.5 rounded-[8px] border border-[#1E1E28] bg-[#121218] px-[10px] py-[6px] text-left text-[12px] text-[#71717A]"
+            :disabled="!selectedInstance"
+            class="flex w-full items-center gap-2.5 rounded-[8px] border border-[#24242F] bg-[#16161D] px-[10px] py-[6px] text-left text-[12px] text-[#E4E4E7] transition hover:border-[#3A3A4E] hover:bg-[#1E1E28] disabled:cursor-not-allowed disabled:border-[#1E1E28] disabled:bg-[#121218] disabled:text-[#52525B]"
+            @click="activeNav = 'editInstance'"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />
@@ -1034,9 +1157,9 @@ onBeforeUnmount(() => {
 
           <button
             type="button"
-            disabled
-            :title="t('hero.comingInPartB')"
-            class="flex w-full cursor-not-allowed items-center gap-2.5 rounded-[8px] border border-[#1E1E28] bg-[#121218] px-[10px] py-[6px] text-left text-[12px] text-[#71717A]"
+            :disabled="!isTauri || !selectedInstance"
+            class="flex w-full items-center gap-2.5 rounded-[8px] border border-[#24242F] bg-[#16161D] px-[10px] py-[6px] text-left text-[12px] text-[#E4E4E7] transition hover:border-[#3A3A4E] hover:bg-[#1E1E28] disabled:cursor-not-allowed disabled:border-[#1E1E28] disabled:bg-[#121218] disabled:text-[#52525B]"
+            @click="openChangeGroupModal"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M12 2l9 10-9 10-9-10z" />
@@ -1046,9 +1169,9 @@ onBeforeUnmount(() => {
 
           <button
             type="button"
-            disabled
-            :title="t('hero.comingInPartB')"
-            class="flex w-full cursor-not-allowed items-center gap-2.5 rounded-[8px] border border-[#1E1E28] bg-[#121218] px-[10px] py-[6px] text-left text-[12px] text-[#71717A]"
+            :disabled="!isTauri || !selectedInstance"
+            class="flex w-full items-center gap-2.5 rounded-[8px] border border-[#24242F] bg-[#16161D] px-[10px] py-[6px] text-left text-[12px] text-[#E4E4E7] transition hover:border-[#3A3A4E] hover:bg-[#1E1E28] disabled:cursor-not-allowed disabled:border-[#1E1E28] disabled:bg-[#121218] disabled:text-[#52525B]"
+            @click="handleOpenFolder"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
@@ -1058,9 +1181,9 @@ onBeforeUnmount(() => {
 
           <button
             type="button"
-            disabled
-            :title="t('hero.comingInPartB')"
-            class="flex w-full cursor-not-allowed items-center gap-2.5 rounded-[8px] border border-[#1E1E28] bg-[#121218] px-[10px] py-[6px] text-left text-[12px] text-[#71717A]"
+            :disabled="!isTauri || !selectedInstance"
+            class="flex w-full items-center gap-2.5 rounded-[8px] border border-[#24242F] bg-[#16161D] px-[10px] py-[6px] text-left text-[12px] text-[#E4E4E7] transition hover:border-[#3A3A4E] hover:bg-[#1E1E28] disabled:cursor-not-allowed disabled:border-[#1E1E28] disabled:bg-[#121218] disabled:text-[#52525B]"
+            @click="handleExportSelected"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M12 3v12M7 8l5-5 5 5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
@@ -1070,9 +1193,9 @@ onBeforeUnmount(() => {
 
           <button
             type="button"
-            disabled
-            :title="t('hero.comingInPartB')"
-            class="flex w-full cursor-not-allowed items-center gap-2.5 rounded-[8px] border border-[#1E1E28] bg-[#121218] px-[10px] py-[6px] text-left text-[12px] text-[#71717A]"
+            :disabled="!isTauri || !selectedInstance"
+            class="flex w-full items-center gap-2.5 rounded-[8px] border border-[#24242F] bg-[#16161D] px-[10px] py-[6px] text-left text-[12px] text-[#E4E4E7] transition hover:border-[#3A3A4E] hover:bg-[#1E1E28] disabled:cursor-not-allowed disabled:border-[#1E1E28] disabled:bg-[#121218] disabled:text-[#52525B]"
+            @click="openCopyModal"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="9" y="9" width="11" height="11" rx="2" />
@@ -1090,7 +1213,7 @@ onBeforeUnmount(() => {
                 ? 'border-[#EF4444]/[0.28] bg-[#16161D] text-[#F87171] hover:border-[#EF4444]/50 hover:bg-[#EF4444]/[0.12]'
                 : 'cursor-not-allowed border-[#1E1E28] bg-[#121218] text-[#52525B]'
             "
-            @click="selectedInstance && handleDeleteInstance(selectedInstance.id)"
+            @click="selectedInstance && (showDeleteModal = true)"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M3 6h18M8 6V4h8v2M6 6l1 14a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-14" />
@@ -1100,9 +1223,9 @@ onBeforeUnmount(() => {
 
           <button
             type="button"
-            disabled
-            :title="t('hero.comingInPartB')"
-            class="flex w-full cursor-not-allowed items-center gap-2.5 rounded-[8px] border border-[#1E1E28] bg-[#121218] px-[10px] py-[6px] text-left text-[12px] text-[#71717A]"
+            :disabled="!isTauri || !selectedInstance"
+            class="flex w-full items-center gap-2.5 rounded-[8px] border border-[#24242F] bg-[#16161D] px-[10px] py-[6px] text-left text-[12px] text-[#E4E4E7] transition hover:border-[#3A3A4E] hover:bg-[#1E1E28] disabled:cursor-not-allowed disabled:border-[#1E1E28] disabled:bg-[#121218] disabled:text-[#52525B]"
+            @click="handleCreateShortcut"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3" />
@@ -1198,6 +1321,81 @@ onBeforeUnmount(() => {
         >
           {{ t('stats.close') }}
         </button>
+      </div>
+    </div>
+
+    <!-- Change Group Modal -->
+    <div
+      v-if="showGroupModal && selectedInstance"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      @click.self="showGroupModal = false"
+    >
+      <form class="w-full max-w-sm rounded-[16px] border border-[#262634] bg-[#14141A] p-5" @submit.prevent="submitChangeGroup">
+        <h3 class="mb-3 text-base font-semibold text-[#FAFAFA]">Change Group</h3>
+        <input
+          v-model="groupInput"
+          placeholder="Group name (empty for Ungrouped)"
+          class="w-full rounded-[8px] border border-[#262632] bg-[#0B0B0F] px-3 py-2 text-sm text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
+        />
+        <div class="mt-4 flex justify-end gap-2">
+          <button type="button" class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 text-xs text-[#FAFAFA]" @click="showGroupModal = false">
+            Cancel
+          </button>
+          <button type="submit" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-xs font-bold text-[#022C22]">
+            Save
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Copy Instance Modal -->
+    <div
+      v-if="showCopyModal && selectedInstance"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      @click.self="showCopyModal = false"
+    >
+      <form class="w-full max-w-sm rounded-[16px] border border-[#262634] bg-[#14141A] p-5" @submit.prevent="submitCopyInstance">
+        <h3 class="mb-3 text-base font-semibold text-[#FAFAFA]">Copy Instance</h3>
+        <input
+          v-model="copyNameInput"
+          required
+          placeholder="New instance name"
+          class="w-full rounded-[8px] border border-[#262632] bg-[#0B0B0F] px-3 py-2 text-sm text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
+        />
+        <div class="mt-4 flex justify-end gap-2">
+          <button type="button" class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 text-xs text-[#FAFAFA]" @click="showCopyModal = false">
+            Cancel
+          </button>
+          <button type="submit" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-xs font-bold text-[#022C22]">
+            Copy
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Delete Confirmation Modal -->
+    <div
+      v-if="showDeleteModal && selectedInstance"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      @click.self="showDeleteModal = false"
+    >
+      <div class="w-full max-w-sm rounded-[16px] border border-[#262634] bg-[#14141A] p-5 text-xs">
+        <h3 class="text-base font-semibold text-[#FAFAFA]">Delete Instance?</h3>
+        <p class="mt-2 text-[#A1A1AA]">
+          This permanently removes <span class="font-semibold text-[#FAFAFA]">{{ selectedInstance.name }}</span> and its folder from disk.
+        </p>
+        <div class="mt-4 flex justify-end gap-2">
+          <button type="button" class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 text-[#FAFAFA]" @click="showDeleteModal = false">
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="rounded-[8px] bg-rose-500 px-4 py-1.5 font-bold text-white hover:bg-rose-600"
+            @click="handleDeleteInstance(selectedInstance.id)"
+          >
+            Delete
+          </button>
+        </div>
       </div>
     </div>
 

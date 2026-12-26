@@ -5,8 +5,10 @@ use prismfork_core::{
     auth_msa::{self, DevicePollResult},
     coop,
     db::{self, AccountRecord, InstanceRecord, JavaInstallRecord, PlaytimeStats},
+    instance_ops::{self, ContentItem},
     java::{self, DiscoveredJava},
     launch::{self, QuickPlayTarget},
+    loaders::{self, LoaderVersionEntry},
     logs,
     mc_runtime::{self, LaunchAuthContext},
     meta::{self, MojangVersionSummary},
@@ -44,11 +46,33 @@ struct PendingMsaLogin {
 
 struct AppState {
     pool: SqlitePool,
+    data_dir: PathBuf,
     instances_root: PathBuf,
     meta_root: PathBuf,
     java_root: PathBuf,
     pending_msa: Mutex<Option<PendingMsaLogin>>,
     running_games: Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateInstancePayload {
+    id: String,
+    name: String,
+    game_version: String,
+    loader: String,
+    loader_version: Option<String>,
+    java_path: Option<String>,
+    memory_mb: i64,
+    group_name: String,
+    notes: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportResult {
+    path: String,
+    file_name: String,
 }
 
 #[derive(Deserialize)]
@@ -139,6 +163,7 @@ struct CreateInstancePayload {
     edition: String,
     game_version: String,
     loader: String,
+    loader_version: Option<String>,
     memory_mb: i64,
     group_name: Option<String>,
 }
@@ -162,11 +187,218 @@ async fn create_instance(
             edition: &payload.edition,
             game_version: &payload.game_version,
             loader: &payload.loader,
+            loader_version: payload.loader_version.as_deref(),
             memory_mb: payload.memory_mb,
             group_name: payload.group_name.as_deref().unwrap_or(""),
         },
     )
     .await
+}
+
+async fn require_instance_dir(state: &State<'_, AppState>, id: &str) -> Result<(InstanceRecord, PathBuf), String> {
+    let inst = db::get_instance(&state.pool, id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("Instance not found.")?;
+    let dir = match inst.instance_dir {
+        Some(ref d) => PathBuf::from(d),
+        None => db::ensure_instance_dir(&state.instances_root, &inst.id, &inst.name).await?,
+    };
+    Ok((inst, dir))
+}
+
+#[tauri::command]
+async fn fetch_loader_versions(
+    loader: String,
+    mc_version: String,
+) -> Result<Vec<LoaderVersionEntry>, String> {
+    loaders::fetch_loader_versions(&loader, &mc_version)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn update_instance(
+    state: State<'_, AppState>,
+    payload: UpdateInstancePayload,
+) -> Result<InstanceRecord, String> {
+    db::update_instance(
+        &state.pool,
+        db::InstanceUpdateParams {
+            id: &payload.id,
+            name: &payload.name,
+            game_version: &payload.game_version,
+            loader: &payload.loader,
+            loader_version: payload.loader_version.as_deref(),
+            java_path: payload.java_path.as_deref(),
+            memory_mb: payload.memory_mb,
+            group_name: &payload.group_name,
+            notes: &payload.notes,
+        },
+    )
+    .await?
+    .ok_or_else(|| "Instance not found.".to_string())
+}
+
+#[tauri::command]
+async fn set_instance_group(
+    state: State<'_, AppState>,
+    id: String,
+    group_name: String,
+) -> Result<InstanceRecord, String> {
+    db::set_instance_group(&state.pool, &id, &group_name)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Instance not found.".to_string())
+}
+
+#[tauri::command]
+async fn copy_instance(
+    state: State<'_, AppState>,
+    id: String,
+    new_name: String,
+) -> Result<InstanceRecord, String> {
+    if new_name.trim().is_empty() {
+        return Err("New instance name cannot be empty.".to_string());
+    }
+    let (src, src_dir) = require_instance_dir(&state, &id).await?;
+    let new_id = format!("{:x}", now_unix_secs()) + "-" + &src.id.chars().take(8).collect::<String>();
+    let dst_dir = instance_ops::copy_instance_dir(&src_dir, &state.instances_root, &new_id, &new_name).await?;
+    db::insert_copied_instance(&state.pool, &src, &new_id, &new_name, &dst_dir)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn export_instance(state: State<'_, AppState>, id: String) -> Result<ExportResult, String> {
+    let (inst, dir) = require_instance_dir(&state, &id).await?;
+    let slug = db::safe_instance_slug(&inst.name);
+    let file_name = format!("{slug}.zip");
+    let out_path = state.data_dir.join("exports").join(&file_name);
+    let out_clone = out_path.clone();
+    tokio::task::spawn_blocking(move || instance_ops::export_instance_zip(&dir, &out_clone))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(ExportResult {
+        path: out_path.to_string_lossy().to_string(),
+        file_name,
+    })
+}
+
+#[tauri::command]
+async fn open_instance_folder(
+    state: State<'_, AppState>,
+    id: String,
+    subfolder: Option<String>,
+) -> Result<(), String> {
+    let (_inst, dir) = require_instance_dir(&state, &id).await?;
+    let target = match subfolder.as_deref() {
+        Some(sub) if matches!(sub, "mods" | "saves" | "screenshots" | "logs" | "resourcepacks" | "shaderpacks" | "datapacks") => {
+            let p = dir.join(sub);
+            let _ = std::fs::create_dir_all(&p);
+            p
+        }
+        Some(other) => return Err(format!("Unsupported subfolder: {other}")),
+        None => dir,
+    };
+    instance_ops::open_folder_native(&target)
+}
+
+#[tauri::command]
+async fn create_instance_shortcut(state: State<'_, AppState>, id: String) -> Result<String, String> {
+    let (inst, _dir) = require_instance_dir(&state, &id).await?;
+    let desktop = dirs::desktop_dir().ok_or("Could not locate Desktop directory.")?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let path = instance_ops::create_desktop_shortcut(&desktop, &inst.id, &inst.name, &exe)?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn list_instance_content(
+    state: State<'_, AppState>,
+    id: String,
+    category: String,
+) -> Result<Vec<ContentItem>, String> {
+    let (_inst, dir) = require_instance_dir(&state, &id).await?;
+    tokio::task::spawn_blocking(move || instance_ops::list_content_items(&dir, &category))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn toggle_instance_content(
+    state: State<'_, AppState>,
+    id: String,
+    category: String,
+    file_name: String,
+) -> Result<String, String> {
+    let (_inst, dir) = require_instance_dir(&state, &id).await?;
+    tokio::task::spawn_blocking(move || instance_ops::toggle_content_item(&dir, &category, &file_name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn delete_instance_content(
+    state: State<'_, AppState>,
+    id: String,
+    category: String,
+    file_name: String,
+) -> Result<(), String> {
+    let (_inst, dir) = require_instance_dir(&state, &id).await?;
+    tokio::task::spawn_blocking(move || instance_ops::delete_content_item(&dir, &category, &file_name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn read_instance_log(state: State<'_, AppState>, id: String) -> Result<String, String> {
+    let (_inst, dir) = require_instance_dir(&state, &id).await?;
+    let log_path = dir.join("logs").join("latest.log");
+    tokio::task::spawn_blocking(move || instance_ops::read_log_tail(&log_path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn bisect_instance_status(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<ModBisectState>, String> {
+    let (_inst, dir) = require_instance_dir(&state, &id).await?;
+    instance_ops::bisect_status(&dir)
+}
+
+#[tauri::command]
+async fn bisect_instance_start(
+    state: State<'_, AppState>,
+    id: String,
+    pinned: Vec<String>,
+) -> Result<ModBisectState, String> {
+    let (_inst, dir) = require_instance_dir(&state, &id).await?;
+    tokio::task::spawn_blocking(move || instance_ops::bisect_start(&dir, pinned))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn bisect_instance_step(
+    state: State<'_, AppState>,
+    id: String,
+    crashed: bool,
+) -> Result<ModBisectState, String> {
+    let (_inst, dir) = require_instance_dir(&state, &id).await?;
+    tokio::task::spawn_blocking(move || instance_ops::bisect_step(&dir, crashed))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn bisect_instance_restore(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let (_inst, dir) = require_instance_dir(&state, &id).await?;
+    tokio::task::spawn_blocking(move || instance_ops::bisect_restore(&dir))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -655,13 +887,13 @@ async fn launch_instance(
         }
         let _ = db::persist_java_installs(&pool, &java_installs).await;
 
-        if inst.loader != "vanilla" {
+        if !matches!(inst.loader.as_str(), "vanilla" | "fabric" | "quilt") {
             let _ = app.emit(
                 "launch-log",
                 LaunchLogEvent {
                     instance_id: instance_id.clone(),
                     line: format!(
-                        "[PrismFork] Note: mod loader '{}' installer arrives in Slice B3; launching base Minecraft {}.",
+                        "[PrismFork] Note: mod loader '{}' installer arrives in a follow-up slice; launching base Minecraft {}.",
                         inst.loader, inst.game_version
                     ),
                 },
@@ -674,6 +906,8 @@ async fn launch_instance(
             &meta_root,
             &instance_dir,
             &inst.game_version,
+            &inst.loader,
+            inst.loader_version.as_deref(),
             inst.memory_mb,
             &java_installs,
             inst.java_path.as_deref(),
@@ -935,6 +1169,7 @@ fn main() {
     tauri::Builder::default()
         .manage(AppState {
             pool,
+            data_dir,
             instances_root,
             meta_root,
             java_root,
@@ -945,7 +1180,22 @@ fn main() {
             get_launcher_info,
             list_instances,
             create_instance,
+            update_instance,
+            set_instance_group,
+            copy_instance,
+            export_instance,
+            open_instance_folder,
+            create_instance_shortcut,
             delete_instance,
+            fetch_loader_versions,
+            list_instance_content,
+            toggle_instance_content,
+            delete_instance_content,
+            read_instance_log,
+            bisect_instance_status,
+            bisect_instance_start,
+            bisect_instance_step,
+            bisect_instance_restore,
             launch_instance,
             kill_instance,
             list_running_instances,
