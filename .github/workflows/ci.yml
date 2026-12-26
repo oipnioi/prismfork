@@ -15,13 +15,19 @@ jobs:
         include:
           - label: Windows-MSVC
             os: windows-latest
-            tauri_args: --no-bundle
+            artifact_name: PrismFork-RS-Windows-x64
+            tauri_args: --bundles nsis,msi
+            bundle_path: target/release/bundle/**
           - label: Linux x86_64
             os: ubuntu-22.04
-            tauri_args: --no-bundle
+            artifact_name: PrismFork-RS-Linux-x86_64
+            tauri_args: --bundles appimage,deb
+            bundle_path: target/release/bundle/**
           - label: macOS Universal (12+)
             os: macos-latest
-            tauri_args: --target universal-apple-darwin --no-bundle
+            artifact_name: PrismFork-RS-macOS-Universal
+            tauri_args: --target universal-apple-darwin --bundles dmg,app
+            bundle_path: target/universal-apple-darwin/release/bundle/**
 
     steps:
       - uses: actions/checkout@v4
@@ -34,6 +40,7 @@ jobs:
             libwebkit2gtk-4.1-dev \
             libappindicator3-dev \
             librsvg2-dev \
+            libfuse2 \
             patchelf
 
       - uses: actions/setup-node@v4
@@ -44,6 +51,10 @@ jobs:
         with:
           components: clippy
           targets: ${{ runner.os == 'macOS' && 'x86_64-apple-darwin,aarch64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
 
       - name: Install frontend dependencies
         working-directory: apps/desktop
@@ -59,6 +70,15 @@ jobs:
       - name: Cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Tauri build check
+      - name: Tauri build & bundle
         working-directory: apps/desktop
+        env:
+          NO_STRIP: "true"
         run: npx @tauri-apps/cli@2 build ${{ matrix.tauri_args }}
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.bundle_path }}
+          if-no-files-found: error
