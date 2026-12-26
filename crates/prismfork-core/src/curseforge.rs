@@ -33,6 +33,24 @@ pub struct CurseForgeModHit {
     pub name: String,
     pub summary: String,
     pub download_count: u64,
+    #[serde(default)]
+    pub logo_url: Option<String>,
+    #[serde(default)]
+    pub homepage_url: Option<String>,
+    #[serde(default)]
+    pub author: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CurseForgeFileEntry {
+    pub id: u64,
+    pub display_name: String,
+    pub file_name: String,
+    pub release_type: u8,
+    pub download_url: Option<String>,
+    pub sha1: Option<String>,
+    pub game_versions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -89,12 +107,34 @@ pub fn parse_search_response(bytes: &[u8]) -> Result<Vec<CurseForgeModHit>, Curs
             .and_then(Value::as_f64)
             .map(|n| n.max(0.0) as u64)
             .unwrap_or(0);
+        let logo_url = item
+            .get("logo")
+            .and_then(|l| l.get("thumbnailUrl").or_else(|| l.get("url")))
+            .and_then(Value::as_str)
+            .filter(|u| u.starts_with("https://"))
+            .map(ToString::to_string);
+        let homepage_url = item
+            .get("links")
+            .and_then(|l| l.get("websiteUrl"))
+            .and_then(Value::as_str)
+            .filter(|u| u.starts_with("https://"))
+            .map(ToString::to_string);
+        let author = item
+            .get("authors")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(|x| x.get("name"))
+            .and_then(Value::as_str)
+            .map(ToString::to_string);
         out.push(CurseForgeModHit {
             id,
             slug,
             name,
             summary,
             download_count,
+            logo_url,
+            homepage_url,
+            author,
         });
     }
     Ok(out)
@@ -137,6 +177,152 @@ pub async fn search_mods(
         .await
         .map_err(|e| CurseForgeError::Http(e.to_string()))?;
     parse_search_response(&bytes)
+}
+
+pub async fn list_mod_files(
+    api_key: &str,
+    mod_id: u64,
+    game_version: Option<&str>,
+) -> Result<Vec<CurseForgeFileEntry>, CurseForgeError> {
+    let client = http_client().map_err(|e| CurseForgeError::Http(e.to_string()))?;
+    let mut req = client
+        .get(format!("{CURSEFORGE_API_BASE}/mods/{mod_id}/files"))
+        .header("x-api-key", api_key)
+        .header("Accept", "application/json")
+        .query(&[("pageSize", "25")]);
+    if let Some(gv) = game_version.map(str::trim).filter(|s| !s.is_empty()) {
+        req = req.query(&[("gameVersion", gv)]);
+    }
+    let bytes = req
+        .send()
+        .await
+        .map_err(|e| CurseForgeError::Http(e.to_string()))?
+        .error_for_status()
+        .map_err(|e| CurseForgeError::Http(e.to_string()))?
+        .bytes()
+        .await
+        .map_err(|e| CurseForgeError::Http(e.to_string()))?;
+    let doc: Value = serde_json::from_slice(&bytes).map_err(|e| CurseForgeError::Parse(e.to_string()))?;
+    let Some(data) = doc.get("data").and_then(Value::as_array) else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::with_capacity(data.len());
+    for item in data {
+        let Some(id) = item.get("id").and_then(Value::as_u64) else {
+            continue;
+        };
+        let file_name = item.get("fileName").and_then(Value::as_str).unwrap_or("").to_string();
+        if file_name.is_empty() {
+            continue;
+        }
+        let display_name = item
+            .get("displayName")
+            .and_then(Value::as_str)
+            .unwrap_or(&file_name)
+            .to_string();
+        let release_type = item.get("releaseType").and_then(Value::as_u64).unwrap_or(1) as u8;
+        let download_url = item
+            .get("downloadUrl")
+            .and_then(Value::as_str)
+            .filter(|u| u.starts_with("https://"))
+            .map(ToString::to_string);
+        let sha1 = item
+            .get("hashes")
+            .and_then(Value::as_array)
+            .and_then(|arr| {
+                arr.iter().find_map(|h| {
+                    if h.get("algo").and_then(Value::as_u64) == Some(1) {
+                        h.get("value").and_then(Value::as_str).map(ToString::to_string)
+                    } else {
+                        None
+                    }
+                })
+            });
+        let game_versions = item
+            .get("gameVersions")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(ToString::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.push(CurseForgeFileEntry {
+            id,
+            display_name,
+            file_name,
+            release_type,
+            download_url,
+            sha1,
+            game_versions,
+        });
+    }
+    Ok(out)
+}
+
+pub async fn install_mod_file_into_instance(
+    api_key: &str,
+    mod_id: u64,
+    file_id: u64,
+    instance_dir: &Path,
+    category: &str,
+) -> Result<String, CurseForgeError> {
+    if !matches!(category, "mods" | "resourcepacks" | "shaderpacks" | "datapacks") {
+        return Err(CurseForgeError::Parse(format!("Unsupported category: {category}")));
+    }
+    let client = http_client().map_err(|e| CurseForgeError::Http(e.to_string()))?;
+    let bytes = client
+        .get(format!("{CURSEFORGE_API_BASE}/mods/{mod_id}/files/{file_id}"))
+        .header("x-api-key", api_key)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| CurseForgeError::Http(e.to_string()))?
+        .error_for_status()
+        .map_err(|e| CurseForgeError::Http(e.to_string()))?
+        .bytes()
+        .await
+        .map_err(|e| CurseForgeError::Http(e.to_string()))?;
+    let doc: Value = serde_json::from_slice(&bytes).map_err(|e| CurseForgeError::Parse(e.to_string()))?;
+    let data = doc.get("data").ok_or_else(|| CurseForgeError::Parse("Missing file data".to_string()))?;
+    let file_name = data
+        .get("fileName")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CurseForgeError::Parse("Missing fileName".to_string()))?;
+    if !crate::instance_ops::is_safe_single_segment_name(file_name) {
+        return Err(CurseForgeError::Parse(format!("Unsafe fileName: {file_name}")));
+    }
+    let url = data
+        .get("downloadUrl")
+        .and_then(Value::as_str)
+        .filter(|u| u.starts_with("https://"))
+        .ok_or_else(|| CurseForgeError::Parse("Author disabled third-party downloads for this file on CurseForge.".to_string()))?;
+    let sha1 = data.get("hashes").and_then(Value::as_array).and_then(|arr| {
+        arr.iter().find_map(|h| {
+            if h.get("algo").and_then(Value::as_u64) == Some(1) {
+                h.get("value").and_then(Value::as_str)
+            } else {
+                None
+            }
+        })
+    });
+    let target_dir = instance_dir.join(category);
+    tokio::fs::create_dir_all(&target_dir)
+        .await
+        .map_err(|e| CurseForgeError::Http(e.to_string()))?;
+    let dest = target_dir.join(file_name);
+    crate::mc_runtime::download_file_verified(&client, url, &dest, sha1)
+        .await
+        .map_err(|e| CurseForgeError::Http(e.to_string()))?;
+    crate::instance_ops::record_mod_origin(
+        instance_dir,
+        file_name,
+        "CurseForge",
+        Some(&mod_id.to_string()),
+        None,
+    );
+    Ok(file_name.to_string())
 }
 
 /// Computes fingerprints for `.jar` files in `mods_dir` and queries CurseForge.

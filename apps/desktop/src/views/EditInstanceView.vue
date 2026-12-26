@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { INSTANCE_ICON_KEYS, resolveInstanceIcon } from '../icons'
+import DownloadModsDialog from '../components/DownloadModsDialog.vue'
 
 export interface InstanceRecord {
   id: string
@@ -38,6 +39,8 @@ interface ContentItem {
   version?: string | null
   provider?: string | null
   iconDataUrl?: string | null
+  homepage?: string | null
+  locked?: boolean
 }
 
 interface LoaderVersionEntry {
@@ -65,15 +68,6 @@ interface ModUpdateCandidate {
 interface InstanceServerEntry {
   name: string
   ip: string
-}
-
-interface ModrinthHit {
-  project_id: string
-  title: string
-  description: string
-  downloads: number
-  icon_url?: string | null
-  author?: string | null
 }
 
 interface ModrinthVer {
@@ -230,16 +224,46 @@ const isToggleableTab = computed(() =>
   ['mods', 'resourcepacks', 'shaderpacks', 'datapacks'].includes(activeTab.value),
 )
 
+const sortCol = ref<'name' | 'version' | 'modified' | 'source'>('name')
+const sortAsc = ref(true)
+
+function toggleSort(col: 'name' | 'version' | 'modified' | 'source') {
+  if (sortCol.value === col) {
+    sortAsc.value = !sortAsc.value
+  } else {
+    sortCol.value = col
+    sortAsc.value = col === 'name' || col === 'version' || col === 'source'
+  }
+}
+
 const filteredItems = computed(() => {
   const q = contentSearch.value.trim().toLowerCase()
-  if (!q) return contentItems.value
-  return contentItems.value.filter(
-    (i) =>
-      (i.title ?? '').toLowerCase().includes(q) ||
-      i.displayName.toLowerCase().includes(q) ||
-      (i.version ?? '').toLowerCase().includes(q),
-  )
+  const base = !q
+    ? contentItems.value
+    : contentItems.value.filter(
+        (i) =>
+          (i.title ?? '').toLowerCase().includes(q) ||
+          i.displayName.toLowerCase().includes(q) ||
+          (i.version ?? '').toLowerCase().includes(q),
+      )
+  const dir = sortAsc.value ? 1 : -1
+  return [...base].sort((a, b) => {
+    if (sortCol.value === 'modified') {
+      return ((a.modifiedSecs ?? 0) - (b.modifiedSecs ?? 0)) * dir
+    }
+    if (sortCol.value === 'version') {
+      return (a.version ?? '').localeCompare(b.version ?? '') * dir
+    }
+    if (sortCol.value === 'source') {
+      return (a.provider ?? 'Local').localeCompare(b.provider ?? 'Local') * dir
+    }
+    return (a.title ?? a.displayName).localeCompare(b.title ?? b.displayName) * dir
+  })
 })
+
+const installedNamesForDialog = computed(() =>
+  contentItems.value.flatMap((i) => (i.title ? [i.displayName, i.title] : [i.displayName])),
+)
 
 const selectedItem = computed(
   () => contentItems.value.find((i) => i.fileName === selectedFileName.value) ?? null,
@@ -575,100 +599,123 @@ async function loadLogTail() {
   }
 }
 
-// Modrinth inline installer & CurseForge fingerprint identifier
-const showModrinthDrawer = ref(false)
-const mrQuery = ref('')
-const mrSort = ref<'downloads' | 'relevance' | 'follows' | 'newest' | 'updated'>('downloads')
-const mrResults = ref<ModrinthHit[]>([])
-const mrSelected = ref<ModrinthHit | null>(null)
-const mrVersions = ref<ModrinthVer[]>([])
-const mrInstallDeps = ref(true)
-const mrBusy = ref(false)
+// Download dialog, Change Version, Lock Updates, View Homepage & CF Fingerprint
+const showDownloadDialog = ref(false)
+const showChangeVersionModal = ref(false)
+const cvTargetItem = ref<ContentItem | null>(null)
+const cvCurrentVerId = ref('')
+const cvVersions = ref<ModrinthVer[]>([])
+const cvSelectedVerId = ref('')
+const cvLoading = ref(false)
+const cvApplying = ref(false)
 const cfMatches = ref<CfMatch[]>([])
-let mrDebounce: number | null = null
 
-onBeforeUnmount(() => {
-  if (mrDebounce !== null) window.clearTimeout(mrDebounce)
+const activeDownloadCategory = computed<'mods' | 'resourcepacks' | 'shaderpacks' | 'datapacks'>(() => {
+  if (activeTab.value === 'resourcepacks') return 'resourcepacks'
+  if (activeTab.value === 'shaderpacks') return 'shaderpacks'
+  if (activeTab.value === 'datapacks') return 'datapacks'
+  return 'mods'
 })
 
-function mrProjectTypeForTab(tab: TabId): string {
-  if (tab === 'resourcepacks') return 'resourcepack'
-  if (tab === 'shaderpacks') return 'shader'
-  if (tab === 'datapacks') return 'datapack'
-  return 'mod'
+async function handleDownloadDialogInstalled(summary: string) {
+  noticeMsg.value = summary
+  await loadContent(activeTab.value)
 }
 
-watch(showModrinthDrawer, (open) => {
-  if (open && props.isTauri && mrResults.value.length === 0) {
-    void runMrSearch()
-  }
-})
-
-watch([mrQuery, mrSort], () => {
-  if (!showModrinthDrawer.value || !props.isTauri) return
-  if (mrDebounce !== null) window.clearTimeout(mrDebounce)
-  mrDebounce = window.setTimeout(() => {
-    void runMrSearch()
-  }, 350)
-})
-
-async function runMrSearch() {
-  if (!props.isTauri) return
-  mrBusy.value = true
-  mrSelected.value = null
-  mrVersions.value = []
+async function toggleLockSelected() {
+  const item = selectedItem.value
+  if (!props.isTauri || !item || activeTab.value !== 'mods') return
   errorMsg.value = null
   try {
-    mrResults.value = await invoke<ModrinthHit[]>('search_modrinth', {
-      query: mrQuery.value.trim(),
-      projectType: mrProjectTypeForTab(activeTab.value),
+    const nextLocked = await invoke<boolean>('set_instance_mod_lock', {
+      id: props.instance.id,
+      fileName: item.fileName,
+      locked: !item.locked,
+    })
+    noticeMsg.value = nextLocked
+      ? `Locked updates for ${item.title || item.displayName}.`
+      : `Unlocked updates for ${item.title || item.displayName}.`
+    await loadContent('mods')
+  } catch (e) {
+    errorMsg.value = String(e)
+  }
+}
+
+async function openChangeVersionModal() {
+  const item = selectedItem.value
+  if (!props.isTauri || !item || !isToggleableTab.value) return
+  cvTargetItem.value = item
+  cvVersions.value = []
+  cvCurrentVerId.value = ''
+  cvSelectedVerId.value = ''
+  showChangeVersionModal.value = true
+  cvLoading.value = true
+  errorMsg.value = null
+  try {
+    const current = await invoke<{ id: string; project_id: string } | null>('lookup_modrinth_version_for_file', {
+      id: props.instance.id,
+      category: activeTab.value,
+      fileName: item.fileName,
+    })
+    if (!current) {
+      errorMsg.value = 'This file was not matched on Modrinth by SHA-1.'
+      return
+    }
+    cvCurrentVerId.value = current.id
+    const vers = await invoke<ModrinthVer[]>('list_modrinth_versions', {
+      projectId: current.project_id,
       loader: activeTab.value === 'mods' ? props.instance.loader : null,
       gameVersion: props.instance.gameVersion,
-      index: mrSort.value,
-      limit: 18,
     })
+    cvVersions.value = vers
+    cvSelectedVerId.value = vers.find((v) => v.id !== current.id)?.id ?? vers[0]?.id ?? ''
   } catch (e) {
     errorMsg.value = String(e)
   } finally {
-    mrBusy.value = false
+    cvLoading.value = false
   }
 }
 
-async function pickMrProject(hit: ModrinthHit) {
-  mrSelected.value = hit
-  mrVersions.value = []
+async function applyChangedVersion() {
+  if (!props.isTauri || !cvTargetItem.value || !cvSelectedVerId.value) return
+  cvApplying.value = true
   errorMsg.value = null
   try {
-    mrVersions.value = await invoke<ModrinthVer[]>('list_modrinth_versions', {
-      projectId: hit.project_id,
-      loader: activeTab.value === 'mods' ? props.instance.loader : null,
-      gameVersion: props.instance.gameVersion,
+    await invoke('apply_instance_mod_updates', {
+      id: props.instance.id,
+      updates: [{ oldFileName: cvTargetItem.value.fileName, versionId: cvSelectedVerId.value }],
     })
+    showChangeVersionModal.value = false
+    noticeMsg.value = `Changed version for ${cvTargetItem.value.title || cvTargetItem.value.displayName}. Snapshot saved for rollback.`
+    await Promise.all([loadContent(activeTab.value), refreshRollbackFlag()])
   } catch (e) {
     errorMsg.value = String(e)
+  } finally {
+    cvApplying.value = false
   }
 }
 
-async function installMrVersion(versionId: string) {
-  if (!props.isTauri) return
-  mrBusy.value = true
+async function viewSelectedHomepage() {
+  const item = selectedItem.value
+  if (!props.isTauri || !item) return
   errorMsg.value = null
-  noticeMsg.value = null
   try {
-    const files = await invoke<string[]>('install_modrinth_content', {
-      payload: {
-        instanceId: props.instance.id,
+    let url = item.homepage ?? null
+    if (!url && isToggleableTab.value) {
+      const current = await invoke<{ project_id: string } | null>('lookup_modrinth_version_for_file', {
+        id: props.instance.id,
         category: activeTab.value,
-        versionId,
-        installDeps: activeTab.value === 'mods' && mrInstallDeps.value,
-      },
-    })
-    noticeMsg.value = `Installed ${files.join(', ')}.`
-    await loadContent(activeTab.value)
+        fileName: item.fileName,
+      })
+      if (current) url = `https://modrinth.com/project/${current.project_id}`
+    }
+    if (!url) {
+      errorMsg.value = 'No homepage URL found for this item.'
+      return
+    }
+    await invoke('open_external_url', { url })
   } catch (e) {
     errorMsg.value = String(e)
-  } finally {
-    mrBusy.value = false
   }
 }
 
@@ -698,8 +745,7 @@ watch(
   activeTab,
   (tab) => {
     contentSearch.value = ''
-    showModrinthDrawer.value = false
-    mrResults.value = []
+    showDownloadDialog.value = false
     cfMatches.value = []
     selectedFileName.value = null
     confirmDeleteFile.value = null
@@ -840,92 +886,14 @@ function formatModified(secs: number | null): string {
       </aside>
 
       <!-- Center Content Area -->
-      <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden">
         <!-- Content Tabs (Mods, Packs, Worlds, Screenshots) -->
         <template v-if="isContentTab">
-          <div class="flex min-h-0 flex-1 gap-3">
+          <div class="flex min-h-0 flex-1 gap-3 overflow-hidden">
             <!-- Table + Bottom Search -->
-            <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+            <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden">
               <div class="shrink-0 text-[14px] font-bold text-[#FAFAFA]">
                 {{ contentHeading }}
-              </div>
-
-              <!-- Modrinth Inline Install Drawer -->
-              <div
-                v-if="showModrinthDrawer && isToggleableTab"
-                class="shrink-0 space-y-2 rounded-[10px] border border-[#10B981]/30 bg-[#0F1714] p-2.5 text-[11px]"
-              >
-                <form class="flex flex-wrap items-center gap-2" @submit.prevent="runMrSearch">
-                  <input
-                    v-model="mrQuery"
-                    :placeholder="`Search Modrinth ${mrProjectTypeForTab(activeTab)}s for MC ${instance.gameVersion}...`"
-                    class="min-w-[180px] flex-1 rounded-[7px] border border-[#262632] bg-[#0B0B0F] px-2.5 py-1 text-[#FAFAFA] focus:border-[#10B981] focus:outline-none"
-                  />
-                  <select
-                    v-model="mrSort"
-                    class="rounded-[7px] border border-[#262632] bg-[#0B0B0F] px-2 py-1 text-[#FAFAFA] focus:border-[#10B981] focus:outline-none"
-                  >
-                    <option value="downloads">Downloads</option>
-                    <option value="relevance">Relevance</option>
-                    <option value="follows">Follows</option>
-                    <option value="updated">Updated</option>
-                    <option value="newest">Newest</option>
-                  </select>
-                  <label v-if="activeTab === 'mods'" class="flex items-center gap-1.5 text-[#D4D4D8]">
-                    <input v-model="mrInstallDeps" type="checkbox" />
-                    Deps
-                  </label>
-                  <button
-                    type="submit"
-                    :disabled="mrBusy"
-                    class="rounded-[7px] bg-[#10B981] px-3 py-1 font-bold text-[#022C22] disabled:opacity-40"
-                  >
-                    {{ mrBusy ? '...' : 'Search' }}
-                  </button>
-                  <button
-                    type="button"
-                    class="px-1 text-[#A1A1AA] hover:text-white"
-                    @click="showModrinthDrawer = false"
-                  >
-                    ×
-                  </button>
-                </form>
-                <div v-if="mrResults.length > 0" class="flex max-h-40 gap-2 overflow-hidden">
-                  <div class="flex-1 space-y-1 overflow-y-auto pr-1">
-                    <button
-                      v-for="hit in mrResults"
-                      :key="hit.project_id"
-                      type="button"
-                      class="flex w-full items-center gap-2 rounded border px-2 py-1 text-left"
-                      :class="mrSelected?.project_id === hit.project_id ? 'border-[#10B981] bg-[#121B18]' : 'border-[#24242F] bg-[#16161D]'"
-                      @click="pickMrProject(hit)"
-                    >
-                      <img
-                        v-if="hit.icon_url && hit.icon_url.startsWith('https://cdn.modrinth.com/')"
-                        :src="hit.icon_url"
-                        alt=""
-                        class="h-5 w-5 shrink-0 rounded object-cover"
-                      />
-                      <span class="min-w-0 flex-1 truncate font-semibold text-[#34D399]">{{ hit.title }}</span>
-                      <span class="shrink-0 text-[#71717A]">{{ hit.downloads.toLocaleString() }} dl</span>
-                    </button>
-                  </div>
-                  <div v-if="mrSelected" class="w-48 shrink-0 space-y-1 overflow-y-auto rounded border border-[#24242F] bg-[#0B0B0F] p-1.5">
-                    <div class="truncate font-semibold text-[#FAFAFA]">{{ mrSelected.title }}</div>
-                    <div v-if="mrVersions.length === 0" class="text-[#71717A]">No matching version.</div>
-                    <button
-                      v-for="v in mrVersions.slice(0, 8)"
-                      :key="v.id"
-                      type="button"
-                      :disabled="mrBusy"
-                      class="flex w-full items-center justify-between rounded bg-[#181822] px-2 py-1 text-[#FAFAFA] hover:bg-[#10B981] hover:text-[#022C22]"
-                      @click="installMrVersion(v.id)"
-                    >
-                      <span class="truncate font-mono">{{ v.version_number }}</span>
-                      <span>Install</span>
-                    </button>
-                  </div>
-                </div>
               </div>
 
               <!-- Modrinth Updates Banner -->
@@ -1015,11 +983,19 @@ function formatModified(secs: number | null): string {
                     <tr class="border-b border-[#24242E]">
                       <th v-if="isToggleableTab" class="w-9 px-2 py-1.5" />
                       <th v-if="activeTab === 'mods' && showBisectPanel && !bisectState" class="w-10 px-2 py-1.5 text-center font-semibold">Pin</th>
-                      <th class="px-3 py-1.5 font-semibold">Name</th>
-                      <th v-if="activeTab === 'mods'" class="w-36 px-3 py-1.5 font-semibold">Version</th>
+                      <th class="cursor-pointer select-none px-3 py-1.5 font-semibold hover:text-[#FAFAFA]" @click="toggleSort('name')">
+                        Name <span v-if="sortCol === 'name'" class="text-[10px]">{{ sortAsc ? '▲' : '▼' }}</span>
+                      </th>
+                      <th v-if="activeTab === 'mods'" class="w-36 cursor-pointer select-none px-3 py-1.5 font-semibold hover:text-[#FAFAFA]" @click="toggleSort('version')">
+                        Version <span v-if="sortCol === 'version'" class="text-[10px]">{{ sortAsc ? '▲' : '▼' }}</span>
+                      </th>
                       <th v-else class="w-24 px-3 py-1.5 font-semibold">Size</th>
-                      <th class="w-32 px-3 py-1.5 font-semibold">Last Modified</th>
-                      <th v-if="activeTab === 'mods'" class="w-24 px-3 py-1.5 font-semibold">Source</th>
+                      <th class="w-32 cursor-pointer select-none px-3 py-1.5 font-semibold hover:text-[#FAFAFA]" @click="toggleSort('modified')">
+                        Last Modified <span v-if="sortCol === 'modified'" class="text-[10px]">{{ sortAsc ? '▲' : '▼' }}</span>
+                      </th>
+                      <th v-if="activeTab === 'mods'" class="w-24 cursor-pointer select-none px-3 py-1.5 font-semibold hover:text-[#FAFAFA]" @click="toggleSort('source')">
+                        Provider <span v-if="sortCol === 'source'" class="text-[10px]">{{ sortAsc ? '▲' : '▼' }}</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1076,7 +1052,7 @@ function formatModified(secs: number | null): string {
                         </div>
                       </td>
                       <td v-if="activeTab === 'mods'" class="max-w-[144px] truncate px-3 py-1.5 font-mono text-[11px] text-[#A1A1AA]">
-                        {{ item.version || '—' }}
+                        <span v-if="item.locked" title="Updates locked" class="mr-1 text-amber-300">🔒</span>{{ item.version || '—' }}
                       </td>
                       <td v-else class="px-3 py-1.5 font-mono text-[11px] text-[#A1A1AA]">
                         {{ item.isDir ? 'Folder' : formatSize(item.sizeBytes) }}
@@ -1109,12 +1085,12 @@ function formatModified(secs: number | null): string {
             </div>
 
             <!-- Right Vertical Action Strip (exact PrismFork 1.0.2 layout) -->
-            <div class="flex w-[166px] shrink-0 flex-col gap-0.5 pt-6 text-[12px]">
+            <div class="flex w-[168px] shrink-0 flex-col gap-0.5 pt-6 text-[12px]">
               <template v-if="isToggleableTab">
                 <button
                   type="button"
                   class="rounded-[7px] px-2.5 py-1.5 text-center font-semibold text-[#FAFAFA] transition hover:bg-[#1E1E28]"
-                  @click="showModrinthDrawer = !showModrinthDrawer"
+                  @click="showDownloadDialog = true"
                 >
                   {{ downloadButtonLabel() }}
                 </button>
@@ -1126,6 +1102,23 @@ function formatModified(secs: number | null): string {
                   @click="checkModUpdates"
                 >
                   {{ checkingUpdates ? 'Checking...' : 'Check for Updates' }}
+                </button>
+                <button
+                  type="button"
+                  :disabled="!selectedItem"
+                  class="rounded-[7px] px-2.5 py-1.5 text-center text-[#E4E4E7] transition hover:bg-[#1E1E28] disabled:cursor-not-allowed disabled:text-[#52525B] disabled:hover:bg-transparent"
+                  @click="openChangeVersionModal"
+                >
+                  Change Version
+                </button>
+                <button
+                  v-if="activeTab === 'mods'"
+                  type="button"
+                  :disabled="!selectedItem"
+                  class="rounded-[7px] px-2.5 py-1.5 text-center text-[#E4E4E7] transition hover:bg-[#1E1E28] disabled:cursor-not-allowed disabled:text-[#52525B] disabled:hover:bg-transparent"
+                  @click="toggleLockSelected"
+                >
+                  {{ selectedItem?.locked ? 'Unlock Updates' : 'Lock Updates' }}
                 </button>
                 <button
                   v-if="activeTab === 'mods' && hasRollback"
@@ -1142,15 +1135,7 @@ function formatModified(secs: number | null): string {
                   class="rounded-[7px] px-2.5 py-1.5 text-center font-semibold text-[#FAFAFA] transition hover:bg-[#1E1E28]"
                   @click="showBisectPanel = !showBisectPanel"
                 >
-                  {{ bisectState ? 'Bisect (Active)' : 'Find Crashing Mod' }}
-                </button>
-                <button
-                  v-if="activeTab === 'mods'"
-                  type="button"
-                  class="rounded-[7px] px-2.5 py-1.5 text-center text-[#D4D4D8] transition hover:bg-[#1E1E28]"
-                  @click="identifyCfMods"
-                >
-                  Identify (CF)
+                  {{ bisectState ? 'Bisect (Active)' : 'Find Crashing Mod (Bisect)' }}
                 </button>
                 <button
                   type="button"
@@ -1161,7 +1146,7 @@ function formatModified(secs: number | null): string {
                 </button>
               </template>
 
-              <div class="my-2 h-px bg-[#22222B]" />
+              <div class="my-1.5 h-px bg-[#22222B]" />
 
               <template v-if="confirmDeleteFile && selectedItem">
                 <button
@@ -1206,6 +1191,14 @@ function formatModified(secs: number | null): string {
                 >
                   Disable
                 </button>
+                <button
+                  type="button"
+                  :disabled="!selectedItem"
+                  class="rounded-[7px] px-2.5 py-1.5 text-center text-[#E4E4E7] transition hover:bg-[#1E1E28] disabled:cursor-not-allowed disabled:text-[#52525B] disabled:hover:bg-transparent"
+                  @click="viewSelectedHomepage"
+                >
+                  View Homepage
+                </button>
               </template>
 
               <button
@@ -1215,6 +1208,14 @@ function formatModified(secs: number | null): string {
                 @click="exportContentList"
               >
                 Export List
+              </button>
+              <button
+                v-if="activeTab === 'mods'"
+                type="button"
+                class="rounded-[7px] px-2.5 py-1.5 text-center text-[#A1A1AA] transition hover:bg-[#1E1E28] hover:text-[#FAFAFA]"
+                @click="identifyCfMods"
+              >
+                Identify (CF)
               </button>
 
               <div class="mt-auto flex flex-col gap-0.5 pt-3">
@@ -1499,6 +1500,67 @@ function formatModified(secs: number | null): string {
         >
           Close
         </button>
+      </div>
+    </div>
+
+    <!-- Dedicated PrismFork Download Mods / Packs Modal -->
+    <DownloadModsDialog
+      v-if="showDownloadDialog"
+      :is-tauri="isTauri"
+      :instance-id="instance.id"
+      :instance-name="instance.name"
+      :category="activeDownloadCategory"
+      :loader="instance.loader"
+      :game-version="instance.gameVersion"
+      :installed-names="installedNamesForDialog"
+      @close="showDownloadDialog = false"
+      @installed="handleDownloadDialogInstalled"
+    />
+
+    <!-- Change Version Modal -->
+    <div
+      v-if="showChangeVersionModal && cvTargetItem"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      @click.self="showChangeVersionModal = false"
+    >
+      <div class="w-full max-w-md rounded-[12px] border border-[#2A2A38] bg-[#14141A] p-4 text-[12px] shadow-2xl">
+        <div class="mb-3 flex items-center justify-between">
+          <h3 class="truncate font-bold text-[#FAFAFA]">
+            Change Version — {{ cvTargetItem.title || cvTargetItem.displayName }}
+          </h3>
+          <button type="button" class="text-[#A1A1AA] hover:text-white" @click="showChangeVersionModal = false">×</button>
+        </div>
+        <div v-if="cvLoading" class="py-6 text-center text-[#A1A1AA]">Looking up Modrinth versions...</div>
+        <div v-else-if="cvVersions.length === 0" class="py-6 text-center text-[#71717A]">
+          No compatible versions found on Modrinth.
+        </div>
+        <div v-else class="space-y-3">
+          <select
+            v-model="cvSelectedVerId"
+            class="w-full rounded-[8px] border border-[#262632] bg-[#0B0B0F] px-3 py-2 text-[#FAFAFA]"
+          >
+            <option v-for="v in cvVersions" :key="v.id" :value="v.id">
+              {{ v.version_number }} ({{ v.version_type }}){{ v.id === cvCurrentVerId ? ' — current' : '' }}
+            </option>
+          </select>
+          <div class="flex justify-end gap-2">
+            <button
+              type="button"
+              class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 text-[#FAFAFA]"
+              @click="showChangeVersionModal = false"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              :disabled="cvApplying || !cvSelectedVerId || cvSelectedVerId === cvCurrentVerId"
+              class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-[#022C22] disabled:opacity-40"
+              @click="applyChangedVersion"
+            >
+              {{ cvApplying ? 'Applying...' : 'Switch Version' }}
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </div>

@@ -59,6 +59,30 @@ pub struct ModUpdateCandidate {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModrinthProjectDetails {
+    pub id: String,
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub downloads: u64,
+    #[serde(default)]
+    pub followers: u64,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    #[serde(default)]
+    pub source_url: Option<String>,
+    #[serde(default)]
+    pub wiki_url: Option<String>,
+    #[serde(default)]
+    pub issues_url: Option<String>,
+    #[serde(default)]
+    pub categories: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModrinthFileHashes {
     pub sha1: Option<String>,
     pub sha512: Option<String>,
@@ -210,6 +234,53 @@ pub async fn list_project_versions(
         .map_err(|e| ModrinthError::Http(e.to_string()))
 }
 
+pub async fn fetch_project(
+    project_id_or_slug: &str,
+) -> Result<ModrinthProjectDetails, ModrinthError> {
+    let id = project_id_or_slug.trim();
+    if !is_safe_modrinth_id(id) {
+        return Err(ModrinthError::InvalidId);
+    }
+    let client = http_client().map_err(|e| ModrinthError::Http(e.to_string()))?;
+    client
+        .get(format!("{MODRINTH_API_BASE}/project/{id}"))
+        .send()
+        .await
+        .map_err(|e| ModrinthError::Http(e.to_string()))?
+        .error_for_status()
+        .map_err(|e| ModrinthError::Http(e.to_string()))?
+        .json::<ModrinthProjectDetails>()
+        .await
+        .map_err(|e| ModrinthError::Http(e.to_string()))
+}
+
+pub async fn lookup_version_by_file_sha1(
+    file_path: &Path,
+) -> Result<Option<ModrinthVersion>, ModrinthError> {
+    use sha1::{Digest, Sha1};
+    let bytes = std::fs::read(file_path).map_err(|e| ModrinthError::Download(e.to_string()))?;
+    let mut h = Sha1::new();
+    h.update(&bytes);
+    let sha1 = hex::encode(h.finalize());
+    let client = http_client().map_err(|e| ModrinthError::Http(e.to_string()))?;
+    let resp = client
+        .get(format!("{MODRINTH_API_BASE}/version_file/{sha1}"))
+        .query(&[("algorithm", "sha1")])
+        .send()
+        .await
+        .map_err(|e| ModrinthError::Http(e.to_string()))?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let ver = resp
+        .error_for_status()
+        .map_err(|e| ModrinthError::Http(e.to_string()))?
+        .json::<ModrinthVersion>()
+        .await
+        .map_err(|e| ModrinthError::Http(e.to_string()))?;
+    Ok(Some(ver))
+}
+
 pub async fn fetch_version(version_id: &str) -> Result<ModrinthVersion, ModrinthError> {
     let id = version_id.trim();
     if !is_safe_modrinth_id(id) {
@@ -264,6 +335,14 @@ pub async fn install_version_into_instance(
         download_file_verified(&client, &file.url, &dest, file.hashes.sha1.as_deref())
             .await
             .map_err(|e| ModrinthError::Download(e.to_string()))?;
+        let hp = format!("https://modrinth.com/project/{}", ver.project_id);
+        crate::instance_ops::record_mod_origin(
+            instance_dir,
+            &file.filename,
+            "Modrinth",
+            Some(&ver.project_id),
+            Some(&hp),
+        );
         installed.push(file.filename.clone());
 
         if install_deps && category == "mods" && depth < 2 {
@@ -303,6 +382,7 @@ pub async fn check_mod_updates(
     if !mods_dir.is_dir() {
         return Ok(Vec::new());
     }
+    let locks = crate::instance_ops::load_mod_locks(instance_dir);
     let mut hash_to_file: HashMap<String, String> = HashMap::new();
     let entries = std::fs::read_dir(&mods_dir).map_err(|e| ModrinthError::Download(e.to_string()))?;
     for entry in entries.flatten() {
@@ -311,7 +391,7 @@ pub async fn check_mod_updates(
             continue;
         }
         let name = entry.file_name().to_string_lossy().to_string();
-        if !name.to_ascii_lowercase().ends_with(".jar") {
+        if !name.to_ascii_lowercase().ends_with(".jar") || locks.contains(&name) {
             continue;
         }
         let Ok(bytes) = std::fs::read(&path) else {

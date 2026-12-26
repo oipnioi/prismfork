@@ -243,6 +243,12 @@ where
                 .map_err(|e| ModpackError::Download(e.to_string()))?;
             let client = client.clone();
             let done_c = done.clone();
+            let is_modrinth = urls.iter().any(|u| u.starts_with("https://cdn.modrinth.com/"));
+            let rel_mod_name = if dest.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()) == Some("mods") {
+                dest.file_name().and_then(|n| n.to_str()).map(ToString::to_string)
+            } else {
+                None
+            };
             handles.push(tokio::spawn(async move {
                 let mut last_err = String::from("No HTTPS mirror URLs available.");
                 let mut ok = false;
@@ -265,7 +271,7 @@ where
                 let count = done_c.fetch_add(1, Ordering::Relaxed) + 1;
                 drop(permit);
                 if ok {
-                    Ok(count)
+                    Ok((count, if is_modrinth { rel_mod_name } else { None }))
                 } else {
                     Err(last_err)
                 }
@@ -273,11 +279,15 @@ where
         }
 
         let mut last_reported = 0usize;
+        let mut modrinth_mods: Vec<String> = Vec::new();
         for h in handles {
-            let count = h
+            let (count, origin_name) = h
                 .await
                 .map_err(|e| ModpackError::Download(e.to_string()))?
                 .map_err(ModpackError::Download)?;
+            if let Some(fname) = origin_name {
+                modrinth_mods.push(fname);
+            }
             if count == total || count.saturating_sub(last_reported) >= 5 {
                 last_reported = count;
                 on_progress(LaunchProgress {
@@ -286,6 +296,22 @@ where
                     current: count,
                     total,
                 });
+            }
+        }
+        if !modrinth_mods.is_empty() {
+            let mut origins = crate::instance_ops::load_mod_origins(instance_dir);
+            for fname in modrinth_mods {
+                origins.insert(
+                    fname,
+                    crate::instance_ops::ModOriginMeta {
+                        provider: "Modrinth".to_string(),
+                        project_id: None,
+                        homepage: None,
+                    },
+                );
+            }
+            if let Ok(json) = serde_json::to_vec_pretty(&origins) {
+                let _ = std::fs::write(instance_dir.join(".pf_origins.json"), json);
             }
         }
     }

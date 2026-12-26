@@ -38,6 +38,87 @@ pub struct ContentItem {
     pub provider: Option<String>,
     #[serde(default)]
     pub icon_data_url: Option<String>,
+    #[serde(default)]
+    pub homepage: Option<String>,
+    #[serde(default)]
+    pub locked: bool,
+}
+
+const MOD_LOCKS_FILE: &str = ".pf_mod_locks.json";
+const MOD_ORIGINS_FILE: &str = ".pf_origins.json";
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModOriginMeta {
+    pub provider: String,
+    pub project_id: Option<String>,
+    pub homepage: Option<String>,
+}
+
+pub fn load_mod_locks(instance_dir: &Path) -> BTreeSet<String> {
+    let path = instance_dir.join(MOD_LOCKS_FILE);
+    std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<BTreeSet<String>>(&b).ok())
+        .unwrap_or_default()
+}
+
+pub fn set_mod_lock(instance_dir: &Path, file_name: &str, locked: bool) -> Result<bool, String> {
+    if !is_safe_single_segment_name(file_name) {
+        return Err(format!("Unsafe filename: {file_name}"));
+    }
+    let mut locks = load_mod_locks(instance_dir);
+    let base = file_name.strip_suffix(".disabled").unwrap_or(file_name).to_string();
+    if locked {
+        locks.insert(base);
+    } else {
+        locks.remove(&base);
+        locks.remove(file_name);
+    }
+    let path = instance_dir.join(MOD_LOCKS_FILE);
+    let json = serde_json::to_vec_pretty(&locks).map_err(|e| e.to_string())?;
+    std::fs::write(&path, json).map_err(|e| format!("Failed to save mod locks: {e}"))?;
+    Ok(locked)
+}
+
+pub fn load_mod_origins(instance_dir: &Path) -> std::collections::BTreeMap<String, ModOriginMeta> {
+    let path = instance_dir.join(MOD_ORIGINS_FILE);
+    std::fs::read(&path)
+        .ok()
+        .and_then(|b| {
+            serde_json::from_slice::<std::collections::BTreeMap<String, ModOriginMeta>>(&b).ok()
+        })
+        .unwrap_or_default()
+}
+
+pub fn record_mod_origin(
+    instance_dir: &Path,
+    file_name: &str,
+    provider: &str,
+    project_id: Option<&str>,
+    homepage: Option<&str>,
+) {
+    if !is_safe_single_segment_name(file_name) {
+        return;
+    }
+    let mut map = load_mod_origins(instance_dir);
+    let base = file_name.strip_suffix(".disabled").unwrap_or(file_name).to_string();
+    let safe_hp = homepage
+        .map(str::trim)
+        .filter(|u| u.starts_with("https://"))
+        .map(ToString::to_string);
+    map.insert(
+        base,
+        ModOriginMeta {
+            provider: provider.to_string(),
+            project_id: project_id.map(ToString::to_string),
+            homepage: safe_hp,
+        },
+    );
+    let path = instance_dir.join(MOD_ORIGINS_FILE);
+    if let Ok(json) = serde_json::to_vec_pretty(&map) {
+        let _ = std::fs::write(&path, json);
+    }
 }
 
 const MAX_MOD_ICON_BYTES: usize = 64 * 1024;
@@ -49,6 +130,7 @@ struct JarModMeta {
     version: Option<String>,
     provider: Option<String>,
     icon_data_url: Option<String>,
+    homepage: Option<String>,
 }
 
 fn base64_encode(input: &[u8]) -> String {
@@ -141,6 +223,24 @@ fn extract_toml_string_field(toml_text: &str, key: &str) -> Option<String> {
     None
 }
 
+fn pick_icon_from_json(icon_val: Option<&serde_json::Value>) -> Option<String> {
+    let val = icon_val?;
+    if let Some(s) = val.as_str() {
+        return Some(s.to_string());
+    }
+    let obj = val.as_object()?;
+    obj.iter()
+        .filter_map(|(k, v)| Some((k.parse::<u32>().unwrap_or(0), v.as_str()?.to_string())))
+        .max_by_key(|(sz, _)| *sz)
+        .map(|(_, path)| path)
+}
+
+fn safe_https_url(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|u| u.starts_with("https://"))
+        .map(ToString::to_string)
+}
+
 fn extract_jar_mod_meta(jar_path: &Path) -> JarModMeta {
     let Ok(file) = std::fs::File::open(jar_path) else {
         return JarModMeta::default();
@@ -167,10 +267,11 @@ fn extract_jar_mod_meta(jar_path: &Path) -> JarModMeta {
             .map(str::trim)
             .filter(|s| !s.is_empty() && !s.contains("${"))
             .map(ToString::to_string);
-        icon_rel = val
-            .get("icon")
-            .and_then(|v| v.as_str())
-            .map(ToString::to_string);
+        icon_rel = pick_icon_from_json(val.get("icon"));
+        meta.homepage = val.get("contact").and_then(|c| {
+            safe_https_url(c.get("homepage").and_then(|v| v.as_str()))
+                .or_else(|| safe_https_url(c.get("sources").and_then(|v| v.as_str())))
+        });
         meta.provider = Some("Fabric".to_string());
     } else if let Some(text) = read_zip_text(&mut archive, "quilt.mod.json")
         && let Ok(val) = serde_json::from_str::<serde_json::Value>(&text)
@@ -189,20 +290,23 @@ fn extract_jar_mod_meta(jar_path: &Path) -> JarModMeta {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToString::to_string);
-        icon_rel = md
-            .and_then(|m| m.get("icon"))
-            .and_then(|v| v.as_str())
-            .map(ToString::to_string);
+        icon_rel = pick_icon_from_json(md.and_then(|m| m.get("icon")));
+        meta.homepage = md.and_then(|m| m.get("contact")).and_then(|c| {
+            safe_https_url(c.get("homepage").and_then(|v| v.as_str()))
+                .or_else(|| safe_https_url(c.get("sources").and_then(|v| v.as_str())))
+        });
         meta.provider = Some("Quilt".to_string());
     } else if let Some(text) = read_zip_text(&mut archive, "META-INF/neoforge.mods.toml") {
         meta.title = extract_toml_string_field(&text, "displayName");
         meta.version = extract_toml_string_field(&text, "version");
         icon_rel = extract_toml_string_field(&text, "logoFile");
+        meta.homepage = safe_https_url(extract_toml_string_field(&text, "displayURL").as_deref());
         meta.provider = Some("NeoForge".to_string());
     } else if let Some(text) = read_zip_text(&mut archive, "META-INF/mods.toml") {
         meta.title = extract_toml_string_field(&text, "displayName");
         meta.version = extract_toml_string_field(&text, "version");
         icon_rel = extract_toml_string_field(&text, "logoFile");
+        meta.homepage = safe_https_url(extract_toml_string_field(&text, "displayURL").as_deref());
         meta.provider = Some("Forge".to_string());
     }
 
@@ -383,6 +487,8 @@ pub fn list_content_items(instance_dir: &Path, category: &str) -> Result<Vec<Con
     if !dir.exists() {
         return Ok(Vec::new());
     }
+    let locks = load_mod_locks(instance_dir);
+    let origins = load_mod_origins(instance_dir);
     let mut items = Vec::new();
     let entries = std::fs::read_dir(&dir).map_err(|e| format!("Failed to read {cat}: {e}"))?;
     for entry in entries.flatten() {
@@ -411,6 +517,8 @@ pub fn list_content_items(instance_dir: &Path, category: &str) -> Result<Vec<Con
         } else {
             JarModMeta::default()
         };
+        let origin = origins.get(&display_name);
+        let locked = locks.contains(&display_name) || locks.contains(&file_name);
         items.push(ContentItem {
             file_name,
             display_name,
@@ -420,8 +528,10 @@ pub fn list_content_items(instance_dir: &Path, category: &str) -> Result<Vec<Con
             modified_secs,
             title: jar_meta.title,
             version: jar_meta.version,
-            provider: jar_meta.provider,
+            provider: origin.map(|o| o.provider.clone()).or(jar_meta.provider),
             icon_data_url: jar_meta.icon_data_url,
+            homepage: origin.and_then(|o| o.homepage.clone()).or(jar_meta.homepage),
+            locked,
         });
     }
     items.sort_by(|a, b| {
@@ -739,6 +849,38 @@ pub fn open_folder_native(path: &Path) -> Result<(), String> {
     };
     cmd.spawn()
         .map_err(|e| format!("Failed to open folder: {e}"))?;
+    Ok(())
+}
+
+/// Opens a strictly validated `https://` URL in the default browser without shell interpolation.
+pub fn open_https_url_native(url: &str) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://")
+        || trimmed.len() > 2048
+        || trimmed.bytes().any(|b| b <= 0x20 || b == 0x7F)
+    {
+        return Err("Only safe https:// URLs can be opened.".to_string());
+    }
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = std::process::Command::new("rundll32.exe");
+        c.args(["url.dll,FileProtocolHandler", trimmed]);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(trimmed);
+        c
+    };
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(trimmed);
+        c
+    };
+    cmd.spawn()
+        .map_err(|e| format!("Failed to open URL: {e}"))?;
     Ok(())
 }
 

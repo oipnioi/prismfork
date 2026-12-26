@@ -5,7 +5,7 @@ use prismfork_core::{
     auth_msa::{self, DevicePollResult},
     bedrock_runtime::{self, BedrockRuntimeStatus},
     coop,
-    curseforge::{self, CurseForgeFingerprintMatch, CurseForgeModHit},
+    curseforge::{self, CurseForgeFileEntry, CurseForgeFingerprintMatch, CurseForgeModHit},
     db::{self, AccountRecord, InstanceRecord, JavaInstallRecord, PlaytimeStats},
     instance_ops::{self, ContentItem},
     java::{self, DiscoveredJava},
@@ -16,7 +16,7 @@ use prismfork_core::{
     meta::{self, MojangVersionSummary},
     mod_bisect::ModBisectState,
     modpacks,
-    modrinth::{self, ModUpdateCandidate, ModrinthProjectHit, ModrinthVersion},
+    modrinth::{self, ModUpdateCandidate, ModrinthProjectDetails, ModrinthProjectHit, ModrinthVersion},
     news::{self, NewsEntry},
     play_hub::{self, DiscoveredWorld, PlayHubSnapshot},
     secrets,
@@ -1794,6 +1794,87 @@ async fn search_modrinth(
 }
 
 #[tauri::command]
+async fn fetch_modrinth_project(project_id: String) -> Result<ModrinthProjectDetails, String> {
+    modrinth::fetch_project(&project_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn lookup_modrinth_version_for_file(
+    state: State<'_, AppState>,
+    id: String,
+    category: String,
+    file_name: String,
+) -> Result<Option<ModrinthVersion>, String> {
+    let (_inst, dir) = require_instance_dir(&state, &id).await?;
+    if !matches!(category.as_str(), "mods" | "resourcepacks" | "shaderpacks" | "datapacks") {
+        return Err(format!("Unsupported category: {category}"));
+    }
+    if !instance_ops::is_safe_single_segment_name(&file_name) {
+        return Err(format!("Unsafe filename: {file_name}"));
+    }
+    let path = dir.join(&category).join(&file_name);
+    modrinth::lookup_version_by_file_sha1(&path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_instance_mod_lock(
+    state: State<'_, AppState>,
+    id: String,
+    file_name: String,
+    locked: bool,
+) -> Result<bool, String> {
+    let (_inst, dir) = require_instance_dir(&state, &id).await?;
+    instance_ops::set_mod_lock(&dir, &file_name, locked)
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    instance_ops::open_https_url_native(&url)
+}
+
+#[tauri::command]
+async fn list_curseforge_files(
+    mod_id: u64,
+    game_version: Option<String>,
+) -> Result<Vec<CurseForgeFileEntry>, String> {
+    let key = resolve_curseforge_key().await?;
+    curseforge::list_mod_files(&key, mod_id, game_version.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallCurseForgeContentPayload {
+    instance_id: String,
+    category: String,
+    mod_id: u64,
+    file_id: u64,
+}
+
+#[tauri::command]
+async fn install_curseforge_content(
+    state: State<'_, AppState>,
+    payload: InstallCurseForgeContentPayload,
+) -> Result<String, String> {
+    let key = resolve_curseforge_key().await?;
+    let (_inst, dir) = require_instance_dir(&state, &payload.instance_id).await?;
+    curseforge::install_mod_file_into_instance(
+        &key,
+        payload.mod_id,
+        payload.file_id,
+        &dir,
+        &payload.category,
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn list_modrinth_versions(
     project_id: String,
     loader: Option<String>,
@@ -2217,7 +2298,13 @@ fn main() {
             upload_account_skin,
             get_playtime_stats,
             search_modrinth,
+            fetch_modrinth_project,
+            lookup_modrinth_version_for_file,
+            set_instance_mod_lock,
+            open_external_url,
             list_modrinth_versions,
+            list_curseforge_files,
+            install_curseforge_content,
             install_modrinth_content,
             install_modrinth_modpack,
             import_local_archive,
