@@ -243,39 +243,39 @@ pub fn scan_winrt_packages() -> Vec<WinrtScannedPackage> {
     let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let did_init = hr.is_ok();
 
-    if let Ok(pm) = PackageManager::new() {
-        if let Ok(pkgs) = pm.FindPackagesByUserSecurityId(&windows::core::HSTRING::new()) {
-            for pkg in pkgs {
-                let Ok(id) = pkg.Id() else {
-                    continue;
-                };
-                let family_name = id.FamilyName().map(|s| s.to_string_lossy()).unwrap_or_default();
-                if !is_supported_family(&family_name) {
-                    continue;
-                }
-                let mut install_location = pkg.InstalledPath().map(|s| s.to_string_lossy()).unwrap_or_default();
-                if install_location.is_empty() {
-                    install_location = pkg.EffectivePath().map(|s| s.to_string_lossy()).unwrap_or_default();
-                }
-                if install_location.is_empty() {
-                    if let Ok(loc) = pkg.InstalledLocation() {
-                        install_location = loc.Path().map(|s| s.to_string_lossy()).unwrap_or_default();
-                    }
-                }
-                let full_name = id.FullName().map(|s| s.to_string_lossy()).unwrap_or_default();
-                let dev_mode = pkg.IsDevelopmentMode().unwrap_or(false);
-                let version = id
-                    .Version()
-                    .map(|v| format!("{}.{}.{}.{}", v.Major, v.Minor, v.Build, v.Revision))
-                    .unwrap_or_default();
-                out.push(WinrtScannedPackage {
-                    family_name,
-                    full_name,
-                    install_location,
-                    dev_mode,
-                    version,
-                });
+    if let Ok(pm) = PackageManager::new()
+        && let Ok(pkgs) = pm.FindPackagesByUserSecurityId(&windows::core::HSTRING::new())
+    {
+        for pkg in pkgs {
+            let Ok(id) = pkg.Id() else {
+                continue;
+            };
+            let family_name = id.FamilyName().map(|s| s.to_string_lossy()).unwrap_or_default();
+            if !is_supported_family(&family_name) {
+                continue;
             }
+            let mut install_location = pkg.InstalledPath().map(|s| s.to_string_lossy()).unwrap_or_default();
+            if install_location.is_empty() {
+                install_location = pkg.EffectivePath().map(|s| s.to_string_lossy()).unwrap_or_default();
+            }
+            if install_location.is_empty()
+                && let Ok(loc) = pkg.InstalledLocation()
+            {
+                install_location = loc.Path().map(|s| s.to_string_lossy()).unwrap_or_default();
+            }
+            let full_name = id.FullName().map(|s| s.to_string_lossy()).unwrap_or_default();
+            let dev_mode = pkg.IsDevelopmentMode().unwrap_or(false);
+            let version = id
+                .Version()
+                .map(|v| format!("{}.{}.{}.{}", v.Major, v.Minor, v.Build, v.Revision))
+                .unwrap_or_default();
+            out.push(WinrtScannedPackage {
+                family_name,
+                full_name,
+                install_location,
+                dev_mode,
+                version,
+            });
         }
     }
 
@@ -501,32 +501,32 @@ pub fn activate_by_aumid(_aumid: &str, _args: &str) -> Result<u32, String> {
 fn query_aumid_body(family: &str) -> String {
     use windows::Management::Deployment::PackageManager;
     let mut result = String::new();
-    if let Ok(pm) = PackageManager::new() {
-        if let Ok(pkgs) = pm.FindPackagesByUserSecurityId(&windows::core::HSTRING::new()) {
-            for pkg in pkgs {
-                let Ok(id) = pkg.Id() else {
-                    continue;
-                };
-                let fam = id.FamilyName().map(|s| s.to_string_lossy()).unwrap_or_default();
-                if !fam.eq_ignore_ascii_case(family.trim()) {
-                    continue;
-                }
-                if let Ok(op) = pkg.GetAppListEntriesAsync() {
-                    if let Ok(entries) = op.get() {
-                        for entry in entries {
-                            if let Ok(aumid) = entry.AppUserModelId() {
-                                let s = aumid.to_string_lossy();
-                                if !s.is_empty() {
-                                    result = s;
-                                    break;
-                                }
-                            }
+    if let Ok(pm) = PackageManager::new()
+        && let Ok(pkgs) = pm.FindPackagesByUserSecurityId(&windows::core::HSTRING::new())
+    {
+        for pkg in pkgs {
+            let Ok(id) = pkg.Id() else {
+                continue;
+            };
+            let fam = id.FamilyName().map(|s| s.to_string_lossy()).unwrap_or_default();
+            if !fam.eq_ignore_ascii_case(family.trim()) {
+                continue;
+            }
+            if let Ok(op) = pkg.GetAppListEntriesAsync()
+                && let Ok(entries) = op.get()
+            {
+                for entry in entries {
+                    if let Ok(aumid) = entry.AppUserModelId() {
+                        let s = aumid.to_string_lossy();
+                        if !s.is_empty() {
+                            result = s;
+                            break;
                         }
                     }
                 }
-                if !result.is_empty() {
-                    break;
-                }
+            }
+            if !result.is_empty() {
+                break;
             }
         }
     }
