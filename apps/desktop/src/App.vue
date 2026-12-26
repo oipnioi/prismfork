@@ -147,6 +147,9 @@ const coopLogPath = ref('')
 const coopFoundLink = ref<string | null>(null)
 const coopSearched = ref(false)
 const scanningCoop = ref(false)
+const coopE4mcInstalled = ref<boolean | null>(null)
+const installingE4mc = ref(false)
+const coopError = ref<string | null>(null)
 
 const filteredInstances = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
@@ -482,6 +485,69 @@ async function handleDeleteAccount(id: string) {
   } catch (e) {
     statusMessage.value = String(e)
   }
+}
+
+async function openCoopModal() {
+  showCoopModal.value = true
+  coopError.value = null
+  coopSearched.value = false
+  coopFoundLink.value = null
+  coopE4mcInstalled.value = null
+  if (isTauri.value && selectedInstance.value && selectedInstance.value.edition === 'java') {
+    scanningCoop.value = true
+    try {
+      const res = await invoke<{ e4mcInstalled: boolean; link: string | null }>(
+        'coop_check_instance',
+        { instanceId: selectedInstance.value.id },
+      )
+      coopE4mcInstalled.value = res.e4mcInstalled
+      coopFoundLink.value = res.link
+      coopSearched.value = true
+    } catch (e) {
+      coopError.value = String(e)
+    } finally {
+      scanningCoop.value = false
+    }
+  }
+}
+
+async function handleInstallE4mc() {
+  if (!isTauri.value || !selectedInstance.value) return
+  installingE4mc.value = true
+  coopError.value = null
+  try {
+    await invoke('coop_install_e4mc', { instanceId: selectedInstance.value.id })
+    coopE4mcInstalled.value = true
+  } catch (e) {
+    coopError.value = String(e)
+  } finally {
+    installingE4mc.value = false
+  }
+}
+
+async function handleQuickPlay(payload: {
+  instanceId: string
+  target: { singleplayer: string } | { multiplayer: string }
+}) {
+  if (!isTauri.value) return
+  selectedId.value = payload.instanceId
+  activeNav.value = 'instances'
+  statusMessage.value = null
+  try {
+    await invoke('launch_instance', {
+      payload: {
+        instanceId: payload.instanceId,
+        accountId: activeAccount.value?.id ?? null,
+        quickPlay: payload.target,
+      },
+    })
+  } catch (e) {
+    statusMessage.value = String(e)
+  }
+}
+
+async function handleJoinServer(payload: { instanceId: string; addr: string }) {
+  await handleQuickPlay({ instanceId: payload.instanceId, target: { multiplayer: payload.addr } })
 }
 
 async function handleScanCoop() {
@@ -929,7 +995,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="h-[42px] rounded-[12px] border border-[#2E2E3B] bg-[#181822] px-[14px] text-[12px] font-semibold text-[#FAFAFA] transition hover:border-[#3F3F52] hover:bg-[#21212E]"
-                @click="showCoopModal = true"
+                @click="openCoopModal"
               >
                 {{ t('hero.coop') }}
               </button>
@@ -1094,6 +1160,7 @@ onBeforeUnmount(() => {
         <PlayHubView
           v-else-if="activeNav === 'playHub'"
           :is-tauri="isTauri"
+          @quick-play="handleQuickPlay"
         />
 
         <!-- Servers Hub (full height) -->
@@ -1101,6 +1168,7 @@ onBeforeUnmount(() => {
           v-else-if="activeNav === 'servers'"
           :is-tauri="isTauri"
           :instances="instances"
+          @join-server="handleJoinServer"
         />
 
         <!-- Settings & Accounts Shared View (full height) -->
@@ -1302,6 +1370,23 @@ onBeforeUnmount(() => {
       <div class="w-full max-w-md rounded-[16px] border border-[#262634] bg-[#14141A] p-5">
         <h3 class="text-base font-semibold text-[#FAFAFA]">{{ t('coop.title') }}</h3>
         <p class="mt-1 text-xs text-[#A1A1AA]">{{ t('coop.subtitle') }}</p>
+        <div v-if="coopError" class="mt-2 rounded border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200">
+          {{ coopError }}
+        </div>
+        <div v-if="selectedInstance?.edition === 'java'" class="mt-3 flex items-center justify-between rounded-[8px] border border-[#24242F] bg-[#111116] px-3 py-2 text-xs">
+          <span :class="coopE4mcInstalled ? 'text-[#34D399]' : 'text-amber-300'">
+            {{ coopE4mcInstalled ? 'e4mc mod installed' : 'e4mc mod not detected' }}
+          </span>
+          <button
+            v-if="coopE4mcInstalled === false"
+            type="button"
+            :disabled="installingE4mc"
+            class="rounded bg-[#10B981] px-2.5 py-1 text-[11px] font-bold text-[#022C22] disabled:opacity-40"
+            @click="handleInstallE4mc"
+          >
+            {{ installingE4mc ? 'Installing...' : 'Install e4mc' }}
+          </button>
+        </div>
         <form class="mt-3 flex gap-2" @submit.prevent="handleScanCoop">
           <input
             v-model="coopLogPath"

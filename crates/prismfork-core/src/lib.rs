@@ -24,6 +24,7 @@ pub mod secrets;
 pub mod server_jar;
 pub mod server_ping;
 pub mod server_props;
+pub mod servers;
 pub mod string_utils;
 pub mod updater;
 pub mod version;

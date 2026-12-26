@@ -33,6 +33,17 @@ pub fn extract_e4mc_link(log_tail: &str) -> Option<String> {
     None
 }
 
+/// Checks whether an `e4mc` mod `.jar` is currently installed and enabled.
+pub fn is_e4mc_installed(instance_dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(instance_dir.join("mods")) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+        name.contains("e4mc") && name.ends_with(".jar")
+    })
+}
+
 /// Tail-reads `log_path` asynchronously and returns the latest `*.e4mc.link` address if found.
 pub async fn scan_latest_log_for_coop_link(log_path: &Path) -> Option<String> {
     let mut file = tokio::fs::File::open(log_path).await.ok()?;

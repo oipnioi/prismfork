@@ -16,11 +16,12 @@ use prismfork_core::{
     mod_bisect::ModBisectState,
     modpacks,
     modrinth::{self, ModrinthProjectHit, ModrinthVersion},
-    play_hub::{self, DiscoveredWorld},
+    play_hub::{self, DiscoveredWorld, PlayHubSnapshot},
     secrets,
     server_jar,
     server_ping::{self, ServerPingResult},
     server_props,
+    servers::{self, LocalServerRecord, ServerBackupItem},
     LauncherInfo,
 };
 use serde::{Deserialize, Serialize};
@@ -46,14 +47,44 @@ struct PendingMsaLogin {
     expires_at_unix: i64,
 }
 
+struct RunningServerHandle {
+    cmd_tx: tokio::sync::mpsc::Sender<String>,
+    stop_tx: Option<oneshot::Sender<()>>,
+    kill_tx: Option<oneshot::Sender<()>>,
+}
+
 struct AppState {
     pool: SqlitePool,
     data_dir: PathBuf,
     instances_root: PathBuf,
+    servers_root: PathBuf,
     meta_root: PathBuf,
     java_root: PathBuf,
     pending_msa: Mutex<Option<PendingMsaLogin>>,
     running_games: Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>,
+    running_servers: Arc<Mutex<HashMap<String, RunningServerHandle>>>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerLogEvent {
+    server_id: String,
+    line: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerStateEvent {
+    server_id: String,
+    status: &'static str, // "running" | "stopped" | "crashed"
+    message: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CoopStatusView {
+    e4mc_installed: bool,
+    link: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1120,6 +1151,306 @@ async fn scan_worlds(saves_dir: String) -> Vec<DiscoveredWorld> {
 }
 
 #[tauri::command]
+async fn play_hub_scan(state: State<'_, AppState>) -> Result<PlayHubSnapshot, String> {
+    let instances = db::list_instances(&state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    let targets: Vec<(String, String, PathBuf)> = instances
+        .into_iter()
+        .filter(|i| i.edition == "java")
+        .filter_map(|i| i.instance_dir.map(|d| (i.id, i.name, PathBuf::from(d))))
+        .collect();
+    Ok(play_hub::scan_all_instances(&targets).await)
+}
+
+#[tauri::command]
+async fn list_servers(state: State<'_, AppState>) -> Result<Vec<LocalServerRecord>, String> {
+    Ok(servers::list_servers(&state.servers_root))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateServerPayload {
+    name: String,
+    server_type: String,
+    mc_version: String,
+    memory_mb: i64,
+    port: u16,
+    eula_accepted: bool,
+}
+
+#[tauri::command]
+async fn create_server(
+    state: State<'_, AppState>,
+    payload: CreateServerPayload,
+) -> Result<LocalServerRecord, String> {
+    servers::create_server(
+        &state.servers_root,
+        servers::CreateServerParams {
+            name: &payload.name,
+            server_type: &payload.server_type,
+            mc_version: &payload.mc_version,
+            memory_mb: payload.memory_mb,
+            port: payload.port,
+            eula_accepted: payload.eula_accepted,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+async fn delete_server(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    {
+        let guard = state.running_servers.lock().await;
+        if guard.contains_key(&id) {
+            return Err("Stop the server before deleting it.".to_string());
+        }
+    }
+    servers::delete_server_safe(&state.servers_root, &id).await
+}
+
+#[tauri::command]
+async fn read_server_props(state: State<'_, AppState>, id: String) -> Result<String, String> {
+    let rec = servers::get_server_by_id(&state.servers_root, &id)
+        .ok_or_else(|| "Server not found.".to_string())?;
+    servers::read_server_properties(std::path::Path::new(&rec.dir))
+}
+
+#[tauri::command]
+async fn save_server_props(
+    state: State<'_, AppState>,
+    id: String,
+    content: String,
+) -> Result<(), String> {
+    let rec = servers::get_server_by_id(&state.servers_root, &id)
+        .ok_or_else(|| "Server not found.".to_string())?;
+    servers::save_server_properties(std::path::Path::new(&rec.dir), &content)
+}
+
+#[tauri::command]
+async fn list_running_servers(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    Ok(state.running_servers.lock().await.keys().cloned().collect())
+}
+
+#[tauri::command]
+async fn start_server(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    let rec = servers::get_server_by_id(&state.servers_root, &id)
+        .ok_or_else(|| "Server not found.".to_string())?;
+    if !rec.eula_accepted {
+        return Err("Mojang EULA has not been accepted for this server.".to_string());
+    }
+    {
+        let guard = state.running_servers.lock().await;
+        if guard.contains_key(&id) {
+            return Err("Server is already running.".to_string());
+        }
+    }
+
+    let java_installs = java::discover_java_installs_with_root(Some(&state.java_root)).await;
+    let picked = mc_runtime::pick_java_for_major(&java_installs, 17)
+        .or_else(|| java_installs.first())
+        .ok_or_else(|| "No Java runtime found. Install Java in Settings → Java.".to_string())?;
+    let java_path = PathBuf::from(&picked.path);
+    let server_dir = PathBuf::from(&rec.dir);
+    let memory_mb = rec.memory_mb;
+
+    let (cmd_tx, cmd_rx) = tokio::sync::mpsc::channel::<String>(64);
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let (kill_tx, kill_rx) = oneshot::channel::<()>();
+
+    {
+        let mut guard = state.running_servers.lock().await;
+        guard.insert(
+            id.clone(),
+            RunningServerHandle {
+                cmd_tx,
+                stop_tx: Some(stop_tx),
+                kill_tx: Some(kill_tx),
+            },
+        );
+    }
+
+    let running_servers = state.running_servers.clone();
+    let _ = app.emit(
+        "server-state",
+        ServerStateEvent {
+            server_id: id.clone(),
+            status: "running",
+            message: Some("Server started.".to_string()),
+        },
+    );
+
+    tokio::spawn(async move {
+        let app_log = app.clone();
+        let id_log = id.clone();
+        let res = servers::spawn_server_managed(
+            &java_path,
+            &server_dir,
+            memory_mb,
+            cmd_rx,
+            stop_rx,
+            kill_rx,
+            move |line| {
+                let _ = app_log.emit(
+                    "server-log",
+                    ServerLogEvent {
+                        server_id: id_log.clone(),
+                        line,
+                    },
+                );
+            },
+        )
+        .await;
+
+        running_servers.lock().await.remove(&id);
+        match res {
+            Ok(Some(0)) => {
+                let _ = app.emit(
+                    "server-state",
+                    ServerStateEvent {
+                        server_id: id,
+                        status: "stopped",
+                        message: Some("Server stopped cleanly.".to_string()),
+                    },
+                );
+            }
+            Ok(code) => {
+                let _ = app.emit(
+                    "server-state",
+                    ServerStateEvent {
+                        server_id: id,
+                        status: "crashed",
+                        message: Some(format!("Server exited with code {}.", code.unwrap_or(-1))),
+                    },
+                );
+            }
+            Err(e) => {
+                let _ = app.emit(
+                    "server-state",
+                    ServerStateEvent {
+                        server_id: id,
+                        status: "crashed",
+                        message: Some(format!("Failed to start server: {e}")),
+                    },
+                );
+            }
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+async fn send_server_command(
+    state: State<'_, AppState>,
+    id: String,
+    command: String,
+) -> Result<(), String> {
+    let tx = {
+        let guard = state.running_servers.lock().await;
+        guard.get(&id).map(|h| h.cmd_tx.clone())
+    }
+    .ok_or_else(|| "Server is not running.".to_string())?;
+    tx.send(command)
+        .await
+        .map_err(|_| "Failed to send command to server.".to_string())
+}
+
+#[tauri::command]
+async fn stop_server(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let tx = {
+        let mut guard = state.running_servers.lock().await;
+        guard.get_mut(&id).and_then(|h| h.stop_tx.take())
+    }
+    .ok_or_else(|| "Server is not running or already stopping.".to_string())?;
+    let _ = tx.send(());
+    Ok(())
+}
+
+#[tauri::command]
+async fn kill_server(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let tx = {
+        let mut guard = state.running_servers.lock().await;
+        guard.get_mut(&id).and_then(|h| h.kill_tx.take())
+    }
+    .ok_or_else(|| "Server is not running.".to_string())?;
+    let _ = tx.send(());
+    Ok(())
+}
+
+#[tauri::command]
+async fn backup_server(state: State<'_, AppState>, id: String) -> Result<String, String> {
+    let rec = servers::get_server_by_id(&state.servers_root, &id)
+        .ok_or_else(|| "Server not found.".to_string())?;
+    let dir = PathBuf::from(rec.dir);
+    let ts = now_unix_secs();
+    let out = tokio::task::spawn_blocking(move || servers::backup_server_worlds(&dir, ts))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(out.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn list_server_backups(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<ServerBackupItem>, String> {
+    let rec = servers::get_server_by_id(&state.servers_root, &id)
+        .ok_or_else(|| "Server not found.".to_string())?;
+    Ok(servers::list_server_backups(std::path::Path::new(&rec.dir)))
+}
+
+#[tauri::command]
+fn get_lan_address() -> String {
+    servers::local_lan_ip()
+}
+
+#[tauri::command]
+async fn coop_check_instance(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> Result<CoopStatusView, String> {
+    let (_inst, dir) = require_instance_dir(&state, &instance_id).await?;
+    let e4mc_installed = coop::is_e4mc_installed(&dir);
+    let link = coop::scan_latest_log_for_coop_link(&dir.join("logs").join("latest.log")).await;
+    Ok(CoopStatusView {
+        e4mc_installed,
+        link,
+    })
+}
+
+#[tauri::command]
+async fn coop_install_e4mc(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> Result<Vec<String>, String> {
+    let (inst, dir) = require_instance_dir(&state, &instance_id).await?;
+    let versions = modrinth::list_project_versions(
+        "e4mc",
+        Some(inst.loader.as_str()),
+        Some(inst.game_version.as_str()),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let first = versions
+        .first()
+        .ok_or_else(|| format!("No compatible e4mc release found for {} {}.", inst.loader, inst.game_version))?;
+    modrinth::install_version_into_instance(
+        &dir,
+        "mods",
+        &first.id,
+        Some(inst.loader.as_str()),
+        Some(inst.game_version.as_str()),
+        true,
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn scan_coop_link(log_path: String) -> Option<String> {
     coop::scan_latest_log_for_coop_link(std::path::Path::new(&log_path)).await
 }
@@ -1456,6 +1787,7 @@ fn main() {
         .join("PrismFork");
     let db_path = data_dir.join("prismfork.sqlite");
     let instances_root = data_dir.join("instances");
+    let servers_root = data_dir.join("servers");
     let meta_root = data_dir.join("meta");
     let java_root = data_dir.join("java");
 
@@ -1469,10 +1801,12 @@ fn main() {
             pool,
             data_dir,
             instances_root,
+            servers_root,
             meta_root,
             java_root,
             pending_msa: Mutex::new(None),
             running_games: Arc::new(Mutex::new(HashMap::new())),
+            running_servers: Arc::new(Mutex::new(HashMap::new())),
         })
         .invoke_handler(tauri::generate_handler![
             get_launcher_info,
@@ -1519,7 +1853,23 @@ fn main() {
             mod_bisect_start,
             mod_bisect_step,
             scan_worlds,
+            play_hub_scan,
+            list_servers,
+            create_server,
+            delete_server,
+            read_server_props,
+            save_server_props,
+            list_running_servers,
+            start_server,
+            send_server_command,
+            stop_server,
+            kill_server,
+            backup_server,
+            list_server_backups,
+            get_lan_address,
             scan_coop_link,
+            coop_check_instance,
+            coop_install_e4mc,
             get_playtime_stats,
             search_modrinth,
             list_modrinth_versions,
