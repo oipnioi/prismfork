@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import CreateInstanceView from './views/CreateInstanceView.vue'
 import ServersHubView from './views/ServersHubView.vue'
 import PlayHubView from './views/PlayHubView.vue'
@@ -84,6 +85,53 @@ const statusMessage = ref<string | null>(null)
 const showStatsModal = ref(false)
 const showCoopModal = ref(false)
 const showHelpModal = ref(false)
+const showLogModal = ref(false)
+const showLaunchMenu = ref(false)
+
+// Live Java Launch state
+interface LaunchProgressPayload {
+  instanceId: string
+  stage: string
+  message: string
+  current: number
+  total: number
+}
+interface LaunchLogPayload {
+  instanceId: string
+  line: string
+}
+interface LaunchStatePayload {
+  instanceId: string
+  status: 'preparing' | 'running' | 'stopped' | 'crashed'
+  exitCode: number | null
+  crashDiagnosis: string | null
+  message: string | null
+}
+
+const instanceStates = ref<Record<string, 'preparing' | 'running'>>({})
+const launchProgress = ref<Record<string, LaunchProgressPayload>>({})
+const instanceLogs = ref<Record<string, string[]>>({})
+const lastCrash = ref<Record<string, { exitCode: number | null; diagnosis: string | null; message: string | null }>>({})
+const unlisteners: UnlistenFn[] = []
+
+const selectedLaunchState = computed(() =>
+  selectedInstance.value ? instanceStates.value[selectedInstance.value.id] ?? null : null,
+)
+const selectedProgress = computed(() =>
+  selectedInstance.value ? launchProgress.value[selectedInstance.value.id] ?? null : null,
+)
+const selectedLogs = computed(() =>
+  selectedInstance.value ? instanceLogs.value[selectedInstance.value.id] ?? [] : [],
+)
+const selectedCrash = computed(() =>
+  selectedInstance.value ? lastCrash.value[selectedInstance.value.id] ?? null : null,
+)
+
+function formatDiagnosis(raw: string | null | undefined): string {
+  if (!raw) return ''
+  const parts = raw.split('|')
+  return parts.length > 1 ? parts.slice(1).join(' ') : raw
+}
 
 // Co-op modal state
 const coopLogPath = ref('')
@@ -177,6 +225,54 @@ async function refreshAccounts() {
 async function runDiscoverJava() {
   if (!isTauri.value) return
   javaList.value = await invoke<DiscoveredJava[]>('discover_java')
+}
+
+function handleJavaUpdated(list: DiscoveredJava[]) {
+  javaList.value = list
+}
+
+async function handleLaunchSelected() {
+  if (!isTauri.value || !selectedInstance.value) return
+  const inst = selectedInstance.value
+  showLaunchMenu.value = false
+  statusMessage.value = null
+  delete lastCrash.value[inst.id]
+  instanceLogs.value[inst.id] = []
+  try {
+    await invoke('launch_instance', {
+      payload: {
+        instanceId: inst.id,
+        accountId: activeAccount.value?.id ?? null,
+        quickPlay: null,
+      },
+    })
+  } catch (e) {
+    statusMessage.value = String(e)
+  }
+}
+
+async function handleKillSelected() {
+  if (!isTauri.value || !selectedInstance.value) return
+  showLaunchMenu.value = false
+  statusMessage.value = null
+  try {
+    await invoke('kill_instance', { instanceId: selectedInstance.value.id })
+  } catch (e) {
+    statusMessage.value = String(e)
+  }
+}
+
+function clearSelectedLogs() {
+  if (!selectedInstance.value) return
+  instanceLogs.value[selectedInstance.value.id] = []
+}
+
+async function copySelectedLogs() {
+  try {
+    await navigator.clipboard.writeText(selectedLogs.value.join('\n'))
+  } catch {
+    statusMessage.value = 'Could not copy logs to clipboard.'
+  }
 }
 
 async function loadCachedJavaOrDiscover() {
@@ -294,6 +390,47 @@ onMounted(async () => {
   try {
     launcherInfo.value = await invoke<LauncherInfo>('get_launcher_info')
     await Promise.all([loadSettings(), refreshInstances(), refreshAccounts(), loadCachedJavaOrDiscover()])
+
+    const running = await invoke<string[]>('list_running_instances')
+    for (const id of running) {
+      instanceStates.value[id] = 'running'
+    }
+
+    unlisteners.push(
+      await listen<LaunchProgressPayload>('launch-progress', (event) => {
+        launchProgress.value[event.payload.instanceId] = event.payload
+      }),
+      await listen<LaunchLogPayload>('launch-log', (event) => {
+        const id = event.payload.instanceId
+        const arr = instanceLogs.value[id] ?? []
+        arr.push(event.payload.line)
+        if (arr.length > 500) arr.splice(0, arr.length - 500)
+        instanceLogs.value[id] = arr
+      }),
+      await listen<LaunchStatePayload>('launch-state', (event) => {
+        const p = event.payload
+        if (p.status === 'preparing' || p.status === 'running') {
+          instanceStates.value[p.instanceId] = p.status
+          if (p.status === 'running') {
+            delete launchProgress.value[p.instanceId]
+          }
+          return
+        }
+        delete instanceStates.value[p.instanceId]
+        delete launchProgress.value[p.instanceId]
+        if (p.status === 'crashed') {
+          lastCrash.value[p.instanceId] = {
+            exitCode: p.exitCode,
+            diagnosis: p.crashDiagnosis,
+            message: p.message,
+          }
+          if (selectedInstance.value?.id === p.instanceId) {
+            showLogModal.value = true
+          }
+        }
+        void refreshInstances()
+      }),
+    )
   } catch {
     isTauri.value = false
     launcherInfo.value = {
@@ -304,6 +441,13 @@ onMounted(async () => {
       arch: 'preview',
     }
   }
+})
+
+onBeforeUnmount(() => {
+  for (const unlisten of unlisteners) {
+    unlisten()
+  }
+  unlisteners.length = 0
 })
 </script>
 
@@ -561,9 +705,22 @@ onMounted(async () => {
                     {{ selectedInstance?.edition === 'bedrock' ? t('hero.bedrockEdition') : t('hero.javaEdition') }}
                   </span>
                   <span
-                    class="rounded-[9px] border border-[#10B981]/[0.28] bg-[#10B981]/[0.12] px-[9px] py-[2px] text-[10px] font-semibold text-[#34D399]"
+                    class="rounded-[9px] border px-[9px] py-[2px] text-[10px] font-semibold"
+                    :class="
+                      selectedLaunchState === 'running'
+                        ? 'border-[#38BDF8]/40 bg-[#38BDF8]/15 text-[#38BDF8]'
+                        : selectedLaunchState === 'preparing'
+                          ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
+                          : 'border-[#10B981]/[0.28] bg-[#10B981]/[0.12] text-[#34D399]'
+                    "
                   >
-                    {{ t('hero.statusReady') }}
+                    {{
+                      selectedLaunchState === 'running'
+                        ? 'Running'
+                        : selectedLaunchState === 'preparing'
+                          ? 'Preparing...'
+                          : t('hero.statusReady')
+                    }}
                   </span>
                   <button
                     type="button"
@@ -588,12 +745,34 @@ onMounted(async () => {
             </div>
 
             <!-- Action Buttons (all 42px tall) -->
-            <div class="flex shrink-0 items-center gap-1.5">
+            <div class="relative flex shrink-0 items-center gap-1.5">
               <button
+                v-if="selectedLaunchState === 'running'"
+                type="button"
+                class="flex h-[42px] items-center gap-1.5 rounded-[14px] bg-[#EF4444] px-[22px] text-[13px] font-extrabold text-white transition hover:bg-[#DC2626]"
+                @click="handleKillSelected"
+              >
+                Kill
+              </button>
+              <button
+                v-else-if="selectedLaunchState === 'preparing'"
                 type="button"
                 disabled
-                :title="t('hero.comingInPartB')"
-                class="flex h-[42px] cursor-not-allowed items-center gap-1.5 rounded-[14px] bg-[#10B981] px-[22px] text-[13px] font-extrabold text-[#022C22] opacity-90"
+                class="flex h-[42px] cursor-wait items-center gap-1.5 rounded-[14px] bg-[#10B981]/60 px-[20px] text-[13px] font-extrabold text-[#022C22]"
+              >
+                Preparing...
+              </button>
+              <button
+                v-else
+                type="button"
+                :disabled="!isTauri || !selectedInstance || selectedInstance.edition !== 'java'"
+                :title="
+                  selectedInstance?.edition === 'bedrock'
+                    ? 'Bedrock launch arrives in Slice B6'
+                    : undefined
+                "
+                class="flex h-[42px] items-center gap-1.5 rounded-[14px] bg-[#10B981] px-[22px] text-[13px] font-extrabold text-[#022C22] transition hover:bg-[#34D399] disabled:cursor-not-allowed disabled:opacity-45"
+                @click="handleLaunchSelected"
               >
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
                   <path d="M8 5v14l11-7z" />
@@ -602,12 +781,32 @@ onMounted(async () => {
               </button>
               <button
                 type="button"
-                disabled
-                :title="t('hero.comingInPartB')"
-                class="flex h-[42px] w-[34px] cursor-not-allowed items-center justify-center rounded-[12px] bg-[#059669] text-[11px] font-bold text-[#022C22] opacity-90"
+                :disabled="!selectedInstance"
+                class="flex h-[42px] w-[34px] items-center justify-center rounded-[12px] bg-[#059669] text-[11px] font-bold text-[#022C22] transition hover:bg-[#10B981] disabled:cursor-not-allowed disabled:opacity-45"
+                @click="showLaunchMenu = !showLaunchMenu"
               >
                 ▾
               </button>
+              <div
+                v-if="showLaunchMenu && selectedInstance"
+                class="absolute right-16 top-[48px] z-30 w-40 rounded-[10px] border border-[#2A2A38] bg-[#16161D] p-1 text-xs shadow-xl"
+              >
+                <button
+                  type="button"
+                  class="flex w-full rounded-[6px] px-2.5 py-1.5 text-left text-[#FAFAFA] hover:bg-[#22222E]"
+                  @click="showLaunchMenu = false; showLogModal = true"
+                >
+                  View Live Log
+                </button>
+                <button
+                  v-if="selectedLaunchState === 'running'"
+                  type="button"
+                  class="flex w-full rounded-[6px] px-2.5 py-1.5 text-left text-[#F87171] hover:bg-[#EF4444]/15"
+                  @click="handleKillSelected"
+                >
+                  Kill Instance
+                </button>
+              </div>
               <button
                 type="button"
                 class="h-[42px] rounded-[12px] border border-[#2E2E3B] bg-[#181822] px-[14px] text-[12px] font-semibold text-[#FAFAFA] transition hover:border-[#3F3F52] hover:bg-[#21212E]"
@@ -617,6 +816,27 @@ onMounted(async () => {
               </button>
             </div>
           </section>
+
+          <!-- Launch Progress Strip -->
+          <div
+            v-if="selectedProgress && selectedLaunchState === 'preparing'"
+            class="rounded-[10px] border border-[#10B981]/30 bg-[#111916] px-4 py-2 text-[11px]"
+          >
+            <div class="flex items-center justify-between text-[#D4D4D8]">
+              <span class="truncate">{{ selectedProgress.message }}</span>
+              <span class="font-mono text-[#34D399]">
+                {{ selectedProgress.current }}/{{ selectedProgress.total }}
+              </span>
+            </div>
+            <div class="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#1E2A25]">
+              <div
+                class="h-full bg-[#10B981] transition-all"
+                :style="{
+                  width: `${selectedProgress.total > 0 ? Math.min(100, Math.round((selectedProgress.current / selectedProgress.total) * 100)) : 10}%`,
+                }"
+              />
+            </div>
+          </div>
 
           <!-- Filter Tabs / Sort / Search Row -->
           <section class="flex flex-wrap items-center justify-between gap-2">
@@ -762,6 +982,7 @@ onMounted(async () => {
           @back="activeNav = 'instances'"
           @settings-applied="handleSettingsApplied"
           @refresh-java="runDiscoverJava"
+          @java-updated="handleJavaUpdated"
           @add-offline="handleAddOfflineFromView"
           @delete-account="handleDeleteAccount"
           @accounts-changed="refreshAccounts"
@@ -977,6 +1198,71 @@ onMounted(async () => {
         >
           {{ t('stats.close') }}
         </button>
+      </div>
+    </div>
+
+    <!-- Live Log / Crash Diagnostics Modal -->
+    <div
+      v-if="showLogModal"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      @click.self="showLogModal = false"
+    >
+      <div class="flex h-[75vh] w-full max-w-3xl flex-col rounded-[16px] border border-[#262634] bg-[#14141A] p-5 text-xs">
+        <div class="mb-3 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <h3 class="text-base font-semibold text-[#FAFAFA]">
+              Game Log — {{ selectedInstance?.name ?? 'Instance' }}
+            </h3>
+            <span
+              v-if="selectedCrash"
+              class="rounded bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-300"
+            >
+              Exit {{ selectedCrash.exitCode ?? '?' }}
+            </span>
+          </div>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-2.5 py-1 text-[#FAFAFA]"
+              @click="copySelectedLogs"
+            >
+              Copy
+            </button>
+            <button
+              type="button"
+              class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-2.5 py-1 text-[#FAFAFA]"
+              @click="clearSelectedLogs"
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-2.5 py-1 text-[#FAFAFA]"
+              @click="showLogModal = false"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+
+        <div
+          v-if="selectedCrash"
+          class="mb-3 rounded-[10px] border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-rose-200"
+        >
+          <div class="font-semibold">{{ selectedCrash.message || 'Game exited unexpectedly.' }}</div>
+          <div v-if="selectedCrash.diagnosis" class="mt-1 text-[11px] text-rose-100">
+            Diagnosis: {{ formatDiagnosis(selectedCrash.diagnosis) }}
+          </div>
+        </div>
+
+        <div class="min-h-0 flex-1 overflow-auto rounded-[10px] border border-[#24242E] bg-[#0B0B0F] p-3 font-mono text-[11px] text-[#D4D4D8]">
+          <div v-if="selectedLogs.length === 0" class="text-[#71717A]">
+            No log lines captured yet. Launch this Java instance to stream logs.
+          </div>
+          <div v-for="(line, idx) in selectedLogs" :key="idx" class="whitespace-pre-wrap break-all">
+            {{ line }}
+          </div>
+        </div>
       </div>
     </div>
 

@@ -6,6 +6,9 @@ use prismfork_core::{
     coop,
     db::{self, AccountRecord, InstanceRecord, JavaInstallRecord, PlaytimeStats},
     java::{self, DiscoveredJava},
+    launch::{self, QuickPlayTarget},
+    logs,
+    mc_runtime::{self, LaunchAuthContext},
     meta::{self, MojangVersionSummary},
     mod_bisect::ModBisectState,
     modrinth::{self, ModrinthProjectHit},
@@ -18,11 +21,12 @@ use prismfork_core::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::State;
-use tokio::sync::Mutex;
+use tauri::{Emitter, State};
+use tokio::sync::{oneshot, Mutex};
 
 fn now_unix_secs() -> i64 {
     SystemTime::now()
@@ -41,7 +45,45 @@ struct PendingMsaLogin {
 struct AppState {
     pool: SqlitePool,
     instances_root: PathBuf,
+    meta_root: PathBuf,
+    java_root: PathBuf,
     pending_msa: Mutex<Option<PendingMsaLogin>>,
+    running_games: Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LaunchInstancePayload {
+    instance_id: String,
+    account_id: Option<String>,
+    quick_play: Option<QuickPlayTarget>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LaunchProgressEvent {
+    instance_id: String,
+    stage: String,
+    message: String,
+    current: usize,
+    total: usize,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LaunchLogEvent {
+    instance_id: String,
+    line: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LaunchStateEvent {
+    instance_id: String,
+    status: &'static str, // "preparing" | "running" | "stopped" | "crashed"
+    exit_code: Option<i32>,
+    crash_diagnosis: Option<String>,
+    message: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -434,11 +476,340 @@ async fn msa_refresh_account(state: State<'_, AppState>, id: String) -> Result<A
 
 #[tauri::command]
 async fn discover_java(state: State<'_, AppState>) -> Result<Vec<DiscoveredJava>, String> {
-    let found = java::discover_java_installs().await;
+    let found = java::discover_java_installs_with_root(Some(&state.java_root)).await;
     db::persist_java_installs(&state.pool, &found)
         .await
         .map_err(|e| e.to_string())?;
     Ok(found)
+}
+
+#[tauri::command]
+async fn install_java_runtime(
+    state: State<'_, AppState>,
+    major: u32,
+) -> Result<Vec<DiscoveredJava>, String> {
+    if !matches!(major, 8 | 17 | 21 | 25) {
+        return Err("Supported Java versions are 8, 17, 21, and 25.".to_string());
+    }
+    mc_runtime::download_temurin_java(major, &state.java_root)
+        .await
+        .map_err(|e| e.to_string())?;
+    let found = java::discover_java_installs_with_root(Some(&state.java_root)).await;
+    db::persist_java_installs(&state.pool, &found)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(found)
+}
+
+#[tauri::command]
+async fn list_running_instances(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let guard = state.running_games.lock().await;
+    Ok(guard.keys().cloned().collect())
+}
+
+#[tauri::command]
+async fn kill_instance(state: State<'_, AppState>, instance_id: String) -> Result<(), String> {
+    let tx = {
+        let mut guard = state.running_games.lock().await;
+        guard.remove(&instance_id)
+    };
+    if let Some(kill_tx) = tx {
+        let _ = kill_tx.send(());
+        return Ok(());
+    }
+    Err("Instance is not currently running.".to_string())
+}
+
+#[tauri::command]
+async fn launch_instance(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    payload: LaunchInstancePayload,
+) -> Result<(), String> {
+    let inst = db::get_instance(&state.pool, &payload.instance_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Instance not found.".to_string())?;
+    if inst.edition != "java" {
+        return Err("Bedrock Edition launch wiring arrives in Slice B6.".to_string());
+    }
+
+    {
+        let guard = state.running_games.lock().await;
+        if guard.contains_key(&inst.id) {
+            return Err("This instance is already running.".to_string());
+        }
+    }
+
+    let accounts = db::list_accounts(&state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    let account = if let Some(req_id) = payload.account_id.as_deref() {
+        accounts.into_iter().find(|a| a.id == req_id)
+    } else {
+        accounts
+            .iter()
+            .find(|a| a.is_default)
+            .cloned()
+            .or_else(|| accounts.into_iter().next())
+    }
+    .ok_or_else(|| "Add an account in Settings → Accounts before launching.".to_string())?;
+
+    let auth = if account.account_type == "msa" {
+        let mut stored = secrets::load_msa_secrets(&account.id)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "Microsoft session not found in OS keyring. Sign in again.".to_string())?;
+        let mut username = account.username.clone();
+        let mut uuid = account.uuid.clone().unwrap_or_default();
+        let mut owns_mc = account.owns_minecraft;
+
+        if stored.mc_expires_at <= now_unix_secs() + 60 {
+            let saved = db::get_setting(&state.pool, "msaClientId")
+                .await
+                .map_err(|e| e.to_string())?;
+            let client_id = if !stored.msa_client_id.trim().is_empty() {
+                stored.msa_client_id.clone()
+            } else {
+                auth_msa::resolve_client_id(saved.as_deref())
+                    .ok_or_else(|| auth_msa::MsaAuthError::MissingClientId.to_string())?
+            };
+            let (new_secrets, summary) = auth_msa::refresh_msa_session(&client_id, &stored)
+                .await
+                .map_err(|e| e.to_string())?;
+            secrets::store_msa_secrets(&account.id, &new_secrets)
+                .await
+                .map_err(|e| e.to_string())?;
+            let _ = db::update_account_profile(
+                &state.pool,
+                &account.id,
+                &summary.username,
+                summary.uuid.as_deref(),
+                summary.skin_url.as_deref(),
+                summary.cape_url.as_deref(),
+                summary.owns_minecraft,
+            )
+            .await;
+            stored = new_secrets;
+            username = summary.username;
+            uuid = summary.uuid.unwrap_or_default();
+            owns_mc = summary.owns_minecraft;
+        }
+        if !owns_mc {
+            return Err("This Microsoft account does not own Minecraft Java Edition.".to_string());
+        }
+        if uuid.is_empty() {
+            return Err("Microsoft account has no Minecraft Java profile.".to_string());
+        }
+        LaunchAuthContext {
+            username,
+            uuid: uuid.replace('-', ""),
+            access_token: stored.mc_access_token,
+            user_type: "msa",
+        }
+    } else {
+        LaunchAuthContext {
+            username: account.username.clone(),
+            uuid: mc_runtime::offline_player_uuid(&account.username),
+            access_token: "0".to_string(),
+            user_type: "legacy",
+        }
+    };
+
+    let instance_dir = match inst.instance_dir {
+        Some(ref dir) => PathBuf::from(dir),
+        None => db::ensure_instance_dir(&state.instances_root, &inst.id, &inst.name).await?,
+    };
+
+    let pool = state.pool.clone();
+    let meta_root = state.meta_root.clone();
+    let java_root = state.java_root.clone();
+    let running_games = state.running_games.clone();
+    let quick_play = payload.quick_play;
+    let instance_id = inst.id.clone();
+
+    tokio::spawn(async move {
+        let _ = app.emit(
+            "launch-state",
+            LaunchStateEvent {
+                instance_id: instance_id.clone(),
+                status: "preparing",
+                exit_code: None,
+                crash_diagnosis: None,
+                message: Some("Preparing game files...".to_string()),
+            },
+        );
+
+        let mut java_installs = java::discover_java_installs_with_root(Some(&java_root)).await;
+        if java_installs.is_empty()
+            && let Ok(cached) = db::list_java_installs(&pool).await
+        {
+            java_installs = cached
+                .into_iter()
+                .map(|j| DiscoveredJava {
+                    path: j.path,
+                    version: j.version,
+                    arch: j.arch,
+                })
+                .collect();
+        }
+        let _ = db::persist_java_installs(&pool, &java_installs).await;
+
+        if inst.loader != "vanilla" {
+            let _ = app.emit(
+                "launch-log",
+                LaunchLogEvent {
+                    instance_id: instance_id.clone(),
+                    line: format!(
+                        "[PrismFork] Note: mod loader '{}' installer arrives in Slice B3; launching base Minecraft {}.",
+                        inst.loader, inst.game_version
+                    ),
+                },
+            );
+        }
+
+        let app_progress = app.clone();
+        let id_progress = instance_id.clone();
+        let prepared = match mc_runtime::prepare_java_launch(
+            &meta_root,
+            &instance_dir,
+            &inst.game_version,
+            inst.memory_mb,
+            &java_installs,
+            inst.java_path.as_deref(),
+            &auth,
+            quick_play.as_ref(),
+            move |p| {
+                let _ = app_progress.emit(
+                    "launch-progress",
+                    LaunchProgressEvent {
+                        instance_id: id_progress.clone(),
+                        stage: p.stage,
+                        message: p.message,
+                        current: p.current,
+                        total: p.total,
+                    },
+                );
+            },
+        )
+        .await
+        {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = app.emit(
+                    "launch-state",
+                    LaunchStateEvent {
+                        instance_id,
+                        status: "crashed",
+                        exit_code: None,
+                        crash_diagnosis: None,
+                        message: Some(e.to_string()),
+                    },
+                );
+                return;
+            }
+        };
+
+        let (kill_tx, kill_rx) = oneshot::channel();
+        {
+            let mut guard = running_games.lock().await;
+            guard.insert(instance_id.clone(), kill_tx);
+        }
+
+        let started_at = now_unix_secs();
+        let _ = app.emit(
+            "launch-state",
+            LaunchStateEvent {
+                instance_id: instance_id.clone(),
+                status: "running",
+                exit_code: None,
+                crash_diagnosis: None,
+                message: Some(format!("Running Minecraft {}", inst.game_version)),
+            },
+        );
+
+        let mut tail: VecDeque<String> = VecDeque::with_capacity(128);
+        let app_log = app.clone();
+        let id_log = instance_id.clone();
+        let run_res = launch::spawn_java_managed(
+            &prepared.java_path,
+            &prepared.working_dir,
+            &prepared.jvm_args,
+            &prepared.main_class,
+            &prepared.game_args,
+            kill_rx,
+            |line| {
+                if tail.len() >= 120 {
+                    tail.pop_front();
+                }
+                tail.push_back(line.clone());
+                let _ = app_log.emit(
+                    "launch-log",
+                    LaunchLogEvent {
+                        instance_id: id_log.clone(),
+                        line,
+                    },
+                );
+            },
+        )
+        .await;
+
+        {
+            let mut guard = running_games.lock().await;
+            guard.remove(&instance_id);
+        }
+
+        let ended_at = now_unix_secs();
+        let _ = db::record_playtime(&pool, &instance_id, started_at, ended_at).await;
+
+        match run_res {
+            Ok(code) if code == Some(0) => {
+                let _ = app.emit(
+                    "launch-state",
+                    LaunchStateEvent {
+                        instance_id,
+                        status: "stopped",
+                        exit_code: code,
+                        crash_diagnosis: None,
+                        message: Some("Game exited cleanly.".to_string()),
+                    },
+                );
+            }
+            Ok(code) => {
+                let joined = tail.into_iter().collect::<Vec<_>>().join("\n");
+                let diag = logs::diagnose_crash(&joined);
+                let crash_diagnosis = if diag.is_empty() {
+                    None
+                } else {
+                    Some(diag.to_string())
+                };
+                let _ = app.emit(
+                    "launch-state",
+                    LaunchStateEvent {
+                        instance_id,
+                        status: "crashed",
+                        exit_code: code,
+                        crash_diagnosis,
+                        message: Some(format!("Game exited with code {}.", code.unwrap_or(-1))),
+                    },
+                );
+            }
+            Err(e) => {
+                let _ = app.emit(
+                    "launch-state",
+                    LaunchStateEvent {
+                        instance_id,
+                        status: "crashed",
+                        exit_code: None,
+                        crash_diagnosis: None,
+                        message: Some(format!("Failed to start Java: {e}")),
+                    },
+                );
+            }
+        }
+    });
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -553,6 +924,8 @@ fn main() {
         .join("PrismFork");
     let db_path = data_dir.join("prismfork.sqlite");
     let instances_root = data_dir.join("instances");
+    let meta_root = data_dir.join("meta");
+    let java_root = data_dir.join("java");
 
     let rt = tokio::runtime::Runtime::new().expect("failed to create Tokio runtime");
     let pool = rt
@@ -563,13 +936,19 @@ fn main() {
         .manage(AppState {
             pool,
             instances_root,
+            meta_root,
+            java_root,
             pending_msa: Mutex::new(None),
+            running_games: Arc::new(Mutex::new(HashMap::new())),
         })
         .invoke_handler(tauri::generate_handler![
             get_launcher_info,
             list_instances,
             create_instance,
             delete_instance,
+            launch_instance,
+            kill_instance,
+            list_running_instances,
             list_accounts,
             add_offline_account,
             delete_account,
@@ -582,6 +961,7 @@ fn main() {
             msa_cancel_login,
             msa_refresh_account,
             discover_java,
+            install_java_runtime,
             list_cached_java,
             fetch_mojang_versions,
             get_setting,

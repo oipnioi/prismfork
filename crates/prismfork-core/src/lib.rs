@@ -10,6 +10,7 @@ pub mod db;
 pub mod java;
 pub mod launch;
 pub mod logs;
+pub mod mc_runtime;
 pub mod meta;
 pub mod mod_bisect;
 pub mod modrinth;

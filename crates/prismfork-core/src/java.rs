@@ -81,7 +81,27 @@ fn collect_standard_java_dirs(candidates: &mut HashSet<PathBuf>) {
     }
 }
 
-pub async fn discover_java_installs() -> Vec<DiscoveredJava> {
+fn collect_managed_java_dir(root: &Path, depth: usize, candidates: &mut HashSet<PathBuf>) {
+    if depth == 0 {
+        return;
+    }
+    let exe = java_exe_name();
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file()
+                && p.file_name().and_then(|n| n.to_str()) == Some(exe)
+                && p.parent().and_then(|d| d.file_name()).and_then(|n| n.to_str()) == Some("bin")
+            {
+                candidates.insert(p);
+            } else if p.is_dir() {
+                collect_managed_java_dir(&p, depth - 1, candidates);
+            }
+        }
+    }
+}
+
+pub async fn discover_java_installs_with_root(managed_root: Option<&Path>) -> Vec<DiscoveredJava> {
     let mut candidates = HashSet::<PathBuf>::new();
     let exe = java_exe_name();
 
@@ -99,6 +119,9 @@ pub async fn discover_java_installs() -> Vec<DiscoveredJava> {
     }
 
     collect_standard_java_dirs(&mut candidates);
+    if let Some(root) = managed_root {
+        collect_managed_java_dir(root, 6, &mut candidates);
+    }
 
     let mut found = Vec::new();
     let mut seen_canon = HashSet::<PathBuf>::new();
@@ -115,7 +138,11 @@ pub async fn discover_java_installs() -> Vec<DiscoveredJava> {
     found
 }
 
-async fn probe_java(path: &Path) -> Option<DiscoveredJava> {
+pub async fn discover_java_installs() -> Vec<DiscoveredJava> {
+    discover_java_installs_with_root(None).await
+}
+
+pub async fn probe_java(path: &Path) -> Option<DiscoveredJava> {
     if !path.is_file() {
         return None;
     }

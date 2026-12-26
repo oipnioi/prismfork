@@ -54,6 +54,7 @@ const emit = defineEmits<{
   (e: 'back'): void
   (e: 'settings-applied', next: Record<string, string>): void
   (e: 'refresh-java'): void
+  (e: 'java-updated', list: DiscoveredJava[]): void
   (e: 'add-offline', username: string): void
   (e: 'delete-account', id: string): void
   (e: 'accounts-changed'): void
@@ -102,6 +103,24 @@ function hydrateSettings(map: Record<string, string>) {
 }
 
 watch(() => props.savedSettings, hydrateSettings, { immediate: true, deep: true })
+
+const javaBusyMajor = ref<number | null>(null)
+
+async function triggerInstallJava(major: number) {
+  if (!props.isTauri) return
+  accountError.value = null
+  accountNotice.value = null
+  javaBusyMajor.value = major
+  try {
+    const list = await invoke<DiscoveredJava[]>('install_java_runtime', { major })
+    emit('java-updated', list)
+    accountNotice.value = `Installed Temurin JRE ${major}.`
+  } catch (e) {
+    accountError.value = String(e)
+  } finally {
+    javaBusyMajor.value = null
+  }
+}
 
 // Accounts state
 const selectedAccountId = ref<string | null>(null)
@@ -453,16 +472,28 @@ onBeforeUnmount(() => {
 
         <!-- Java -->
         <div v-else-if="activeCategory === 'java'" class="flex h-full flex-col gap-3 text-[12px]">
-          <div class="flex items-center justify-between border-b border-[#22222B] pb-2">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#22222B] pb-2">
             <h3 class="text-[13px] font-bold text-[#FAFAFA]">Java Runtimes</h3>
-            <button
-              type="button"
-              :disabled="!isTauri"
-              class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1 font-semibold text-[#FAFAFA] hover:border-[#3A3A4E] disabled:opacity-40"
-              @click="emit('refresh-java')"
-            >
-              Scan
-            </button>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                v-for="major in [8, 17, 21]"
+                :key="major"
+                type="button"
+                :disabled="!isTauri || javaBusyMajor !== null"
+                class="rounded-[8px] border border-[#10B981]/35 bg-[#10B981]/[0.12] px-2.5 py-1 text-[11px] font-semibold text-[#34D399] hover:bg-[#10B981]/[0.2] disabled:opacity-40"
+                @click="triggerInstallJava(major)"
+              >
+                {{ javaBusyMajor === major ? `Installing ${major}...` : `Install JRE ${major}` }}
+              </button>
+              <button
+                type="button"
+                :disabled="!isTauri"
+                class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1 font-semibold text-[#FAFAFA] hover:border-[#3A3A4E] disabled:opacity-40"
+                @click="emit('refresh-java')"
+              >
+                Scan
+              </button>
+            </div>
           </div>
           <div v-if="javaList.length === 0" class="text-[#71717A]">No Java runtimes discovered yet.</div>
           <div

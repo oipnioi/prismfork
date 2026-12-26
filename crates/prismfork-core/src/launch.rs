@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Async Java instance launch builder with Quick Play args and log anonymization.
+//! Async Java instance launch builder with Quick Play args, kill control, and log anonymization.
 
 use crate::logs::anonymize_log;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,14 +26,15 @@ pub fn build_quick_play_args(target: &QuickPlayTarget) -> Vec<String> {
     }
 }
 
-/// Spawns a Java process and drains both stdout and stderr concurrently so a noisy
-/// JVM writing to stderr can never fill the OS pipe buffer and hang the game.
-pub async fn spawn_java_with_logs<F>(
+/// Spawns a Java process, drains stdout and stderr concurrently, and listens on
+/// `kill_rx` so callers can terminate the running game without leaving orphans.
+pub async fn spawn_java_managed<F>(
     java_path: &Path,
     working_dir: &Path,
     jvm_args: &[String],
     main_class: &str,
     game_args: &[String],
+    mut kill_rx: oneshot::Receiver<()>,
     mut on_log_line: F,
 ) -> Result<Option<i32>, std::io::Error>
 where
@@ -47,8 +48,15 @@ where
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 
+    #[cfg(windows)]
+    {
+        // Hide the extra console window for GUI launches on Windows.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
     let mut child = cmd.spawn()?;
-    let (tx, mut rx) = mpsc::channel::<String>(256);
+    let (tx, mut rx) = mpsc::channel::<String>(512);
 
     let stdout_task = child.stdout.take().map(|stdout| {
         let tx = tx.clone();
@@ -75,9 +83,24 @@ where
     });
 
     drop(tx);
-    while let Some(line) = rx.recv().await {
-        on_log_line(line);
-    }
+    let mut kill_closed = false;
+    let status = loop {
+        tokio::select! {
+            maybe_line = rx.recv() => {
+                match maybe_line {
+                    Some(line) => on_log_line(line),
+                    None => break child.wait().await?,
+                }
+            }
+            kill_res = &mut kill_rx, if !kill_closed => {
+                if kill_res.is_ok() {
+                    let _ = child.kill().await;
+                    break child.wait().await?;
+                }
+                kill_closed = true;
+            }
+        }
+    };
 
     if let Some(t) = stdout_task {
         let _ = t.await;
@@ -85,9 +108,27 @@ where
     if let Some(t) = stderr_task {
         let _ = t.await;
     }
+    while let Ok(line) = rx.try_recv() {
+        on_log_line(line);
+    }
 
-    let status = child.wait().await?;
     Ok(status.code())
+}
+
+/// Convenience wrapper without an external kill signal.
+pub async fn spawn_java_with_logs<F>(
+    java_path: &Path,
+    working_dir: &Path,
+    jvm_args: &[String],
+    main_class: &str,
+    game_args: &[String],
+    on_log_line: F,
+) -> Result<Option<i32>, std::io::Error>
+where
+    F: FnMut(String) + Send,
+{
+    let (_tx, rx) = oneshot::channel();
+    spawn_java_managed(java_path, working_dir, jvm_args, main_class, game_args, rx, on_log_line).await
 }
 
 #[cfg(test)]
