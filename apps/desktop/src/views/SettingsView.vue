@@ -155,6 +155,61 @@ const accountBusy = ref(false)
 const showOfflineModal = ref(false)
 const offlineUsername = ref('')
 
+// Skins & Capes modal state
+const showSkinModal = ref(false)
+const skinFilePath = ref('')
+const skinVariant = ref<'classic' | 'slim'>('classic')
+const ownedCapes = ref<{ id: string; state: string; url: string; alias: string }[]>([])
+const skinBusy = ref(false)
+
+async function openSkinModal() {
+  if (!selectedAccount.value || selectedAccount.value.accountType !== 'msa') return
+  showSkinModal.value = true
+  ownedCapes.value = []
+  accountError.value = null
+  try {
+    ownedCapes.value = await invoke('list_account_capes', { accountId: selectedAccount.value.id })
+  } catch (e) {
+    accountError.value = String(e)
+  }
+}
+
+async function submitUploadSkin() {
+  if (!selectedAccount.value || !skinFilePath.value.trim()) return
+  skinBusy.value = true
+  accountError.value = null
+  accountNotice.value = null
+  try {
+    await invoke('upload_account_skin', {
+      accountId: selectedAccount.value.id,
+      pngPath: skinFilePath.value.trim(),
+      variant: skinVariant.value,
+    })
+    accountNotice.value = 'Skin uploaded successfully.'
+    skinFilePath.value = ''
+    emit('accounts-changed')
+  } catch (e) {
+    accountError.value = String(e)
+  } finally {
+    skinBusy.value = false
+  }
+}
+
+async function equipCape(capeId: string) {
+  if (!selectedAccount.value) return
+  skinBusy.value = true
+  accountError.value = null
+  try {
+    await invoke('set_account_cape', { accountId: selectedAccount.value.id, capeId })
+    ownedCapes.value = await invoke('list_account_capes', { accountId: selectedAccount.value.id })
+    accountNotice.value = capeId ? 'Cape updated.' : 'Cape hidden.'
+  } catch (e) {
+    accountError.value = String(e)
+  } finally {
+    skinBusy.value = false
+  }
+}
+
 // MSA Device Code modal state
 const showMsaModal = ref(false)
 const msaDeviceInfo = ref<MsaDeviceStartView | null>(null)
@@ -704,9 +759,9 @@ onBeforeUnmount(() => {
               </button>
               <button
                 type="button"
-                disabled
-                title="Skin wardrobe arrives in Slice B6"
-                class="cursor-not-allowed rounded-[8px] border border-[#24242F] bg-[#14141A] px-3 py-1.5 text-left text-[#71717A]"
+                :disabled="!selectedAccount || selectedAccount.accountType !== 'msa' || accountBusy"
+                class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 text-left text-[#FAFAFA] hover:border-[#10B981] disabled:cursor-not-allowed disabled:border-[#1E1E28] disabled:bg-[#121218] disabled:text-[#52525B]"
+                @click="openSkinModal"
               >
                 Manage Skins
               </button>
@@ -914,6 +969,62 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </form>
+    </div>
+
+    <!-- Skins & Capes Modal -->
+    <div
+      v-if="showSkinModal && selectedAccount"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      @click.self="showSkinModal = false"
+    >
+      <div class="w-full max-w-md space-y-4 rounded-[16px] border border-[#262634] bg-[#14141A] p-5 text-[12px]">
+        <div class="flex items-center justify-between">
+          <h3 class="text-base font-semibold text-[#FAFAFA]">Skins & Capes — {{ selectedAccount.username }}</h3>
+          <button type="button" class="text-[#A1A1AA] hover:text-white" @click="showSkinModal = false">×</button>
+        </div>
+
+        <form class="space-y-2 rounded-[10px] border border-[#24242F] bg-[#0B0B0F] p-3" @submit.prevent="submitUploadSkin">
+          <div class="font-semibold text-[#E4E4E7]">Upload Skin (PNG, &lt; 1 MB)</div>
+          <input
+            v-model="skinFilePath"
+            required
+            placeholder="Path to skin.png"
+            class="w-full rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 font-mono text-[11px] text-[#FAFAFA]"
+          />
+          <div class="flex items-center justify-between gap-2">
+            <select v-model="skinVariant" class="rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1 text-[#FAFAFA]">
+              <option value="classic">Classic (Steve)</option>
+              <option value="slim">Slim (Alex)</option>
+            </select>
+            <button type="submit" :disabled="skinBusy" class="rounded-[8px] bg-[#10B981] px-4 py-1 font-bold text-[#022C22] disabled:opacity-40">
+              {{ skinBusy ? 'Uploading...' : 'Upload' }}
+            </button>
+          </div>
+        </form>
+
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-semibold text-[#E4E4E7]">Owned Capes ({{ ownedCapes.length }})</span>
+            <button type="button" :disabled="skinBusy" class="text-[11px] text-[#A1A1AA] hover:text-[#FAFAFA]" @click="equipCape('')">Hide Cape</button>
+          </div>
+          <div v-if="ownedCapes.length === 0" class="text-[11px] text-[#71717A]">No capes found on this account.</div>
+          <div v-for="c in ownedCapes" :key="c.id" class="flex items-center justify-between rounded-[8px] border border-[#24242F] bg-[#0B0B0F] px-3 py-2">
+            <div class="flex items-center gap-2">
+              <img v-if="c.url" :src="c.url" alt="" class="h-6 w-5 rounded border border-[#2A2A35] object-cover" />
+              <span class="text-[#FAFAFA]">{{ c.alias || c.id }}</span>
+            </div>
+            <button
+              type="button"
+              :disabled="skinBusy || c.state === 'ACTIVE'"
+              class="rounded px-2.5 py-1 text-[11px] font-semibold"
+              :class="c.state === 'ACTIVE' ? 'bg-[#10B981]/20 text-[#34D399]' : 'bg-[#181822] text-[#FAFAFA] hover:bg-[#10B981] hover:text-[#022C22]'"
+              @click="equipCape(c.id)"
+            >
+              {{ c.state === 'ACTIVE' ? 'Active' : 'Equip' }}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- Microsoft Device Code Modal -->

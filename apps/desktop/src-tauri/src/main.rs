@@ -24,6 +24,8 @@ use prismfork_core::{
     server_ping::{self, ServerPingResult},
     server_props,
     servers::{self, LocalServerRecord, ServerBackupItem},
+    skins::{self, CapeEntry},
+    thirdparty_packs::{self, ExternalPackHit},
     updater::{self, ParsedReleaseInfo},
     LauncherInfo,
 };
@@ -1457,6 +1459,110 @@ async fn fetch_launcher_news() -> Result<Vec<NewsEntry>, String> {
 }
 
 #[tauri::command]
+async fn search_atlauncher(query: String) -> Result<Vec<ExternalPackHit>, String> {
+    thirdparty_packs::search_atlauncher(&query)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn search_ftb(query: String) -> Result<Vec<ExternalPackHit>, String> {
+    thirdparty_packs::search_ftb(&query)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn search_technic(query: String) -> Result<Vec<ExternalPackHit>, String> {
+    thirdparty_packs::search_technic(&query)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+async fn load_valid_mc_token(state: &State<'_, AppState>, account_id: &str) -> Result<String, String> {
+    let acc = db::get_account(&state.pool, account_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Account not found.".to_string())?;
+    if acc.account_type != "msa" {
+        return Err("Only Microsoft accounts support skins & capes.".to_string());
+    }
+    let stored = secrets::load_msa_secrets(&acc.id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "No stored session in OS keyring. Sign in again.".to_string())?;
+    if stored.mc_expires_at > now_unix_secs() + 60 {
+        return Ok(stored.mc_access_token);
+    }
+    let saved = db::get_setting(&state.pool, "msaClientId")
+        .await
+        .map_err(|e| e.to_string())?;
+    let client_id = if !stored.msa_client_id.trim().is_empty() {
+        stored.msa_client_id.clone()
+    } else {
+        auth_msa::resolve_client_id(saved.as_deref())
+            .ok_or_else(|| auth_msa::MsaAuthError::MissingClientId.to_string())?
+    };
+    let (new_secrets, _summary) = auth_msa::refresh_msa_session(&client_id, &stored)
+        .await
+        .map_err(|e| e.to_string())?;
+    secrets::store_msa_secrets(&acc.id, &new_secrets)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(new_secrets.mc_access_token)
+}
+
+#[tauri::command]
+async fn list_account_capes(
+    state: State<'_, AppState>,
+    account_id: String,
+) -> Result<Vec<CapeEntry>, String> {
+    let token = load_valid_mc_token(&state, &account_id).await?;
+    skins::fetch_capes(&token).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_account_cape(
+    state: State<'_, AppState>,
+    account_id: String,
+    cape_id: String,
+) -> Result<(), String> {
+    let token = load_valid_mc_token(&state, &account_id).await?;
+    skins::set_active_cape(&token, &cape_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn upload_account_skin(
+    state: State<'_, AppState>,
+    account_id: String,
+    png_path: String,
+    variant: String,
+) -> Result<Option<String>, String> {
+    let token = load_valid_mc_token(&state, &account_id).await?;
+    let skin_url = skins::upload_skin_file(&token, std::path::Path::new(png_path.trim()), &variant)
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(acc) = db::get_account(&state.pool, &account_id)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        let _ = db::update_account_profile(
+            &state.pool,
+            &acc.id,
+            &acc.username,
+            acc.uuid.as_deref(),
+            skin_url.as_deref().or(acc.skin_url.as_deref()),
+            acc.cape_url.as_deref(),
+            acc.owns_minecraft,
+        )
+        .await;
+    }
+    Ok(skin_url)
+}
+
+#[tauri::command]
 fn open_data_folder(state: State<'_, AppState>) -> Result<(), String> {
     let _ = std::fs::create_dir_all(&state.data_dir);
     instance_ops::open_folder_native(&state.data_dir)
@@ -1915,6 +2021,12 @@ fn main() {
             check_launcher_update,
             fetch_launcher_news,
             open_data_folder,
+            search_atlauncher,
+            search_ftb,
+            search_technic,
+            list_account_capes,
+            set_account_cape,
+            upload_account_skin,
             get_playtime_stats,
             search_modrinth,
             list_modrinth_versions,

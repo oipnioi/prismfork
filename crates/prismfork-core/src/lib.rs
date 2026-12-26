@@ -27,7 +27,9 @@ pub mod server_jar;
 pub mod server_ping;
 pub mod server_props;
 pub mod servers;
+pub mod skins;
 pub mod string_utils;
+pub mod thirdparty_packs;
 pub mod updater;
 pub mod version;
 

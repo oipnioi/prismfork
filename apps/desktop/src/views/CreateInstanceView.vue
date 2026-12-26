@@ -164,8 +164,44 @@ async function refreshCfStatus() {
   }
 }
 
+// External catalogs (ATLauncher, FTB, Technic)
+interface ExternalPackHit {
+  id: string
+  name: string
+  description: string
+  source: string
+  url: string | null
+}
+const extQuery = ref('')
+const extResults = ref<ExternalPackHit[]>([])
+const searchingExt = ref(false)
+
+async function searchExternalCatalog() {
+  if (!props.isTauri) return
+  const src = activeSource.value
+  const cmd =
+    src === 'atlauncher'
+      ? 'search_atlauncher'
+      : src === 'ftb'
+        ? 'search_ftb'
+        : src === 'technic'
+          ? 'search_technic'
+          : null
+  if (!cmd) return
+  searchingExt.value = true
+  sourceError.value = null
+  try {
+    extResults.value = await invoke<ExternalPackHit[]>(cmd, { query: extQuery.value.trim() })
+  } catch (e) {
+    sourceError.value = String(e)
+  } finally {
+    searchingExt.value = false
+  }
+}
+
 watch(activeSource, (src) => {
   sourceError.value = null
+  extResults.value = []
   if (src === 'curseforge') void refreshCfStatus()
 })
 
@@ -728,13 +764,61 @@ function handleOk() {
           </div>
         </template>
 
-        <!-- Other Sources -->
+        <!-- ATLauncher / FTB / Technic Sources -->
+        <template v-else-if="activeSource === 'atlauncher' || activeSource === 'ftb' || activeSource === 'technic'">
+          <h2 class="mb-2 text-[15px] font-bold text-[#FAFAFA]">
+            {{ sources.find((s) => s.id === activeSource)?.label }}
+          </h2>
+          <div v-if="sourceError" class="mb-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-200">
+            {{ sourceError }}
+          </div>
+          <form class="mb-3 flex gap-2" @submit.prevent="searchExternalCatalog">
+            <input
+              v-model="extQuery"
+              :placeholder="`Search ${sources.find((s) => s.id === activeSource)?.label} modpacks...`"
+              class="flex-1 rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[12px] text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
+            />
+            <button
+              type="submit"
+              :disabled="!isTauri || searchingExt"
+              class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-[12px] font-bold text-[#022C22] disabled:opacity-40"
+            >
+              {{ searchingExt ? '...' : 'Search' }}
+            </button>
+          </form>
+          <div class="min-h-0 flex-1 space-y-2 overflow-y-auto rounded-[10px] border border-[#24242E] bg-[#111116] p-3">
+            <div v-if="extResults.length === 0" class="py-10 text-center text-xs text-[#71717A]">
+              Search public modpack catalogs. Downloadable archives can be imported in the Import tab.
+            </div>
+            <div
+              v-for="hit in extResults"
+              :key="hit.id"
+              class="rounded-[8px] border border-[#24242F] bg-[#16161D] px-3 py-2 text-xs"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-semibold text-[#34D399]">{{ hit.name }}</span>
+                <a
+                  v-if="hit.url && hit.url.startsWith('https://')"
+                  :href="hit.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="text-[10px] text-[#38BDF8] hover:underline"
+                >
+                  Open
+                </a>
+              </div>
+              <div class="mt-0.5 line-clamp-2 text-[#A1A1AA]">{{ hit.description }}</div>
+            </div>
+          </div>
+        </template>
+
+        <!-- FTB Legacy / FTB App Import -->
         <template v-else>
           <h2 class="mb-2 text-[15px] font-bold text-[#FAFAFA]">
             {{ sources.find((s) => s.id === activeSource)?.label }}
           </h2>
-          <div class="flex flex-1 items-center justify-center rounded-[10px] border border-[#24242E] bg-[#111116] text-xs text-[#71717A]">
-            Coming in Part B
+          <div class="flex flex-1 items-center justify-center rounded-[10px] border border-[#24242E] bg-[#111116] p-6 text-center text-xs text-[#A1A1AA]">
+            Use the <strong class="mx-1 text-[#34D399]">Import</strong> tab to load exported `.zip` or `.mrpack` archives from FTB App / Legacy packs.
           </div>
         </template>
       </div>
