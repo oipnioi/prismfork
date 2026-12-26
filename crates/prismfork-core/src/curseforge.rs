@@ -67,6 +67,12 @@ pub fn api_key_from_env() -> Option<String> {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+        .or_else(|| {
+            option_env!("PRISMFORK_CURSEFORGE_API_KEY")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+        })
 }
 
 pub fn resolve_api_key(setting_override: Option<&str>) -> Option<String> {
@@ -140,6 +146,17 @@ pub fn parse_search_response(bytes: &[u8]) -> Result<Vec<CurseForgeModHit>, Curs
     Ok(out)
 }
 
+pub fn curseforge_loader_id(loader: &str) -> Option<u32> {
+    match loader.trim().to_ascii_lowercase().as_str() {
+        "forge" => Some(1),
+        "liteloader" => Some(3),
+        "fabric" => Some(4),
+        "quilt" => Some(5),
+        "neoforge" => Some(6),
+        _ => None,
+    }
+}
+
 pub async fn search_mods(
     api_key: &str,
     query: &str,
@@ -147,9 +164,28 @@ pub async fn search_mods(
     game_version: Option<&str>,
     limit: u32,
 ) -> Result<Vec<CurseForgeModHit>, CurseForgeError> {
+    search_mods_filtered(api_key, query, class_id, game_version, None, None, limit).await
+}
+
+pub async fn search_mods_filtered(
+    api_key: &str,
+    query: &str,
+    class_id: Option<u32>,
+    game_version: Option<&str>,
+    loader: Option<&str>,
+    sort_by: Option<&str>,
+    limit: u32,
+) -> Result<Vec<CurseForgeModHit>, CurseForgeError> {
     let client = http_client().map_err(|e| CurseForgeError::Http(e.to_string()))?;
     let page_size = limit.clamp(1, 50).to_string();
     let game_id = MINECRAFT_GAME_ID.to_string();
+    let sort_field = match sort_by.unwrap_or("relevance") {
+        "downloads" => "6",
+        "updated" => "3",
+        "follows" => "2",
+        "newest" => "11",
+        _ => "1",
+    };
     let mut req = client
         .get(format!("{CURSEFORGE_API_BASE}/mods/search"))
         .header("x-api-key", api_key)
@@ -158,6 +194,8 @@ pub async fn search_mods(
             ("gameId", game_id.as_str()),
             ("searchFilter", query),
             ("pageSize", page_size.as_str()),
+            ("sortField", sort_field),
+            ("sortOrder", "desc"),
         ]);
 
     if let Some(cid) = class_id {
@@ -165,6 +203,9 @@ pub async fn search_mods(
     }
     if let Some(gv) = game_version.map(str::trim).filter(|s| !s.is_empty()) {
         req = req.query(&[("gameVersion", gv)]);
+    }
+    if let Some(lid) = loader.and_then(curseforge_loader_id) {
+        req = req.query(&[("modLoaderType", lid.to_string())]);
     }
 
     let bytes = req

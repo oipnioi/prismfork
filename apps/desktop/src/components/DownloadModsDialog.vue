@@ -12,6 +12,12 @@ interface ModrinthHit {
   author?: string | null
 }
 
+interface ModrinthCategoryTag {
+  name: string
+  project_type: string
+  header: string
+}
+
 interface ModrinthVer {
   id: string
   name: string
@@ -57,6 +63,12 @@ interface CfFile {
   gameVersions: string[]
 }
 
+interface MojangVerRow {
+  id: string
+  versionType?: string
+  type?: string
+}
+
 interface QueuedDownload {
   key: string
   source: 'modrinth' | 'curseforge'
@@ -87,18 +99,55 @@ const emit = defineEmits<{
 type Source = 'modrinth' | 'curseforge'
 const source = ref<Source>('modrinth')
 const showFilters = ref(false)
+const showMoreLoaders = ref(false)
+const showAllMcVersions = ref(false)
 const showReview = ref(false)
 const showConfirmClose = ref(false)
 
+const PRIMARY_LOADERS = [
+  { id: 'neoforge', label: 'NeoForge' },
+  { id: 'forge', label: 'Forge' },
+  { id: 'fabric', label: 'Fabric' },
+  { id: 'quilt', label: 'Quilt' },
+] as const
+
+const EXTENDED_LOADERS = [
+  { id: 'liteloader', label: 'LiteLoader' },
+  { id: 'babric', label: 'Babric' },
+  { id: 'bta-babric', label: 'BTA (Babric)' },
+  { id: 'legacy-fabric', label: 'Legacy Fabric' },
+  { id: 'ornithe', label: 'Ornithe' },
+  { id: 'rift', label: 'Rift' },
+] as const
+
 const query = ref('')
 const sortBy = ref<'relevance' | 'downloads' | 'follows' | 'updated' | 'newest'>('relevance')
-const filterLoader = ref(props.category === 'mods' ? props.loader : '')
-const filterGameVer = ref(props.gameVersion)
 const installDeps = ref(props.category === 'mods')
+
+// Exact PrismFork ModFilterWidget state
+const availableCategories = ref<ModrinthCategoryTag[]>([])
+const selectedCategories = ref<string[]>([])
+const selectedLoaders = ref<string[]>(
+  props.category === 'mods' && props.loader && props.loader.toLowerCase() !== 'vanilla'
+    ? [props.loader.toLowerCase()]
+    : [],
+)
+const allMcVersions = ref<MojangVerRow[]>([])
+const mcVersionFilterText = ref('')
+const selectedGameVersions = ref<string[]>(props.gameVersion ? [props.gameVersion] : [])
+const envClient = ref(false)
+const envServer = ref(false)
+const hideInstalled = ref(false)
+const openSourceOnly = ref(false)
+const relRelease = ref(true)
+const relBeta = ref(true)
+const relAlpha = ref(true)
 
 const searching = ref(false)
 const errorMsg = ref<string | null>(null)
 const cfKeyConfigured = ref(false)
+const cfKeyInput = ref('')
+const savingCfKey = ref(false)
 
 // Modrinth state
 const mrHits = ref<ModrinthHit[]>([])
@@ -115,7 +164,7 @@ const cfFiles = ref<CfFile[]>([])
 const selectedCfFileId = ref<number | null>(null)
 const loadingCfFiles = ref(false)
 
-// Download queue matching PrismFork "Select mod for download" -> "Review and confirm"
+// Queue
 const queue = ref<QueuedDownload[]>([])
 const installing = ref(false)
 const installStatusText = ref('')
@@ -140,6 +189,44 @@ function isHitInstalled(title: string, slug?: string): boolean {
   }
   return false
 }
+
+const visibleMrHits = computed(() =>
+  hideInstalled.value ? mrHits.value.filter((h) => !isHitInstalled(h.title, h.slug)) : mrHits.value,
+)
+
+const visibleCfHits = computed(() =>
+  hideInstalled.value ? cfHits.value.filter((h) => !isHitInstalled(h.name, h.slug)) : cfHits.value,
+)
+
+const filteredMrVersions = computed(() =>
+  mrVersions.value.filter((v) => {
+    const t = v.version_type.toLowerCase()
+    if (t === 'release') return relRelease.value
+    if (t === 'beta') return relBeta.value
+    if (t === 'alpha') return relAlpha.value
+    return true
+  }),
+)
+
+const filteredCfFiles = computed(() =>
+  cfFiles.value.filter((f) => {
+    if (f.releaseType === 1) return relRelease.value
+    if (f.releaseType === 2) return relBeta.value
+    if (f.releaseType === 3) return relAlpha.value
+    return true
+  }),
+)
+
+const visibleMcVersions = computed(() => {
+  const q = mcVersionFilterText.value.trim().toLowerCase()
+  return allMcVersions.value
+    .filter((v) => {
+      const vt = (v.versionType ?? v.type ?? '').toLowerCase()
+      return showAllMcVersions.value || vt === 'release'
+    })
+    .filter((v) => !q || v.id.toLowerCase().includes(q))
+    .slice(0, 80)
+})
 
 const categoryLabel = computed(() => {
   switch (props.category) {
@@ -168,13 +255,20 @@ const cfClassId = computed(() => {
   return 6
 })
 
+const activeFilterCount = computed(() => {
+  let n = selectedCategories.value.length + selectedGameVersions.value.length
+  if (props.category === 'mods') n += selectedLoaders.value.length
+  if (envClient.value) n++
+  if (envServer.value) n++
+  if (hideInstalled.value) n++
+  if (openSourceOnly.value) n++
+  if (!relRelease.value || !relBeta.value || !relAlpha.value) n++
+  return n
+})
+
 const currentSelectedKey = computed(() => {
-  if (source.value === 'modrinth' && mrSelected.value) {
-    return `mr:${mrSelected.value.project_id}`
-  }
-  if (source.value === 'curseforge' && cfSelected.value) {
-    return `cf:${cfSelected.value.id}`
-  }
+  if (source.value === 'modrinth' && mrSelected.value) return `mr:${mrSelected.value.project_id}`
+  if (source.value === 'curseforge' && cfSelected.value) return `cf:${cfSelected.value.id}`
   return null
 })
 
@@ -199,6 +293,14 @@ const readableBody = computed(() => {
     .trim()
 })
 
+function formatCategoryLabel(raw: string): string {
+  return raw.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+function toggleArrayItem(arr: string[], value: string): string[] {
+  return arr.includes(value) ? arr.filter((x) => x !== value) : [...arr, value]
+}
+
 async function checkCfKey() {
   if (!props.isTauri) return
   try {
@@ -206,6 +308,44 @@ async function checkCfKey() {
     cfKeyConfigured.value = st.configured
   } catch {
     cfKeyConfigured.value = false
+  }
+}
+
+async function saveInlineCfKey() {
+  const key = cfKeyInput.value.trim()
+  if (!props.isTauri || !key) return
+  savingCfKey.value = true
+  errorMsg.value = null
+  try {
+    await invoke('set_curseforge_api_key', { apiKey: key })
+    cfKeyInput.value = ''
+    await checkCfKey()
+    if (cfKeyConfigured.value) {
+      void runSearch()
+    }
+  } catch (e) {
+    errorMsg.value = String(e)
+  } finally {
+    savingCfKey.value = false
+  }
+}
+
+async function loadFilterMetadata() {
+  if (!props.isTauri) return
+  try {
+    const [cats, vers] = await Promise.all([
+      invoke<ModrinthCategoryTag[]>('fetch_modrinth_categories', {
+        projectType: mrProjectType.value,
+      }).catch(() => []),
+      invoke<MojangVerRow[]>('fetch_mojang_versions', {
+        includeSnapshots: true,
+        forceRefresh: false,
+      }).catch(() => []),
+    ])
+    availableCategories.value = cats
+    allMcVersions.value = vers
+  } catch {
+    // Non-fatal
   }
 }
 
@@ -219,13 +359,19 @@ async function runSearch() {
     mrVersions.value = []
     selectedMrVersionId.value = ''
     try {
-      mrHits.value = await invoke<ModrinthHit[]>('search_modrinth', {
-        query: query.value.trim(),
-        projectType: mrProjectType.value,
-        loader: props.category === 'mods' ? (filterLoader.value || null) : null,
-        gameVersion: filterGameVer.value.trim() || null,
-        index: sortBy.value,
-        limit: 25,
+      mrHits.value = await invoke<ModrinthHit[]>('search_modrinth_advanced', {
+        filters: {
+          query: query.value.trim(),
+          projectType: mrProjectType.value,
+          loaders: props.category === 'mods' ? selectedLoaders.value : [],
+          gameVersions: selectedGameVersions.value,
+          categories: selectedCategories.value,
+          clientSide: envClient.value,
+          serverSide: envServer.value,
+          openSource: openSourceOnly.value,
+          index: sortBy.value,
+          limit: 30,
+        },
       })
     } catch (e) {
       errorMsg.value = String(e)
@@ -244,8 +390,10 @@ async function runSearch() {
       cfHits.value = await invoke<CfHit[]>('search_curseforge', {
         query: query.value.trim(),
         classId: cfClassId.value,
-        gameVersion: filterGameVer.value.trim() || null,
-        limit: 25,
+        gameVersion: selectedGameVersions.value[0] ?? null,
+        loader: props.category === 'mods' ? (selectedLoaders.value[0] ?? null) : null,
+        sortBy: sortBy.value,
+        limit: 30,
       })
     } catch (e) {
       errorMsg.value = String(e)
@@ -263,11 +411,15 @@ async function selectMrHit(hit: ModrinthHit) {
   loadingDetails.value = true
   errorMsg.value = null
   try {
+    const primaryLoader = props.category === 'mods' && selectedLoaders.value.length === 1
+      ? selectedLoaders.value[0]
+      : null
+    const primaryVer = selectedGameVersions.value.length === 1 ? selectedGameVersions.value[0] : null
     const [vers, details] = await Promise.all([
       invoke<ModrinthVer[]>('list_modrinth_versions', {
         projectId: hit.project_id,
-        loader: props.category === 'mods' ? (filterLoader.value || null) : null,
-        gameVersion: filterGameVer.value.trim() || null,
+        loader: primaryLoader,
+        gameVersion: primaryVer,
       }),
       invoke<ModrinthDetails>('fetch_modrinth_project', {
         projectId: hit.project_id,
@@ -275,7 +427,7 @@ async function selectMrHit(hit: ModrinthHit) {
     ])
     mrVersions.value = vers
     mrDetails.value = details
-    selectedMrVersionId.value = vers[0]?.id ?? ''
+    selectedMrVersionId.value = filteredMrVersions.value[0]?.id ?? vers[0]?.id ?? ''
   } catch (e) {
     errorMsg.value = String(e)
   } finally {
@@ -292,10 +444,10 @@ async function selectCfHit(hit: CfHit) {
   try {
     const files = await invoke<CfFile[]>('list_curseforge_files', {
       modId: hit.id,
-      gameVersion: filterGameVer.value.trim() || null,
+      gameVersion: selectedGameVersions.value[0] ?? null,
     })
     cfFiles.value = files
-    selectedCfFileId.value = files[0]?.id ?? null
+    selectedCfFileId.value = filteredCfFiles.value[0]?.id ?? files[0]?.id ?? null
   } catch (e) {
     errorMsg.value = String(e)
   } finally {
@@ -337,6 +489,19 @@ function toggleSelectForDownload() {
       cfFileId: file.id,
     })
   }
+}
+
+function clearAllFilters() {
+  selectedCategories.value = []
+  selectedLoaders.value = []
+  selectedGameVersions.value = []
+  envClient.value = false
+  envServer.value = false
+  hideInstalled.value = false
+  openSourceOnly.value = false
+  relRelease.value = true
+  relBeta.value = true
+  relAlpha.value = true
 }
 
 async function openHomepage(url: string | null | undefined) {
@@ -408,16 +573,29 @@ watch(source, async (src) => {
   void runSearch()
 })
 
-watch([query, sortBy, filterLoader, filterGameVer], () => {
-  if (!props.isTauri) return
-  if (searchTimer !== null) window.clearTimeout(searchTimer)
-  searchTimer = window.setTimeout(() => {
-    void runSearch()
-  }, 350)
+watch([relRelease, relBeta, relAlpha], () => {
+  if (source.value === 'modrinth' && !filteredMrVersions.value.some((v) => v.id === selectedMrVersionId.value)) {
+    selectedMrVersionId.value = filteredMrVersions.value[0]?.id ?? ''
+  } else if (source.value === 'curseforge' && !filteredCfFiles.value.some((f) => f.id === selectedCfFileId.value)) {
+    selectedCfFileId.value = filteredCfFiles.value[0]?.id ?? null
+  }
 })
+
+watch(
+  [query, sortBy, selectedCategories, selectedLoaders, selectedGameVersions, envClient, envServer, openSourceOnly],
+  () => {
+    if (!props.isTauri) return
+    if (searchTimer !== null) window.clearTimeout(searchTimer)
+    searchTimer = window.setTimeout(() => {
+      void runSearch()
+    }, 350)
+  },
+  { deep: true },
+)
 
 onMounted(() => {
   void checkCfKey()
+  void loadFilterMetadata()
   void runSearch()
 })
 
@@ -431,7 +609,7 @@ onBeforeUnmount(() => {
     class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
     @click.self="handleRequestClose"
   >
-    <div class="flex h-[82vh] w-full max-w-5xl flex-col overflow-hidden rounded-[12px] border border-[#2A2A38] bg-[#14141A] text-[12px] shadow-2xl">
+    <div class="flex h-[84vh] w-full max-w-6xl flex-col overflow-hidden rounded-[12px] border border-[#2A2A38] bg-[#14141A] text-[12px] shadow-2xl">
       <!-- Title Bar -->
       <div class="flex shrink-0 items-center justify-between border-b border-[#22222B] bg-[#111116] px-4 py-2.5">
         <div class="flex items-center gap-2">
@@ -464,7 +642,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- Review & Confirm Overlay Screen -->
+      <!-- Review & Confirm Screen -->
       <div v-if="showReview" class="flex min-h-0 flex-1 flex-col gap-3 p-4">
         <div class="flex items-center justify-between">
           <h3 class="text-[15px] font-bold text-[#FAFAFA]">Review and confirm ({{ queue.length }} selected)</h3>
@@ -505,7 +683,7 @@ onBeforeUnmount(() => {
       <!-- Main PrismFork ResourceDownloadDialog Split -->
       <div v-else class="flex min-h-0 flex-1 gap-3 p-3">
         <!-- Left Provider Sidebar -->
-        <aside class="flex w-[148px] shrink-0 flex-col gap-1 rounded-[10px] border border-[#24242E] bg-[#111116] p-1.5">
+        <aside class="flex w-[144px] shrink-0 flex-col gap-1 rounded-[10px] border border-[#24242E] bg-[#111116] p-1.5">
           <button
             type="button"
             class="flex items-center gap-2 rounded-[7px] px-2.5 py-2 text-left transition"
@@ -532,21 +710,53 @@ onBeforeUnmount(() => {
             {{ source === 'modrinth' ? 'Modrinth' : 'CurseForge' }}
           </h3>
 
+          <!-- Inline CurseForge API Key Setup Banner (never embeds Prism Launcher's key) -->
           <div
             v-if="source === 'curseforge' && !cfKeyConfigured"
-            class="shrink-0 rounded-lg border border-amber-400/35 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-200"
+            class="shrink-0 space-y-2 rounded-lg border border-amber-400/35 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-100"
           >
-            Configure your CurseForge API key in Settings → Services (stored in OS keyring) or set <code>PRISMFORK_CURSEFORGE_API_KEY</code>.
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                CurseForge requires your own API key (their terms prohibit reusing Prism Launcher's key in derivative apps). Stored in OS keyring.
+              </span>
+              <button
+                type="button"
+                class="shrink-0 font-semibold text-[#34D399] hover:underline"
+                @click="openHomepage('https://console.curseforge.com/')"
+              >
+                Get API Key ↗
+              </button>
+            </div>
+            <form class="flex gap-2" @submit.prevent="saveInlineCfKey">
+              <input
+                v-model="cfKeyInput"
+                type="password"
+                placeholder="Paste your CurseForge API key..."
+                class="min-w-0 flex-1 rounded-[7px] border border-amber-400/30 bg-[#0B0B0F] px-2.5 py-1 font-mono text-[11px] text-[#FAFAFA] focus:border-[#10B981] focus:outline-none"
+              />
+              <button
+                type="submit"
+                :disabled="savingCfKey || !cfKeyInput.trim()"
+                class="shrink-0 rounded-[7px] bg-[#10B981] px-3 py-1 font-bold text-[#022C22] disabled:opacity-40"
+              >
+                {{ savingCfKey ? 'Saving...' : 'Save Key' }}
+              </button>
+            </form>
           </div>
 
           <!-- Top Filter options + Search row -->
           <div class="flex shrink-0 items-center gap-2">
             <button
               type="button"
-              class="shrink-0 rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 font-semibold text-[#FAFAFA] hover:border-[#3A3A4E]"
+              class="shrink-0 rounded-[8px] border px-3 py-1.5 font-semibold transition"
+              :class="
+                showFilters
+                  ? 'border-[#10B981] bg-[#10B981]/[0.16] text-[#34D399]'
+                  : 'border-[#2A2A38] bg-[#181822] text-[#FAFAFA] hover:border-[#3A3A4E]'
+              "
               @click="showFilters = !showFilters"
             >
-              Filter options
+              Filter options<span v-if="activeFilterCount > 0" class="ml-1 text-[10px] opacity-80">({{ activeFilterCount }})</span>
             </button>
             <form class="flex flex-1 gap-2" @submit.prevent="runSearch">
               <input
@@ -557,45 +767,151 @@ onBeforeUnmount(() => {
             </form>
           </div>
 
-          <!-- Expandable Filter options -->
-          <div
-            v-if="showFilters"
-            class="flex shrink-0 flex-wrap items-center gap-3 rounded-[8px] border border-[#24242E] bg-[#111116] px-3 py-2 text-[11px]"
-          >
-            <label v-if="category === 'mods'" class="flex items-center gap-1.5 text-[#A1A1AA]">
-              Loader:
-              <select v-model="filterLoader" class="rounded border border-[#262632] bg-[#14141A] px-2 py-1 text-[#FAFAFA]">
-                <option value="">Any</option>
-                <option value="fabric">Fabric</option>
-                <option value="quilt">Quilt</option>
-                <option value="forge">Forge</option>
-                <option value="neoforge">NeoForge</option>
-              </select>
-            </label>
-            <label class="flex items-center gap-1.5 text-[#A1A1AA]">
-              MC Version:
-              <input
-                v-model="filterGameVer"
-                placeholder="Any"
-                class="w-24 rounded border border-[#262632] bg-[#14141A] px-2 py-1 text-[#FAFAFA]"
-              />
-            </label>
-            <label v-if="category === 'mods' && source === 'modrinth'" class="flex items-center gap-1.5 text-[#E4E4E7]">
-              <input v-model="installDeps" type="checkbox" />
-              Install required dependencies
-            </label>
-          </div>
-
-          <!-- Center Split: Project List | Rich Details Pane -->
+          <!-- Center Split: Optional PrismFork ModFilterWidget | Results List | Rich Details -->
           <div class="flex min-h-0 flex-1 gap-2.5 overflow-hidden">
+            <!-- Exact PrismFork ModFilterWidget Panel (collapsible) -->
+            <aside
+              v-if="showFilters"
+              class="flex w-[248px] shrink-0 flex-col gap-3 overflow-y-auto rounded-[10px] border border-[#24242E] bg-[#111116] p-3 text-[11px]"
+            >
+              <div class="flex items-center justify-between border-b border-[#22222B] pb-1.5">
+                <span class="font-bold text-[#FAFAFA]">Filter Options</span>
+                <button type="button" class="text-[10px] text-[#34D399] hover:underline" @click="clearAllFilters">
+                  Reset
+                </button>
+              </div>
+
+              <!-- Categories (Modrinth dynamic tags) -->
+              <div v-if="source === 'modrinth' && availableCategories.length > 0" class="space-y-1.5">
+                <div class="font-semibold text-[#D4D4D8]">Categories</div>
+                <div class="max-h-40 space-y-1 overflow-y-auto pr-1">
+                  <label
+                    v-for="cat in availableCategories"
+                    :key="cat.name"
+                    class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]"
+                  >
+                    <input
+                      type="checkbox"
+                      :checked="selectedCategories.includes(cat.name)"
+                      @change="selectedCategories = toggleArrayItem(selectedCategories, cat.name)"
+                    />
+                    <span>{{ formatCategoryLabel(cat.name) }}</span>
+                  </label>
+                </div>
+              </div>
+
+              <!-- Loaders -->
+              <div v-if="category === 'mods'" class="space-y-1.5 border-t border-[#22222B] pt-2">
+                <div class="font-semibold text-[#D4D4D8]">Loaders</div>
+                <label v-for="l in PRIMARY_LOADERS" :key="l.id" class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]">
+                  <input
+                    type="checkbox"
+                    :checked="selectedLoaders.includes(l.id)"
+                    @change="selectedLoaders = toggleArrayItem(selectedLoaders, l.id)"
+                  />
+                  <span>{{ l.label }}</span>
+                </label>
+                <button
+                  type="button"
+                  class="mt-0.5 text-left text-[10px] text-[#34D399] hover:underline"
+                  @click="showMoreLoaders = !showMoreLoaders"
+                >
+                  {{ showMoreLoaders ? 'Show Less' : 'Show More' }}
+                </button>
+                <div v-if="showMoreLoaders" class="space-y-1 pt-0.5">
+                  <label v-for="l in EXTENDED_LOADERS" :key="l.id" class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]">
+                    <input
+                      type="checkbox"
+                      :checked="selectedLoaders.includes(l.id)"
+                      @change="selectedLoaders = toggleArrayItem(selectedLoaders, l.id)"
+                    />
+                    <span>{{ l.label }}</span>
+                  </label>
+                </div>
+              </div>
+
+              <!-- Versions -->
+              <div class="space-y-1.5 border-t border-[#22222B] pt-2">
+                <div class="font-semibold text-[#D4D4D8]">Versions</div>
+                <label class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]">
+                  <input v-model="showAllMcVersions" type="checkbox" />
+                  <span>Show all versions</span>
+                </label>
+                <input
+                  v-model="mcVersionFilterText"
+                  placeholder="Filter MC version..."
+                  class="w-full rounded border border-[#262632] bg-[#0B0B0F] px-2 py-1 text-[11px] text-[#FAFAFA]"
+                />
+                <div class="max-h-32 space-y-1 overflow-y-auto rounded border border-[#22222B] bg-[#0E0E13] p-1.5">
+                  <label v-for="v in visibleMcVersions" :key="v.id" class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]">
+                    <input
+                      type="checkbox"
+                      :checked="selectedGameVersions.includes(v.id)"
+                      @change="selectedGameVersions = toggleArrayItem(selectedGameVersions, v.id)"
+                    />
+                    <span class="font-mono">{{ v.id }}</span>
+                  </label>
+                  <div v-if="visibleMcVersions.length === 0" class="py-2 text-center text-[#71717A]">
+                    No cached versions.
+                  </div>
+                </div>
+              </div>
+
+              <!-- Environments -->
+              <div v-if="source === 'modrinth'" class="space-y-1.5 border-t border-[#22222B] pt-2">
+                <div class="font-semibold text-[#D4D4D8]">Environments</div>
+                <label class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]">
+                  <input v-model="envClient" type="checkbox" />
+                  <span>Client</span>
+                </label>
+                <label class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]">
+                  <input v-model="envServer" type="checkbox" />
+                  <span>Server</span>
+                </label>
+              </div>
+
+              <!-- Hide installed & Open source -->
+              <div class="space-y-1.5 border-t border-[#22222B] pt-2">
+                <label class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]">
+                  <input v-model="hideInstalled" type="checkbox" />
+                  <span>Hide installed items</span>
+                </label>
+                <label v-if="source === 'modrinth'" class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]">
+                  <input v-model="openSourceOnly" type="checkbox" />
+                  <span>Open source only</span>
+                </label>
+                <label v-if="category === 'mods' && source === 'modrinth'" class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]">
+                  <input v-model="installDeps" type="checkbox" />
+                  <span>Install required deps</span>
+                </label>
+              </div>
+
+              <!-- Release type -->
+              <div class="space-y-1.5 border-t border-[#22222B] pt-2">
+                <div class="font-semibold text-[#D4D4D8]">Release type</div>
+                <label class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]">
+                  <input v-model="relRelease" type="checkbox" />
+                  <span>Release</span>
+                </label>
+                <label class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]">
+                  <input v-model="relBeta" type="checkbox" />
+                  <span>Beta</span>
+                </label>
+                <label class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]">
+                  <input v-model="relAlpha" type="checkbox" />
+                  <span>Alpha</span>
+                </label>
+              </div>
+            </aside>
+
             <!-- Results List -->
-            <div class="flex w-[48%] min-w-0 flex-col gap-1.5 overflow-y-auto rounded-[10px] border border-[#24242E] bg-[#0E0E13] p-2">
+            <div class="flex w-[44%] min-w-0 flex-1 flex-col gap-1.5 overflow-y-auto rounded-[10px] border border-[#24242E] bg-[#0E0E13] p-2">
               <div v-if="searching" class="py-10 text-center text-[#A1A1AA]">Searching...</div>
 
               <!-- Modrinth Results -->
               <template v-else-if="source === 'modrinth'">
                 <button
-                  v-for="hit in mrHits"
+                  v-for="hit in visibleMrHits"
                   :key="hit.project_id"
                   type="button"
                   class="flex w-full items-start gap-2.5 rounded-[8px] border p-2 text-left transition"
@@ -638,7 +954,7 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
                 </button>
-                <div v-if="mrHits.length === 0" class="py-10 text-center text-[#71717A]">
+                <div v-if="visibleMrHits.length === 0" class="py-10 text-center text-[#71717A]">
                   No results found on Modrinth.
                 </div>
               </template>
@@ -646,7 +962,7 @@ onBeforeUnmount(() => {
               <!-- CurseForge Results -->
               <template v-else>
                 <button
-                  v-for="hit in cfHits"
+                  v-for="hit in visibleCfHits"
                   :key="hit.id"
                   type="button"
                   class="flex w-full items-start gap-2.5 rounded-[8px] border p-2 text-left transition"
@@ -689,7 +1005,7 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
                 </button>
-                <div v-if="cfHits.length === 0" class="py-10 text-center text-[#71717A]">
+                <div v-if="visibleCfHits.length === 0" class="py-10 text-center text-[#71717A]">
                   {{ cfKeyConfigured ? 'No results found on CurseForge.' : 'API key required.' }}
                 </div>
               </template>
@@ -756,12 +1072,11 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <!-- Exact PrismFork Bottom Control Row: Sort | Version selected | Select mod for download -->
+          <!-- Bottom Control Row: Sort | Version selected | Select mod for download -->
           <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 pt-1">
             <select
               v-model="sortBy"
-              :disabled="source === 'curseforge'"
-              class="rounded-[8px] border border-[#262632] bg-[#111116] px-3 py-1.5 text-[12px] text-[#FAFAFA] disabled:opacity-40"
+              class="rounded-[8px] border border-[#262632] bg-[#111116] px-3 py-1.5 text-[12px] text-[#FAFAFA]"
             >
               <option value="relevance">Sort by Relevance</option>
               <option value="downloads">Sort by Downloads</option>
@@ -775,22 +1090,22 @@ onBeforeUnmount(() => {
               <select
                 v-if="source === 'modrinth'"
                 v-model="selectedMrVersionId"
-                :disabled="!mrSelected || mrVersions.length === 0"
+                :disabled="!mrSelected || filteredMrVersions.length === 0"
                 class="min-w-[180px] max-w-[280px] rounded-[8px] border border-[#262632] bg-[#111116] px-2.5 py-1.5 text-[#FAFAFA] disabled:opacity-40"
               >
-                <option v-if="mrVersions.length === 0" value="">—</option>
-                <option v-for="v in mrVersions" :key="v.id" :value="v.id">
+                <option v-if="filteredMrVersions.length === 0" value="">—</option>
+                <option v-for="v in filteredMrVersions" :key="v.id" :value="v.id">
                   {{ v.version_number }} ({{ v.version_type }})
                 </option>
               </select>
               <select
                 v-else
                 v-model="selectedCfFileId"
-                :disabled="!cfSelected || cfFiles.length === 0"
+                :disabled="!cfSelected || filteredCfFiles.length === 0"
                 class="min-w-[180px] max-w-[280px] rounded-[8px] border border-[#262632] bg-[#111116] px-2.5 py-1.5 text-[#FAFAFA] disabled:opacity-40"
               >
-                <option v-if="cfFiles.length === 0" :value="null">—</option>
-                <option v-for="f in cfFiles" :key="f.id" :value="f.id">
+                <option v-if="filteredCfFiles.length === 0" :value="null">—</option>
+                <option v-for="f in filteredCfFiles" :key="f.id" :value="f.id">
                   {{ f.displayName }}
                 </option>
               </select>
@@ -813,7 +1128,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- Footer bar matching PrismFork 1.0.2 -->
+      <!-- Footer -->
       <div class="flex shrink-0 items-center justify-between border-t border-[#22222B] bg-[#111116] px-4 py-2.5">
         <div class="text-[11px] text-[#A1A1AA]">
           <span v-if="queue.length > 0" class="font-semibold text-[#34D399]">{{ queue.length }} item(s) selected for download</span>

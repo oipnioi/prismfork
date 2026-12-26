@@ -16,7 +16,10 @@ use prismfork_core::{
     meta::{self, MojangVersionSummary},
     mod_bisect::ModBisectState,
     modpacks,
-    modrinth::{self, ModUpdateCandidate, ModrinthProjectDetails, ModrinthProjectHit, ModrinthVersion},
+    modrinth::{
+        self, ModUpdateCandidate, ModrinthCategoryTag, ModrinthProjectDetails,
+        ModrinthProjectHit, ModrinthSearchFilters, ModrinthVersion,
+    },
     news::{self, NewsEntry},
     play_hub::{self, DiscoveredWorld, PlayHubSnapshot},
     secrets,
@@ -1794,6 +1797,22 @@ async fn search_modrinth(
 }
 
 #[tauri::command]
+async fn fetch_modrinth_categories(project_type: String) -> Result<Vec<ModrinthCategoryTag>, String> {
+    modrinth::fetch_categories(&project_type)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn search_modrinth_advanced(
+    filters: ModrinthSearchFilters,
+) -> Result<Vec<ModrinthProjectHit>, String> {
+    modrinth::search_projects_with_filters(&filters)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn fetch_modrinth_project(project_id: String) -> Result<ModrinthProjectDetails, String> {
     modrinth::fetch_project(&project_id)
         .await
@@ -2156,12 +2175,22 @@ async fn search_curseforge(
     query: String,
     class_id: Option<u32>,
     game_version: Option<String>,
+    loader: Option<String>,
+    sort_by: Option<String>,
     limit: u32,
 ) -> Result<Vec<CurseForgeModHit>, String> {
     let key = resolve_curseforge_key().await?;
-    curseforge::search_mods(&key, &query, class_id, game_version.as_deref(), limit)
-        .await
-        .map_err(|e| e.to_string())
+    curseforge::search_mods_filtered(
+        &key,
+        &query,
+        class_id,
+        game_version.as_deref(),
+        loader.as_deref(),
+        sort_by.as_deref(),
+        limit,
+    )
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2298,6 +2327,8 @@ fn main() {
             upload_account_skin,
             get_playtime_stats,
             search_modrinth,
+            search_modrinth_advanced,
+            fetch_modrinth_categories,
             fetch_modrinth_project,
             lookup_modrinth_version_for_file,
             set_instance_mod_lock,

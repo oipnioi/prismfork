@@ -49,6 +49,36 @@ pub struct ModrinthProjectHit {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModrinthCategoryTag {
+    pub name: String,
+    pub project_type: String,
+    #[serde(default)]
+    pub header: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModrinthSearchFilters {
+    pub query: String,
+    pub project_type: Option<String>,
+    #[serde(default)]
+    pub loaders: Vec<String>,
+    #[serde(default)]
+    pub game_versions: Vec<String>,
+    #[serde(default)]
+    pub categories: Vec<String>,
+    #[serde(default)]
+    pub client_side: bool,
+    #[serde(default)]
+    pub server_side: bool,
+    #[serde(default)]
+    pub open_source: bool,
+    #[serde(default)]
+    pub index: String,
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModUpdateCandidate {
     pub file_name: String,
@@ -166,32 +196,92 @@ pub async fn search_projects_sorted(
     index: &str,
     limit: u32,
 ) -> Result<Vec<ModrinthProjectHit>, reqwest::Error> {
+    let loaders = loader
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("vanilla"))
+        .map(|s| vec![s.to_string()])
+        .unwrap_or_default();
+    let game_versions = game_version
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| vec![s.to_string()])
+        .unwrap_or_default();
+    search_projects_with_filters(&ModrinthSearchFilters {
+        query: query.to_string(),
+        project_type: project_type.map(ToString::to_string),
+        loaders,
+        game_versions,
+        categories: Vec::new(),
+        client_side: false,
+        server_side: false,
+        open_source: false,
+        index: index.to_string(),
+        limit,
+    })
+    .await
+}
+
+fn facet_or_group(prefix: &str, values: &[String]) -> Option<String> {
+    let items: Vec<String> = values
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("vanilla"))
+        .filter(|s| !s.contains('"') && !s.contains('\\'))
+        .map(|s| format!("\"{prefix}:{s}\""))
+        .collect();
+    if items.is_empty() {
+        None
+    } else {
+        Some(format!("[{}]", items.join(",")))
+    }
+}
+
+pub async fn search_projects_with_filters(
+    filters: &ModrinthSearchFilters,
+) -> Result<Vec<ModrinthProjectHit>, reqwest::Error> {
     let client = http_client()?;
-    let limit_str = limit.clamp(1, 50).to_string();
-    let safe_index = match index {
-        "downloads" | "follows" | "newest" | "updated" => index,
+    let limit_str = filters.limit.clamp(1, 50).to_string();
+    let safe_index = match filters.index.as_str() {
+        "downloads" | "follows" | "newest" | "updated" => filters.index.as_str(),
         _ => "relevance",
     };
     let mut req = client
         .get(format!("{MODRINTH_API_BASE}/search"))
         .query(&[
-            ("query", query),
+            ("query", filters.query.as_str()),
             ("index", safe_index),
             ("limit", limit_str.as_str()),
         ]);
 
     let mut groups: Vec<String> = Vec::new();
-    if let Some(pt) = project_type.map(str::trim).filter(|s| !s.is_empty()) {
-        groups.push(format!("[\"project_type:{pt}\"]"));
-    }
-    if let Some(ld) = loader
+    if let Some(pt) = filters
+        .project_type
+        .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("vanilla"))
+        .filter(|s| !s.is_empty())
+        && let Some(g) = facet_or_group("project_type", &[pt.to_string()])
     {
-        groups.push(format!("[\"categories:{ld}\"]"));
+        groups.push(g);
     }
-    if let Some(gv) = game_version.map(str::trim).filter(|s| !s.is_empty()) {
-        groups.push(format!("[\"versions:{gv}\"]"));
+    if let Some(g) = facet_or_group("categories", &filters.loaders) {
+        groups.push(g);
+    }
+    if let Some(g) = facet_or_group("versions", &filters.game_versions) {
+        groups.push(g);
+    }
+    for cat in &filters.categories {
+        if let Some(g) = facet_or_group("categories", std::slice::from_ref(cat)) {
+            groups.push(g);
+        }
+    }
+    if filters.client_side {
+        groups.push("[\"client_side:required\",\"client_side:optional\"]".to_string());
+    }
+    if filters.server_side {
+        groups.push("[\"server_side:required\",\"server_side:optional\"]".to_string());
+    }
+    if filters.open_source {
+        groups.push("[\"open_source:true\"]".to_string());
     }
     if !groups.is_empty() {
         let facets = format!("[{}]", groups.join(","));
@@ -200,6 +290,33 @@ pub async fn search_projects_sorted(
 
     let resp: ModrinthSearchResponse = req.send().await?.error_for_status()?.json().await?;
     Ok(resp.hits)
+}
+
+pub async fn fetch_categories(project_type: &str) -> Result<Vec<ModrinthCategoryTag>, ModrinthError> {
+    let client = http_client().map_err(|e| ModrinthError::Http(e.to_string()))?;
+    let all: Vec<ModrinthCategoryTag> = client
+        .get(format!("{MODRINTH_API_BASE}/tag/category"))
+        .send()
+        .await
+        .map_err(|e| ModrinthError::Http(e.to_string()))?
+        .error_for_status()
+        .map_err(|e| ModrinthError::Http(e.to_string()))?
+        .json()
+        .await
+        .map_err(|e| ModrinthError::Http(e.to_string()))?;
+    let pt = project_type.trim();
+    let mut filtered: Vec<ModrinthCategoryTag> = all
+        .into_iter()
+        .filter(|c| pt.is_empty() || c.project_type == pt)
+        .filter(|c| {
+            !matches!(
+                c.name.as_str(),
+                "fabric" | "quilt" | "forge" | "neoforge" | "liteloader" | "babric" | "bta-babric" | "legacy-fabric" | "ornithe" | "rift"
+            )
+        })
+        .collect();
+    filtered.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(filtered)
 }
 
 pub async fn list_project_versions(
