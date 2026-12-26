@@ -243,11 +243,47 @@ function handleJavaUpdated(list: DiscoveredJava[]) {
   javaList.value = list
 }
 
+// Help & News state
+const newsEntries = ref<{ tag: string; title: string; publishedAt: string; summary: string; url: string }[]>([])
+const loadingNews = ref(false)
+const bedrockStatus = ref<{ os: string; available: boolean; backend: string; detail: string } | null>(null)
+
+async function openHelpModal() {
+  showHelpModal.value = true
+  if (isTauri.value && newsEntries.value.length === 0) {
+    loadingNews.value = true
+    try {
+      newsEntries.value = await invoke('fetch_launcher_news')
+    } catch {
+      // Non-fatal offline
+    } finally {
+      loadingNews.value = false
+    }
+  }
+  if (isTauri.value && !bedrockStatus.value) {
+    try {
+      bedrockStatus.value = await invoke('bedrock_probe_runtime')
+    } catch {
+      // Non-fatal
+    }
+  }
+}
+
 async function handleLaunchSelected() {
   if (!isTauri.value || !selectedInstance.value) return
   const inst = selectedInstance.value
   showLaunchMenu.value = false
   statusMessage.value = null
+  actionNotice.value = null
+  if (inst.edition === 'bedrock') {
+    try {
+      const msg = await invoke<string>('bedrock_launch_instance', { instanceId: inst.id })
+      actionNotice.value = msg
+    } catch (e) {
+      statusMessage.value = String(e)
+    }
+    return
+  }
   delete lastCrash.value[inst.id]
   instanceLogs.value[inst.id] = []
   try {
@@ -812,7 +848,7 @@ onBeforeUnmount(() => {
             type="button"
             :title="t('nav.help')"
             class="flex h-10 w-10 items-center justify-center rounded-[12px] border border-transparent text-[#9CA3AF] transition hover:bg-[#181822] hover:text-[#FAFAFA]"
-            @click="showHelpModal = true"
+            @click="openHelpModal"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="9" />
@@ -950,12 +986,7 @@ onBeforeUnmount(() => {
               <button
                 v-else
                 type="button"
-                :disabled="!isTauri || !selectedInstance || selectedInstance.edition !== 'java'"
-                :title="
-                  selectedInstance?.edition === 'bedrock'
-                    ? 'Bedrock launch arrives in Slice B6'
-                    : undefined
-                "
+                :disabled="!isTauri || !selectedInstance"
                 class="flex h-[42px] items-center gap-1.5 rounded-[14px] bg-[#10B981] px-[22px] text-[13px] font-extrabold text-[#022C22] transition hover:bg-[#34D399] disabled:cursor-not-allowed disabled:opacity-45"
                 @click="handleLaunchSelected"
               >
@@ -1558,17 +1589,37 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- Help / Info Modal -->
+    <!-- Help / Info & News Modal -->
     <div
       v-if="showHelpModal"
       class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
       @click.self="showHelpModal = false"
     >
-      <div class="w-full max-w-sm rounded-[16px] border border-[#262634] bg-[#14141A] p-5">
+      <div class="w-full max-w-lg rounded-[16px] border border-[#262634] bg-[#14141A] p-5 text-xs">
         <h3 class="text-base font-semibold text-[#FAFAFA]">{{ t('help.title') }}</h3>
-        <p class="mt-2 text-xs text-[#A1A1AA]">{{ t('help.body') }}</p>
+        <p class="mt-2 text-[#A1A1AA]">{{ t('help.body') }}</p>
         <div v-if="launcherInfo" class="mt-3 rounded-[8px] border border-[#24242F] bg-[#111116] px-3 py-2 font-mono text-[11px] text-[#E4E4E7]">
           v{{ launcherInfo.version }} · {{ launcherInfo.os }}/{{ launcherInfo.arch }}
+        </div>
+        <div v-if="bedrockStatus" class="mt-2 rounded-[8px] border border-[#24242F] bg-[#111116] px-3 py-2 text-[11px]">
+          <span class="font-semibold" :class="bedrockStatus.available ? 'text-[#34D399]' : 'text-amber-300'">
+            Bedrock ({{ bedrockStatus.backend }}):
+          </span>
+          <span class="ml-1 text-[#A1A1AA]">{{ bedrockStatus.detail }}</span>
+        </div>
+        <div class="mt-3">
+          <div class="mb-1.5 font-semibold text-[#E4E4E7]">Release News</div>
+          <div v-if="loadingNews" class="text-[#71717A]">Loading release notes...</div>
+          <div v-else-if="newsEntries.length === 0" class="text-[#71717A]">No release feed available offline.</div>
+          <div v-else class="max-h-40 space-y-2 overflow-y-auto pr-1">
+            <div v-for="n in newsEntries" :key="n.tag" class="rounded border border-[#24242F] bg-[#111116] p-2">
+              <div class="flex justify-between gap-2">
+                <span class="font-semibold text-[#34D399]">{{ n.title }}</span>
+                <span class="text-[10px] text-[#71717A]">{{ n.publishedAt }}</span>
+              </div>
+              <p class="mt-0.5 line-clamp-2 text-[11px] text-[#A1A1AA]">{{ n.summary }}</p>
+            </div>
+          </div>
         </div>
         <button
           type="button"

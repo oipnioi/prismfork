@@ -98,6 +98,19 @@ pub fn parse_github_release(json: &[u8], current_version: &str) -> Option<Parsed
     })
 }
 
+pub async fn check_github_update(current_version: &str) -> Result<Option<ParsedReleaseInfo>, reqwest::Error> {
+    let client = crate::meta::http_client()?;
+    let bytes = client
+        .get("https://api.github.com/repos/oipnioi/prismfork/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes()
+        .await?;
+    Ok(parse_github_release(&bytes, current_version))
+}
+
 
 #[cfg(test)]
 mod tests {

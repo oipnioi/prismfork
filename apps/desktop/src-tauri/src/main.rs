@@ -3,6 +3,7 @@
 
 use prismfork_core::{
     auth_msa::{self, DevicePollResult},
+    bedrock_runtime::{self, BedrockRuntimeStatus},
     coop,
     curseforge::{self, CurseForgeFingerprintMatch, CurseForgeModHit},
     db::{self, AccountRecord, InstanceRecord, JavaInstallRecord, PlaytimeStats},
@@ -16,12 +17,14 @@ use prismfork_core::{
     mod_bisect::ModBisectState,
     modpacks,
     modrinth::{self, ModrinthProjectHit, ModrinthVersion},
+    news::{self, NewsEntry},
     play_hub::{self, DiscoveredWorld, PlayHubSnapshot},
     secrets,
     server_jar,
     server_ping::{self, ServerPingResult},
     server_props,
     servers::{self, LocalServerRecord, ServerBackupItem},
+    updater::{self, ParsedReleaseInfo},
     LauncherInfo,
 };
 use serde::{Deserialize, Serialize};
@@ -1423,6 +1426,43 @@ async fn coop_check_instance(
 }
 
 #[tauri::command]
+fn bedrock_probe_runtime() -> BedrockRuntimeStatus {
+    bedrock_runtime::probe_bedrock_runtime()
+}
+
+#[tauri::command]
+async fn bedrock_launch_instance(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> Result<String, String> {
+    let (inst, dir) = require_instance_dir(&state, &instance_id).await?;
+    if inst.edition != "bedrock" {
+        return Err("Selected instance is not a Bedrock Edition instance.".to_string());
+    }
+    bedrock_runtime::launch_bedrock(&inst.loader, &dir)
+}
+
+#[tauri::command]
+async fn check_launcher_update() -> Result<Option<ParsedReleaseInfo>, String> {
+    updater::check_github_update(env!("CARGO_PKG_VERSION"))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn fetch_launcher_news() -> Result<Vec<NewsEntry>, String> {
+    news::fetch_releases_news()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_data_folder(state: State<'_, AppState>) -> Result<(), String> {
+    let _ = std::fs::create_dir_all(&state.data_dir);
+    instance_ops::open_folder_native(&state.data_dir)
+}
+
+#[tauri::command]
 async fn coop_install_e4mc(
     state: State<'_, AppState>,
     instance_id: String,
@@ -1870,6 +1910,11 @@ fn main() {
             scan_coop_link,
             coop_check_instance,
             coop_install_e4mc,
+            bedrock_probe_runtime,
+            bedrock_launch_instance,
+            check_launcher_update,
+            fetch_launcher_news,
+            open_data_folder,
             get_playtime_stats,
             search_modrinth,
             list_modrinth_versions,

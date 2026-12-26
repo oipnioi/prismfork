@@ -88,6 +88,18 @@ const msaClientIdInput = ref('')
 const msaClientStatus = ref<MsaClientIdStatus>({ configured: false, source: 'none' })
 const cfKeyInput = ref('')
 const cfKeyStatus = ref<MsaClientIdStatus>({ configured: false, source: 'none' })
+
+// Appearance / Minecraft / Proxy / Tools state
+const themePreset = ref('emerald')
+const defaultMemoryMb = ref(4096)
+const defaultWinW = ref(854)
+const defaultWinH = ref(480)
+const closeOnLaunch = ref(false)
+const proxyType = ref('none')
+const proxyHost = ref('')
+const proxyPort = ref('8080')
+const updateResult = ref<{ tag: string; name: string; is_newer: boolean; html_url: string; notes: string } | null>(null)
+const checkingUpdate = ref(false)
 const folderInstances = ref('instances')
 const folderTemplates = ref('templates')
 const folderIcons = ref('icons')
@@ -102,6 +114,14 @@ function hydrateSettings(map: Record<string, string>) {
   replaceToolbar.value = map.replaceToolbar === 'true'
   editOnDoubleClick.value = map.editOnDoubleClick === 'true'
   if (typeof map.msaClientId === 'string') msaClientIdInput.value = map.msaClientId
+  if (map.themePreset) themePreset.value = map.themePreset
+  if (map.defaultMemoryMb) defaultMemoryMb.value = Number(map.defaultMemoryMb) || 4096
+  if (map.defaultWinW) defaultWinW.value = Number(map.defaultWinW) || 854
+  if (map.defaultWinH) defaultWinH.value = Number(map.defaultWinH) || 480
+  closeOnLaunch.value = map.closeOnLaunch === 'true'
+  if (map.proxyType) proxyType.value = map.proxyType
+  if (typeof map.proxyHost === 'string') proxyHost.value = map.proxyHost
+  if (typeof map.proxyPort === 'string') proxyPort.value = map.proxyPort
 }
 
 watch(() => props.savedSettings, hydrateSettings, { immediate: true, deep: true })
@@ -199,6 +219,33 @@ async function saveSetting(key: string, value: string) {
   await invoke('set_setting', { key, value })
 }
 
+async function checkUpdateNow() {
+  if (!props.isTauri) return
+  checkingUpdate.value = true
+  accountError.value = null
+  try {
+    updateResult.value = await invoke('check_launcher_update')
+    accountNotice.value = updateResult.value
+      ? updateResult.value.is_newer
+        ? `Update available: ${updateResult.value.tag}`
+        : `You are up to date (${updateResult.value.tag}).`
+      : 'No published releases found.'
+  } catch (e) {
+    accountError.value = String(e)
+  } finally {
+    checkingUpdate.value = false
+  }
+}
+
+async function openDataDir() {
+  if (!props.isTauri) return
+  try {
+    await invoke('open_data_folder')
+  } catch (e) {
+    accountError.value = String(e)
+  }
+}
+
 async function applySettings() {
   accountError.value = null
   const next: Record<string, string> = {
@@ -207,6 +254,14 @@ async function applySettings() {
     instanceRenaming: instanceRenaming.value,
     replaceToolbar: String(replaceToolbar.value),
     editOnDoubleClick: String(editOnDoubleClick.value),
+    themePreset: themePreset.value,
+    defaultMemoryMb: String(Math.max(512, Math.min(65536, Number(defaultMemoryMb.value) || 4096))),
+    defaultWinW: String(Math.max(320, Number(defaultWinW.value) || 854)),
+    defaultWinH: String(Math.max(240, Number(defaultWinH.value) || 480)),
+    closeOnLaunch: String(closeOnLaunch.value),
+    proxyType: proxyType.value,
+    proxyHost: proxyHost.value.trim(),
+    proxyPort: proxyPort.value.trim(),
   }
   try {
     await Promise.all(Object.entries(next).map(([k, v]) => saveSetting(k, v)))
@@ -693,6 +748,74 @@ onBeforeUnmount(() => {
               </button>
             </form>
           </div>
+        </div>
+
+        <!-- Appearance -->
+        <div v-else-if="activeCategory === 'appearance'" class="max-w-lg space-y-4 text-[12px]">
+          <h3 class="border-b border-[#22222B] pb-1 text-[13px] font-bold text-[#FAFAFA]">Appearance</h3>
+          <div class="space-y-2">
+            <label class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]">
+              <input v-model="themePreset" type="radio" value="emerald" class="accent-[#10B981]" />
+              PrismFork Emerald (Default)
+            </label>
+            <label class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]">
+              <input v-model="themePreset" type="radio" value="compact" class="accent-[#10B981]" />
+              Compact Layout (denser cards & spacing)
+            </label>
+          </div>
+        </div>
+
+        <!-- Minecraft -->
+        <div v-else-if="activeCategory === 'minecraft'" class="max-w-lg space-y-4 text-[12px]">
+          <h3 class="border-b border-[#22222B] pb-1 text-[13px] font-bold text-[#FAFAFA]">Minecraft Defaults</h3>
+          <div class="grid grid-cols-[150px_1fr] items-center gap-3">
+            <label class="text-[#A1A1AA]">Default Memory (MB)</label>
+            <input v-model.number="defaultMemoryMb" type="number" min="512" max="65536" step="256" class="rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[#FAFAFA]" />
+            <label class="text-[#A1A1AA]">Window Width</label>
+            <input v-model.number="defaultWinW" type="number" min="320" class="rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[#FAFAFA]" />
+            <label class="text-[#A1A1AA]">Window Height</label>
+            <input v-model.number="defaultWinH" type="number" min="240" class="rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[#FAFAFA]" />
+          </div>
+          <label class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]">
+            <input v-model="closeOnLaunch" type="checkbox" class="accent-[#10B981]" />
+            Close launcher after game starts
+          </label>
+        </div>
+
+        <!-- Tools -->
+        <div v-else-if="activeCategory === 'tools'" class="max-w-lg space-y-4 text-[12px]">
+          <h3 class="border-b border-[#22222B] pb-1 text-[13px] font-bold text-[#FAFAFA]">Tools & Updates</h3>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" :disabled="!isTauri || checkingUpdate" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-[#022C22] disabled:opacity-40" @click="checkUpdateNow">
+              {{ checkingUpdate ? 'Checking...' : 'Check for Updates' }}
+            </button>
+            <button type="button" :disabled="!isTauri" class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-4 py-1.5 font-semibold text-[#FAFAFA] disabled:opacity-40" @click="openDataDir">
+              Open Data Folder
+            </button>
+          </div>
+          <div v-if="updateResult" class="rounded-[10px] border border-[#24242F] bg-[#14141A] p-3">
+            <div class="font-semibold text-[#34D399]">{{ updateResult.name }} ({{ updateResult.tag }})</div>
+            <p class="mt-1 whitespace-pre-wrap text-[11px] text-[#A1A1AA]">{{ updateResult.notes.slice(0, 400) }}</p>
+            <a v-if="updateResult.html_url.startsWith('https://')" :href="updateResult.html_url" target="_blank" rel="noopener noreferrer" class="mt-2 inline-block text-[11px] text-[#34D399] hover:underline">Open Release Page</a>
+          </div>
+        </div>
+
+        <!-- Proxy -->
+        <div v-else-if="activeCategory === 'proxy'" class="max-w-lg space-y-4 text-[12px]">
+          <h3 class="border-b border-[#22222B] pb-1 text-[13px] font-bold text-[#FAFAFA]">Proxy</h3>
+          <div class="grid grid-cols-[120px_1fr] items-center gap-3">
+            <label class="text-[#A1A1AA]">Type</label>
+            <select v-model="proxyType" class="rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[#FAFAFA]">
+              <option value="none">None</option>
+              <option value="http">HTTP</option>
+              <option value="socks5">SOCKS5</option>
+            </select>
+            <label class="text-[#A1A1AA]">Host</label>
+            <input v-model="proxyHost" :disabled="proxyType === 'none'" placeholder="127.0.0.1" class="rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[#FAFAFA] disabled:opacity-40" />
+            <label class="text-[#A1A1AA]">Port</label>
+            <input v-model="proxyPort" :disabled="proxyType === 'none'" placeholder="8080" class="rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[#FAFAFA] disabled:opacity-40" />
+          </div>
+          <p class="text-[11px] text-[#71717A]">Saved to SQLite for future launcher network sessions.</p>
         </div>
 
         <!-- Services -->
