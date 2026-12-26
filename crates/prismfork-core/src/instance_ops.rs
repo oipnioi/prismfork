@@ -35,17 +35,13 @@ pub struct ContentItem {
 /// Strict single-segment filename validator (no slashes, `..`, NUL, or empty).
 pub fn is_safe_single_segment_name(raw: &str) -> bool {
     let trimmed = raw.trim();
-    if trimmed.is_empty()
+    !(trimmed.is_empty()
         || trimmed == "."
         || trimmed == ".."
         || trimmed.contains('/')
         || trimmed.contains('\\')
         || trimmed.contains('\0')
-        || trimmed.contains(':')
-    {
-        return false;
-    }
-    true
+        || trimmed.contains(':'))
 }
 
 fn validate_category(category: &str) -> Result<&'static str, String> {
@@ -311,7 +307,6 @@ pub async fn copy_instance_dir(
 
 fn add_dir_to_zip<W: Write + Seek>(
     zw: &mut zip::ZipWriter<W>,
-    base_dir: &Path,
     current_dir: &Path,
     prefix: &str,
 ) -> Result<(), String> {
@@ -340,7 +335,7 @@ fn add_dir_to_zip<W: Write + Seek>(
             format!("{prefix}/{name}")
         };
         if meta.is_dir() {
-            add_dir_to_zip(zw, base_dir, &path, &rel)?;
+            add_dir_to_zip(zw, &path, &rel)?;
         } else if meta.is_file() {
             zw.start_file(&rel, opts)
                 .map_err(|e| format!("Zip write error: {e}"))?;
@@ -364,7 +359,7 @@ pub fn export_instance_zip(instance_dir: &Path, output_zip: &Path) -> Result<Pat
     for sub in EXPORT_INCLUDE_DIRS {
         let dir = instance_dir.join(sub);
         if dir.is_dir() {
-            add_dir_to_zip(&mut zw, instance_dir, &dir, sub)?;
+            add_dir_to_zip(&mut zw, &dir, sub)?;
         }
     }
     let options_txt = instance_dir.join("options.txt");
