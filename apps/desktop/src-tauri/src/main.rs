@@ -4,6 +4,7 @@
 use prismfork_core::{
     auth_msa::{self, DevicePollResult},
     coop,
+    curseforge::{self, CurseForgeFingerprintMatch, CurseForgeModHit},
     db::{self, AccountRecord, InstanceRecord, JavaInstallRecord, PlaytimeStats},
     instance_ops::{self, ContentItem},
     java::{self, DiscoveredJava},
@@ -13,7 +14,8 @@ use prismfork_core::{
     mc_runtime::{self, LaunchAuthContext},
     meta::{self, MojangVersionSummary},
     mod_bisect::ModBisectState,
-    modrinth::{self, ModrinthProjectHit},
+    modpacks,
+    modrinth::{self, ModrinthProjectHit, ModrinthVersion},
     play_hub::{self, DiscoveredWorld},
     secrets,
     server_jar,
@@ -1133,9 +1135,305 @@ async fn get_playtime_stats(state: State<'_, AppState>) -> Result<PlaytimeStats,
 async fn search_modrinth(
     query: String,
     project_type: Option<String>,
+    loader: Option<String>,
+    game_version: Option<String>,
     limit: u32,
 ) -> Result<Vec<ModrinthProjectHit>, String> {
-    modrinth::search_projects(&query, project_type.as_deref(), limit)
+    modrinth::search_projects_filtered(
+        &query,
+        project_type.as_deref(),
+        loader.as_deref(),
+        game_version.as_deref(),
+        limit,
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_modrinth_versions(
+    project_id: String,
+    loader: Option<String>,
+    game_version: Option<String>,
+) -> Result<Vec<ModrinthVersion>, String> {
+    modrinth::list_project_versions(&project_id, loader.as_deref(), game_version.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallModrinthContentPayload {
+    instance_id: String,
+    category: String,
+    version_id: String,
+    install_deps: bool,
+}
+
+#[tauri::command]
+async fn install_modrinth_content(
+    state: State<'_, AppState>,
+    payload: InstallModrinthContentPayload,
+) -> Result<Vec<String>, String> {
+    let (inst, dir) = require_instance_dir(&state, &payload.instance_id).await?;
+    modrinth::install_version_into_instance(
+        &dir,
+        &payload.category,
+        &payload.version_id,
+        Some(inst.loader.as_str()),
+        Some(inst.game_version.as_str()),
+        payload.install_deps,
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallModpackPayload {
+    version_id: String,
+    name: Option<String>,
+    group_name: Option<String>,
+}
+
+#[tauri::command]
+async fn install_modrinth_modpack(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    payload: InstallModpackPayload,
+) -> Result<InstanceRecord, String> {
+    let ver = modrinth::fetch_version(&payload.version_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let file = modrinth::pick_primary_file(&ver)
+        .ok_or_else(|| "Modpack version has no downloadable .mrpack file.".to_string())?;
+    let tmp_mrpack = std::env::temp_dir().join(format!("prismfork_{}.mrpack", now_unix_secs()));
+    let client = meta::http_client().map_err(|e| e.to_string())?;
+    mc_runtime::download_file_verified(&client, &file.url, &tmp_mrpack, file.hashes.sha1.as_deref())
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let res = import_mrpack_from_path(
+        &app,
+        &state,
+        &tmp_mrpack,
+        payload.name.as_deref(),
+        payload.group_name.as_deref().unwrap_or(""),
+    )
+    .await;
+    let _ = tokio::fs::remove_file(&tmp_mrpack).await;
+    res
+}
+
+async fn import_mrpack_from_path(
+    app: &tauri::AppHandle,
+    state: &State<'_, AppState>,
+    path: &std::path::Path,
+    name_override: Option<&str>,
+    group_name: &str,
+) -> Result<InstanceRecord, String> {
+    let summary = modpacks::inspect_mrpack(path).map_err(|e| e.to_string())?;
+    let final_name = name_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&summary.name)
+        .to_string();
+
+    let inst = db::create_instance_with_dir(
+        &state.pool,
+        &state.instances_root,
+        db::NewInstanceParams {
+            name: &final_name,
+            edition: "java",
+            game_version: &summary.game_version,
+            loader: &summary.loader,
+            loader_version: summary.loader_version.as_deref(),
+            memory_mb: 4096,
+            group_name,
+        },
+    )
+    .await?;
+
+    let dir = PathBuf::from(
+        inst.instance_dir
+            .as_deref()
+            .ok_or_else(|| "Instance directory missing.".to_string())?,
+    );
+    let app_clone = app.clone();
+    let inst_id = inst.id.clone();
+    let install_res = modpacks::install_mrpack_into_instance(path, &dir, move |p| {
+        let _ = app_clone.emit(
+            "launch-progress",
+            LaunchProgressEvent {
+                instance_id: inst_id.clone(),
+                stage: p.stage,
+                message: p.message,
+                current: p.current,
+                total: p.total,
+            },
+        );
+    })
+    .await;
+
+    if let Err(e) = install_res {
+        let _ = db::remove_instance_dir_safe(&state.instances_root, &dir, &inst.id).await;
+        let _ = db::delete_instance(&state.pool, &inst.id).await;
+        return Err(e.to_string());
+    }
+    Ok(inst)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportLocalArchivePayload {
+    file_path: String,
+    name: Option<String>,
+    group_name: Option<String>,
+    game_version: Option<String>,
+}
+
+#[tauri::command]
+async fn import_local_archive(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    payload: ImportLocalArchivePayload,
+) -> Result<InstanceRecord, String> {
+    let path = PathBuf::from(payload.file_path.trim());
+    if !path.is_file() {
+        return Err("Archive file not found.".to_string());
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext == "mrpack" {
+        return import_mrpack_from_path(
+            &app,
+            &state,
+            &path,
+            payload.name.as_deref(),
+            payload.group_name.as_deref().unwrap_or(""),
+        )
+        .await;
+    }
+    if ext != "zip" {
+        return Err("Supported archive formats: .mrpack, .zip".to_string());
+    }
+    let fallback_name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Imported Instance");
+    let final_name = payload
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback_name);
+    let mc_ver = payload
+        .game_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("1.21.4");
+    let inst = db::create_instance_with_dir(
+        &state.pool,
+        &state.instances_root,
+        db::NewInstanceParams {
+            name: final_name,
+            edition: "java",
+            game_version: mc_ver,
+            loader: "vanilla",
+            loader_version: None,
+            memory_mb: 4096,
+            group_name: payload.group_name.as_deref().unwrap_or(""),
+        },
+    )
+    .await?;
+    let dir = PathBuf::from(
+        inst.instance_dir
+            .as_deref()
+            .ok_or_else(|| "Instance directory missing.".to_string())?,
+    );
+    let res = tokio::task::spawn_blocking(move || modpacks::import_generic_zip(&path, &dir))
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Err(e) = res {
+        let dir_rm = PathBuf::from(inst.instance_dir.as_deref().unwrap_or(""));
+        let _ = db::remove_instance_dir_safe(&state.instances_root, &dir_rm, &inst.id).await;
+        let _ = db::delete_instance(&state.pool, &inst.id).await;
+        return Err(e.to_string());
+    }
+    Ok(inst)
+}
+
+const CURSEFORGE_KEYRING_NAME: &str = "curseforge_api_key";
+
+#[tauri::command]
+async fn curseforge_key_status() -> Result<MsaClientIdStatus, String> {
+    if curseforge::api_key_from_env().is_some() {
+        return Ok(MsaClientIdStatus {
+            configured: true,
+            source: "env",
+        });
+    }
+    let stored = secrets::load_named_secret(CURSEFORGE_KEYRING_NAME)
+        .await
+        .map_err(|e| e.to_string())?;
+    if stored.is_some_and(|s| !s.trim().is_empty()) {
+        return Ok(MsaClientIdStatus {
+            configured: true,
+            source: "settings",
+        });
+    }
+    Ok(MsaClientIdStatus {
+        configured: false,
+        source: "none",
+    })
+}
+
+#[tauri::command]
+async fn set_curseforge_api_key(api_key: String) -> Result<(), String> {
+    let trimmed = api_key.trim();
+    if trimmed.is_empty() {
+        return secrets::delete_named_secret(CURSEFORGE_KEYRING_NAME)
+            .await
+            .map_err(|e| e.to_string());
+    }
+    secrets::store_named_secret(CURSEFORGE_KEYRING_NAME, trimmed)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+async fn resolve_curseforge_key() -> Result<String, String> {
+    let stored = secrets::load_named_secret(CURSEFORGE_KEYRING_NAME)
+        .await
+        .map_err(|e| e.to_string())?;
+    curseforge::resolve_api_key(stored.as_deref())
+        .ok_or_else(|| curseforge::CurseForgeError::MissingApiKey.to_string())
+}
+
+#[tauri::command]
+async fn search_curseforge(
+    query: String,
+    class_id: Option<u32>,
+    game_version: Option<String>,
+    limit: u32,
+) -> Result<Vec<CurseForgeModHit>, String> {
+    let key = resolve_curseforge_key().await?;
+    curseforge::search_mods(&key, &query, class_id, game_version.as_deref(), limit)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn curseforge_identify_mods(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> Result<Vec<CurseForgeFingerprintMatch>, String> {
+    let key = resolve_curseforge_key().await?;
+    let (_inst, dir) = require_instance_dir(&state, &instance_id).await?;
+    curseforge::identify_mods_in_dir(&key, &dir.join("mods"))
         .await
         .map_err(|e| e.to_string())
 }
@@ -1224,6 +1522,14 @@ fn main() {
             scan_coop_link,
             get_playtime_stats,
             search_modrinth,
+            list_modrinth_versions,
+            install_modrinth_content,
+            install_modrinth_modpack,
+            import_local_archive,
+            curseforge_key_status,
+            set_curseforge_api_key,
+            search_curseforge,
+            curseforge_identify_mods,
             get_paper_versions,
             ping_minecraft_server,
         ])

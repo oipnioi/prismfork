@@ -310,10 +310,119 @@ async function loadLogTail() {
   }
 }
 
+// Modrinth inline installer & CurseForge fingerprint identifier
+interface ModrinthHit {
+  project_id: string
+  title: string
+  description: string
+  downloads: number
+}
+interface ModrinthVer {
+  id: string
+  version_number: string
+  version_type: string
+}
+interface CfMatch {
+  fileName: string
+  modId: number
+  displayName: string
+}
+
+const showModrinthDrawer = ref(false)
+const mrQuery = ref('')
+const mrResults = ref<ModrinthHit[]>([])
+const mrSelected = ref<ModrinthHit | null>(null)
+const mrVersions = ref<ModrinthVer[]>([])
+const mrInstallDeps = ref(true)
+const mrBusy = ref(false)
+const cfMatches = ref<CfMatch[]>([])
+
+function mrProjectTypeForTab(tab: TabId): string {
+  if (tab === 'resourcepacks') return 'resourcepack'
+  if (tab === 'shaderpacks') return 'shader'
+  if (tab === 'datapacks') return 'datapack'
+  return 'mod'
+}
+
+async function runMrSearch() {
+  if (!props.isTauri || !mrQuery.value.trim()) return
+  mrBusy.value = true
+  mrSelected.value = null
+  mrVersions.value = []
+  errorMsg.value = null
+  try {
+    mrResults.value = await invoke<ModrinthHit[]>('search_modrinth', {
+      query: mrQuery.value.trim(),
+      projectType: mrProjectTypeForTab(activeTab.value),
+      loader: activeTab.value === 'mods' ? props.instance.loader : null,
+      gameVersion: props.instance.gameVersion,
+      limit: 15,
+    })
+  } catch (e) {
+    errorMsg.value = String(e)
+  } finally {
+    mrBusy.value = false
+  }
+}
+
+async function pickMrProject(hit: ModrinthHit) {
+  mrSelected.value = hit
+  mrVersions.value = []
+  errorMsg.value = null
+  try {
+    mrVersions.value = await invoke<ModrinthVer[]>('list_modrinth_versions', {
+      projectId: hit.project_id,
+      loader: activeTab.value === 'mods' ? props.instance.loader : null,
+      gameVersion: props.instance.gameVersion,
+    })
+  } catch (e) {
+    errorMsg.value = String(e)
+  }
+}
+
+async function installMrVersion(versionId: string) {
+  if (!props.isTauri) return
+  mrBusy.value = true
+  errorMsg.value = null
+  noticeMsg.value = null
+  try {
+    const files = await invoke<string[]>('install_modrinth_content', {
+      payload: {
+        instanceId: props.instance.id,
+        category: activeTab.value,
+        versionId,
+        installDeps: activeTab.value === 'mods' && mrInstallDeps.value,
+      },
+    })
+    noticeMsg.value = `Installed ${files.join(', ')}.`
+    await loadContent(activeTab.value)
+  } catch (e) {
+    errorMsg.value = String(e)
+  } finally {
+    mrBusy.value = false
+  }
+}
+
+async function identifyCfMods() {
+  if (!props.isTauri) return
+  errorMsg.value = null
+  noticeMsg.value = null
+  try {
+    cfMatches.value = await invoke<CfMatch[]>('curseforge_identify_mods', {
+      instanceId: props.instance.id,
+    })
+    noticeMsg.value = `Matched ${cfMatches.value.length} mod(s) via CurseForge fingerprint.`
+  } catch (e) {
+    errorMsg.value = String(e)
+  }
+}
+
 watch(
   activeTab,
   (tab) => {
     contentSearch.value = ''
+    showModrinthDrawer.value = false
+    cfMatches.value = []
     if (isContentTab.value) {
       void loadContent(tab)
       if (tab === 'mods') void refreshBisectStatus()
@@ -485,6 +594,22 @@ function formatSize(bytes: number): string {
             />
             <div class="flex flex-wrap items-center gap-2">
               <button
+                v-if="isToggleableTab"
+                type="button"
+                class="rounded-[8px] border border-[#10B981]/35 bg-[#10B981]/[0.12] px-3 py-1.5 font-semibold text-[#34D399]"
+                @click="showModrinthDrawer = !showModrinthDrawer"
+              >
+                + Modrinth
+              </button>
+              <button
+                v-if="activeTab === 'mods'"
+                type="button"
+                class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 text-[#FAFAFA]"
+                @click="identifyCfMods"
+              >
+                Identify (CF)
+              </button>
+              <button
                 v-if="activeTab === 'mods'"
                 type="button"
                 class="rounded-[8px] border border-[#10B981]/35 bg-[#10B981]/[0.12] px-3 py-1.5 font-semibold text-[#34D399]"
@@ -507,6 +632,72 @@ function formatSize(bytes: number): string {
               >
                 Refresh
               </button>
+            </div>
+          </div>
+
+          <!-- Modrinth Inline Install Drawer -->
+          <div
+            v-if="showModrinthDrawer && isToggleableTab"
+            class="space-y-2 rounded-[10px] border border-[#10B981]/30 bg-[#0F1714] p-3 text-[11px]"
+          >
+            <form class="flex flex-wrap items-center gap-2" @submit.prevent="runMrSearch">
+              <input
+                v-model="mrQuery"
+                :placeholder="`Search Modrinth ${mrProjectTypeForTab(activeTab)}s for MC ${instance.gameVersion}...`"
+                class="min-w-[200px] flex-1 rounded-[8px] border border-[#262632] bg-[#0B0B0F] px-3 py-1 text-[#FAFAFA] focus:border-[#10B981] focus:outline-none"
+              />
+              <label v-if="activeTab === 'mods'" class="flex items-center gap-1.5 text-[#D4D4D8]">
+                <input v-model="mrInstallDeps" type="checkbox" class="accent-[#10B981]" />
+                Install deps
+              </label>
+              <button
+                type="submit"
+                :disabled="mrBusy"
+                class="rounded-[8px] bg-[#10B981] px-3 py-1 font-bold text-[#022C22] disabled:opacity-40"
+              >
+                Search
+              </button>
+            </form>
+            <div v-if="mrResults.length > 0" class="flex max-h-44 gap-2 overflow-hidden">
+              <div class="flex-1 space-y-1 overflow-y-auto pr-1">
+                <button
+                  v-for="hit in mrResults"
+                  :key="hit.project_id"
+                  type="button"
+                  class="block w-full rounded border px-2 py-1 text-left"
+                  :class="mrSelected?.project_id === hit.project_id ? 'border-[#10B981] bg-[#121B18]' : 'border-[#24242F] bg-[#16161D]'"
+                  @click="pickMrProject(hit)"
+                >
+                  <span class="font-semibold text-[#34D399]">{{ hit.title }}</span>
+                  <span class="ml-2 text-[#71717A]">{{ hit.downloads.toLocaleString() }} dl</span>
+                </button>
+              </div>
+              <div v-if="mrSelected" class="w-52 shrink-0 space-y-1 overflow-y-auto rounded border border-[#24242F] bg-[#0B0B0F] p-2">
+                <div class="truncate font-semibold text-[#FAFAFA]">{{ mrSelected.title }}</div>
+                <div v-if="mrVersions.length === 0" class="text-[#71717A]">No matching version.</div>
+                <button
+                  v-for="v in mrVersions.slice(0, 8)"
+                  :key="v.id"
+                  type="button"
+                  :disabled="mrBusy"
+                  class="flex w-full items-center justify-between rounded bg-[#181822] px-2 py-1 text-[#FAFAFA] hover:bg-[#10B981] hover:text-[#022C22]"
+                  @click="installMrVersion(v.id)"
+                >
+                  <span class="truncate font-mono">{{ v.version_number }}</span>
+                  <span>Install</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- CurseForge Fingerprint Results -->
+          <div
+            v-if="activeTab === 'mods' && cfMatches.length > 0"
+            class="max-h-28 overflow-y-auto rounded-[10px] border border-[#24242F] bg-[#14141A] p-2 text-[11px]"
+          >
+            <div v-for="m in cfMatches" :key="m.fileName" class="flex justify-between gap-2 py-0.5">
+              <span class="truncate font-mono text-[#A1A1AA]">{{ m.fileName }}</span>
+              <span class="text-[#34D399]">{{ m.displayName }} (#{{ m.modId }})</span>
             </div>
           </div>
 

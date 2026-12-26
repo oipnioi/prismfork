@@ -17,6 +17,23 @@ interface ModrinthProjectHit {
   downloads: number
 }
 
+interface ModrinthVersionLite {
+  id: string
+  name: string
+  version_number: string
+  version_type: string
+  game_versions: string[]
+  loaders: string[]
+}
+
+interface CurseForgeModHit {
+  id: number
+  slug: string
+  name: string
+  summary: string
+  downloadCount: number
+}
+
 const props = defineProps<{
   isTauri: boolean
 }>()
@@ -31,6 +48,7 @@ const emit = defineEmits<{
     memoryMb: number
     groupName: string
   }): void
+  (e: 'imported', inst: unknown): void
   (e: 'cancel'): void
   (e: 'help'): void
 }>()
@@ -119,6 +137,114 @@ const bedrockChannel = ref<'release' | 'preview'>('release')
 const modrinthQuery = ref('')
 const modrinthResults = ref<ModrinthProjectHit[]>([])
 const searchingModrinth = ref(false)
+const selectedModrinthHit = ref<ModrinthProjectHit | null>(null)
+const modrinthVersions = ref<ModrinthVersionLite[]>([])
+const loadingModrinthVersions = ref(false)
+const installingModpack = ref(false)
+const sourceError = ref<string | null>(null)
+
+// Import state
+const importFilePath = ref('')
+const importGameVersion = ref('1.21.4')
+const importingArchive = ref(false)
+
+// CurseForge state
+const cfQuery = ref('')
+const cfResults = ref<CurseForgeModHit[]>([])
+const searchingCf = ref(false)
+const cfKeyConfigured = ref(false)
+
+async function refreshCfStatus() {
+  if (!props.isTauri) return
+  try {
+    const st = await invoke<{ configured: boolean }>('curseforge_key_status')
+    cfKeyConfigured.value = st.configured
+  } catch {
+    cfKeyConfigured.value = false
+  }
+}
+
+watch(activeSource, (src) => {
+  sourceError.value = null
+  if (src === 'curseforge') void refreshCfStatus()
+})
+
+async function selectModrinthProject(hit: ModrinthProjectHit) {
+  selectedModrinthHit.value = hit
+  modrinthVersions.value = []
+  loadingModrinthVersions.value = true
+  sourceError.value = null
+  try {
+    modrinthVersions.value = await invoke<ModrinthVersionLite[]>('list_modrinth_versions', {
+      projectId: hit.project_id,
+      loader: null,
+      gameVersion: null,
+    })
+  } catch (e) {
+    sourceError.value = String(e)
+  } finally {
+    loadingModrinthVersions.value = false
+  }
+}
+
+async function installSelectedModpack(versionId: string) {
+  if (!props.isTauri || !selectedModrinthHit.value) return
+  installingModpack.value = true
+  sourceError.value = null
+  try {
+    const created = await invoke('install_modrinth_modpack', {
+      payload: {
+        versionId,
+        name: instanceName.value.trim() || selectedModrinthHit.value.title,
+        groupName: instanceGroup.value.trim(),
+      },
+    })
+    emit('imported', created)
+  } catch (e) {
+    sourceError.value = String(e)
+  } finally {
+    installingModpack.value = false
+  }
+}
+
+async function submitImportArchive() {
+  if (!props.isTauri || !importFilePath.value.trim()) return
+  importingArchive.value = true
+  sourceError.value = null
+  try {
+    const created = await invoke('import_local_archive', {
+      payload: {
+        filePath: importFilePath.value.trim(),
+        name: instanceName.value.trim() || null,
+        groupName: instanceGroup.value.trim(),
+        gameVersion: importGameVersion.value.trim() || null,
+      },
+    })
+    emit('imported', created)
+  } catch (e) {
+    sourceError.value = String(e)
+  } finally {
+    importingArchive.value = false
+  }
+}
+
+async function searchCurseForge() {
+  if (!props.isTauri || !cfQuery.value.trim()) return
+  searchingCf.value = true
+  sourceError.value = null
+  try {
+    cfResults.value = await invoke<CurseForgeModHit[]>('search_curseforge', {
+      query: cfQuery.value.trim(),
+      classId: 4471,
+      gameVersion: null,
+      limit: 20,
+    })
+  } catch (e) {
+    sourceError.value = String(e)
+  } finally {
+    searchingCf.value = false
+  }
+}
 
 const filteredVersions = computed(() => {
   const q = versionSearch.value.trim().toLowerCase()
@@ -170,12 +296,19 @@ async function refreshMojangVersions() {
 async function searchModrinth() {
   if (!props.isTauri || !modrinthQuery.value.trim()) return
   searchingModrinth.value = true
+  selectedModrinthHit.value = null
+  modrinthVersions.value = []
+  sourceError.value = null
   try {
     modrinthResults.value = await invoke<ModrinthProjectHit[]>('search_modrinth', {
       query: modrinthQuery.value.trim(),
       projectType: 'modpack',
+      loader: null,
+      gameVersion: null,
       limit: 20,
     })
+  } catch (e) {
+    sourceError.value = String(e)
   } finally {
     searchingModrinth.value = false
   }
@@ -421,6 +554,9 @@ function handleOk() {
         <!-- Modrinth Source -->
         <template v-else-if="activeSource === 'modrinth'">
           <h2 class="mb-2 text-[15px] font-bold text-[#FAFAFA]">Modrinth</h2>
+          <div v-if="sourceError" class="mb-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-200">
+            {{ sourceError }}
+          </div>
           <form class="mb-3 flex gap-2" @submit.prevent="searchModrinth">
             <input
               v-model="modrinthQuery"
@@ -435,20 +571,132 @@ function handleOk() {
               {{ searchingModrinth ? '...' : 'Search' }}
             </button>
           </form>
-          <div class="min-h-0 flex-1 space-y-2 overflow-y-auto rounded-[10px] border border-[#24242E] bg-[#111116] p-3">
-            <div v-if="modrinthResults.length === 0" class="py-10 text-center text-xs text-[#71717A]">
-              Search Modrinth to browse modpacks.
+          <div class="flex min-h-0 flex-1 gap-3">
+            <div class="min-h-0 flex-1 space-y-2 overflow-y-auto rounded-[10px] border border-[#24242E] bg-[#111116] p-3">
+              <div v-if="modrinthResults.length === 0" class="py-10 text-center text-xs text-[#71717A]">
+                Search Modrinth to browse & install `.mrpack` modpacks.
+              </div>
+              <button
+                v-for="hit in modrinthResults"
+                :key="hit.project_id"
+                type="button"
+                class="block w-full rounded-[8px] border px-3 py-2 text-left text-xs transition"
+                :class="
+                  selectedModrinthHit?.project_id === hit.project_id
+                    ? 'border-[#10B981] bg-[#121B18]'
+                    : 'border-[#24242F] bg-[#16161D] hover:border-[#363646]'
+                "
+                @click="selectModrinthProject(hit)"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-semibold text-[#34D399]">{{ hit.title }}</span>
+                  <span class="text-[10px] text-[#71717A]">{{ hit.downloads.toLocaleString() }} dl</span>
+                </div>
+                <div class="mt-0.5 line-clamp-2 text-[#A1A1AA]">{{ hit.description }}</div>
+              </button>
             </div>
             <div
-              v-for="hit in modrinthResults"
-              :key="hit.project_id"
+              v-if="selectedModrinthHit"
+              class="flex w-[260px] shrink-0 flex-col gap-2 overflow-y-auto rounded-[10px] border border-[#24242E] bg-[#111116] p-3 text-xs"
+            >
+              <div class="font-bold text-[#FAFAFA]">{{ selectedModrinthHit.title }}</div>
+              <div v-if="loadingModrinthVersions" class="text-[#71717A]">Loading versions...</div>
+              <div v-else-if="modrinthVersions.length === 0" class="text-[#71717A]">No versions found.</div>
+              <div
+                v-for="v in modrinthVersions.slice(0, 15)"
+                :key="v.id"
+                class="rounded-[8px] border border-[#24242F] bg-[#16161D] p-2"
+              >
+                <div class="truncate font-semibold text-[#E4E4E7]">{{ v.version_number }}</div>
+                <div class="text-[10px] text-[#71717A]">
+                  {{ v.game_versions.slice(0, 3).join(', ') }} · {{ v.loaders.join(', ') }}
+                </div>
+                <button
+                  type="button"
+                  :disabled="installingModpack"
+                  class="mt-1.5 w-full rounded bg-[#10B981] py-1 text-[11px] font-bold text-[#022C22] disabled:opacity-40"
+                  @click="installSelectedModpack(v.id)"
+                >
+                  {{ installingModpack ? 'Installing...' : 'Install Modpack' }}
+                </button>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <!-- Import Local Archive Source -->
+        <template v-else-if="activeSource === 'import'">
+          <h2 class="mb-2 text-[15px] font-bold text-[#FAFAFA]">Import (`.mrpack` / `.zip`)</h2>
+          <div v-if="sourceError" class="mb-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-200">
+            {{ sourceError }}
+          </div>
+          <form class="max-w-lg space-y-3 rounded-[10px] border border-[#24242E] bg-[#111116] p-4 text-[12px]" @submit.prevent="submitImportArchive">
+            <div>
+              <label class="mb-1 block text-[#A1A1AA]">Path to `.mrpack` or `.zip` file</label>
+              <input
+                v-model="importFilePath"
+                required
+                placeholder="C:\Users\...\pack.mrpack"
+                class="w-full rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 font-mono text-[11px] text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label class="mb-1 block text-[#A1A1AA]">Minecraft version (used for generic `.zip` only)</label>
+              <input
+                v-model="importGameVersion"
+                class="w-40 rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[#FAFAFA] focus:border-[#10B981] focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              :disabled="!isTauri || importingArchive"
+              class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-[#022C22] disabled:opacity-40"
+            >
+              {{ importingArchive ? 'Importing...' : 'Import Archive' }}
+            </button>
+            <p class="text-[11px] text-[#71717A]">
+              Archive extraction blocks path traversal (`..`), strips unsafe entries, and verifies SHA-1 for `.mrpack` downloads.
+            </p>
+          </form>
+        </template>
+
+        <!-- CurseForge Source -->
+        <template v-else-if="activeSource === 'curseforge'">
+          <h2 class="mb-2 text-[15px] font-bold text-[#FAFAFA]">CurseForge</h2>
+          <div v-if="!cfKeyConfigured" class="mb-3 rounded-lg border border-amber-400/35 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-200">
+            Configure your CurseForge API key in Settings → Services (stored in OS keyring) or set <code>PRISMFORK_CURSEFORGE_API_KEY</code>.
+          </div>
+          <div v-if="sourceError" class="mb-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-200">
+            {{ sourceError }}
+          </div>
+          <form class="mb-3 flex gap-2" @submit.prevent="searchCurseForge">
+            <input
+              v-model="cfQuery"
+              placeholder="Search CurseForge modpacks..."
+              class="flex-1 rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[12px] text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
+            />
+            <button
+              type="submit"
+              :disabled="!isTauri || searchingCf || !cfKeyConfigured"
+              class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-[12px] font-bold text-[#022C22] disabled:bg-[#1E1E28] disabled:text-[#71717A]"
+            >
+              {{ searchingCf ? '...' : 'Search' }}
+            </button>
+          </form>
+          <div class="min-h-0 flex-1 space-y-2 overflow-y-auto rounded-[10px] border border-[#24242E] bg-[#111116] p-3">
+            <div v-if="cfResults.length === 0" class="py-10 text-center text-xs text-[#71717A]">
+              Search CurseForge modpacks using your API key.
+            </div>
+            <div
+              v-for="hit in cfResults"
+              :key="hit.id"
               class="rounded-[8px] border border-[#24242F] bg-[#16161D] px-3 py-2 text-xs"
             >
               <div class="flex items-center justify-between gap-2">
-                <span class="font-semibold text-[#34D399]">{{ hit.title }}</span>
-                <span class="text-[10px] text-[#71717A]">{{ hit.downloads.toLocaleString() }} dl</span>
+                <span class="font-semibold text-[#34D399]">{{ hit.name }}</span>
+                <span class="text-[10px] text-[#71717A]">{{ hit.downloadCount.toLocaleString() }} dl</span>
               </div>
-              <div class="mt-0.5 line-clamp-2 text-[#A1A1AA]">{{ hit.description }}</div>
+              <div class="mt-0.5 line-clamp-2 text-[#A1A1AA]">{{ hit.summary }}</div>
             </div>
           </div>
         </template>

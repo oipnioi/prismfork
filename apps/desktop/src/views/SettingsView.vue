@@ -86,6 +86,8 @@ const replaceToolbar = ref(false)
 const editOnDoubleClick = ref(false)
 const msaClientIdInput = ref('')
 const msaClientStatus = ref<MsaClientIdStatus>({ configured: false, source: 'none' })
+const cfKeyInput = ref('')
+const cfKeyStatus = ref<MsaClientIdStatus>({ configured: false, source: 'none' })
 const folderInstances = ref('instances')
 const folderTemplates = ref('templates')
 const folderIcons = ref('icons')
@@ -156,11 +158,37 @@ async function refreshMsaClientStatus() {
   }
 }
 
+async function refreshCfKeyStatus() {
+  if (!props.isTauri) return
+  try {
+    cfKeyStatus.value = await invoke<MsaClientIdStatus>('curseforge_key_status')
+  } catch (e) {
+    accountError.value = String(e)
+  }
+}
+
+async function saveCfApiKey() {
+  accountError.value = null
+  accountNotice.value = null
+  try {
+    await invoke('set_curseforge_api_key', { apiKey: cfKeyInput.value.trim() })
+    cfKeyInput.value = ''
+    await refreshCfKeyStatus()
+    accountNotice.value = cfKeyStatus.value.configured
+      ? 'Saved CurseForge API key in OS keyring.'
+      : 'Cleared CurseForge API key from OS keyring.'
+  } catch (e) {
+    accountError.value = String(e)
+  }
+}
+
 watch(
   activeCategory,
   (cat) => {
     if (cat === 'accounts') {
       void refreshMsaClientStatus()
+    } else if (cat === 'services') {
+      void refreshCfKeyStatus()
     }
   },
   { immediate: true },
@@ -662,6 +690,46 @@ onBeforeUnmount(() => {
                 class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 text-[11px] font-semibold text-[#FAFAFA] hover:border-[#10B981] disabled:opacity-40"
               >
                 Save Client ID
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Services -->
+        <div v-else-if="activeCategory === 'services'" class="max-w-xl space-y-4 text-[12px]">
+          <h3 class="border-b border-[#22222B] pb-1 text-[13px] font-bold text-[#FAFAFA]">Services & API Keys</h3>
+          <div class="rounded-[10px] border border-[#24242F] bg-[#14141A] p-4">
+            <div class="flex items-center justify-between gap-2">
+              <div class="font-semibold text-[#E4E4E7]">CurseForge API Key</div>
+              <span
+                class="rounded px-2 py-0.5 text-[10px] font-semibold"
+                :class="cfKeyStatus.configured ? 'bg-[#10B981]/15 text-[#34D399]' : 'bg-amber-500/15 text-amber-300'"
+              >
+                {{
+                  cfKeyStatus.source === 'env'
+                    ? 'Configured (env)'
+                    : cfKeyStatus.source === 'settings'
+                      ? 'Configured (keyring)'
+                      : 'Not configured'
+                }}
+              </span>
+            </div>
+            <p class="mt-1 text-[11px] text-[#71717A]">
+              Stored exclusively in your OS keyring (never in SQLite). Env var <code>PRISMFORK_CURSEFORGE_API_KEY</code> overrides this key. Submit empty to clear.
+            </p>
+            <form class="mt-3 flex gap-2" @submit.prevent="saveCfApiKey">
+              <input
+                v-model="cfKeyInput"
+                type="password"
+                placeholder="Paste CurseForge API key..."
+                class="flex-1 rounded-[8px] border border-[#262632] bg-[#0B0B0F] px-3 py-1.5 font-mono text-[11px] text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
+              />
+              <button
+                type="submit"
+                :disabled="!isTauri"
+                class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-[11px] font-bold text-[#022C22] disabled:opacity-40"
+              >
+                Save Key
               </button>
             </form>
           </div>

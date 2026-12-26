@@ -99,10 +99,40 @@ pub async fn load_msa_secrets(
 }
 
 pub async fn delete_msa_secrets(account_id: &str) -> Result<(), SecretStoreError> {
-    let key = keyring_key(account_id);
+    delete_named_secret(&keyring_key(account_id)).await
+}
 
+pub async fn store_named_secret(key: &str, value: &str) -> Result<(), SecretStoreError> {
+    let key_owned = key.to_string();
+    let val_owned = value.to_string();
     run_on_os_thread(move || {
-        let entry = keyring::Entry::new(KEYRING_SERVICE, &key)
+        let entry = keyring::Entry::new(KEYRING_SERVICE, &key_owned)
+            .map_err(|e| SecretStoreError::Keyring(e.to_string()))?;
+        entry
+            .set_password(&val_owned)
+            .map_err(|e| SecretStoreError::Keyring(e.to_string()))
+    })
+    .await
+}
+
+pub async fn load_named_secret(key: &str) -> Result<Option<String>, SecretStoreError> {
+    let key_owned = key.to_string();
+    run_on_os_thread(move || {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, &key_owned)
+            .map_err(|e| SecretStoreError::Keyring(e.to_string()))?;
+        match entry.get_password() {
+            Ok(v) => Ok(Some(v)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(SecretStoreError::Keyring(e.to_string())),
+        }
+    })
+    .await
+}
+
+pub async fn delete_named_secret(key: &str) -> Result<(), SecretStoreError> {
+    let key_owned = key.to_string();
+    run_on_os_thread(move || {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, &key_owned)
             .map_err(|e| SecretStoreError::Keyring(e.to_string()))?;
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),

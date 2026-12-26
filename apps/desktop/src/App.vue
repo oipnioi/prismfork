@@ -373,6 +373,14 @@ async function handleDeleteInstance(id: string) {
   }
 }
 
+function handleImportedInstance(inst: unknown) {
+  const rec = inst as InstanceRecord
+  instances.value.unshift(rec)
+  selectedId.value = rec.id
+  activeNav.value = 'instances'
+  void refreshInstances()
+}
+
 function handleInstanceUpdated(updated: InstanceRecord) {
   instances.value = instances.value.map((i) => (i.id === updated.id ? updated : i))
 }
@@ -1077,6 +1085,7 @@ onBeforeUnmount(() => {
           v-else-if="activeNav === 'create'"
           :is-tauri="isTauri"
           @created="handleCreateFromView"
+          @imported="handleImportedInstance"
           @cancel="activeNav = 'instances'"
           @help="showHelpModal = true"
         />
