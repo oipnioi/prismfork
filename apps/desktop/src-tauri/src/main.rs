@@ -20,8 +20,16 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::State;
 use tokio::sync::Mutex;
+
+fn now_unix_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
 
 struct PendingMsaLogin {
     client_id: String,
@@ -232,7 +240,7 @@ async fn msa_start_login(state: State<'_, AppState>) -> Result<MsaDeviceStartVie
         .map_err(|e| e.to_string())?;
 
     let interval = resp.interval.max(3);
-    let expires_at_unix = chrono::Utc::now().timestamp() + resp.expires_in as i64;
+    let expires_at_unix = now_unix_secs() + resp.expires_in as i64;
     let mut guard = state.pending_msa.lock().await;
     *guard = Some(PendingMsaLogin {
         client_id,
@@ -272,7 +280,7 @@ async fn msa_poll_login(state: State<'_, AppState>) -> Result<MsaPollView, Strin
         }
     };
 
-    if chrono::Utc::now().timestamp() >= expires_at {
+    if now_unix_secs() >= expires_at {
         let mut guard = state.pending_msa.lock().await;
         *guard = None;
         return Ok(MsaPollView {
