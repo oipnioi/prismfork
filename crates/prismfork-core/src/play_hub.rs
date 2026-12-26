@@ -247,6 +247,36 @@ pub fn parse_servers_dat(bytes: &[u8]) -> Vec<(String, String)> {
     out
 }
 
+/// Writes Minecraft's uncompressed NBT `servers.dat` from `(name, ip)` pairs.
+pub fn write_servers_dat(path: &Path, entries: &[(String, String)]) -> Result<(), String> {
+    fn write_nbt_str(buf: &mut Vec<u8>, s: &str) {
+        let bytes = s.as_bytes();
+        let len = bytes.len().min(u16::MAX as usize);
+        buf.extend_from_slice(&(len as u16).to_be_bytes());
+        buf.extend_from_slice(&bytes[..len]);
+    }
+    let mut buf = vec![10]; // root compound
+    write_nbt_str(&mut buf, "");
+    buf.push(9); // list tag
+    write_nbt_str(&mut buf, "servers");
+    buf.push(10); // compound element
+    buf.extend_from_slice(&(entries.len() as i32).to_be_bytes());
+    for (name, ip) in entries {
+        buf.push(8);
+        write_nbt_str(&mut buf, "name");
+        write_nbt_str(&mut buf, name);
+        buf.push(8);
+        write_nbt_str(&mut buf, "ip");
+        write_nbt_str(&mut buf, ip);
+        buf.push(0); // end compound
+    }
+    buf.push(0); // end root compound
+    let tmp = path.with_extension("dat.tmp");
+    std::fs::write(&tmp, &buf).map_err(|e| format!("Failed to write servers.dat: {e}"))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("Failed to commit servers.dat: {e}"))?;
+    Ok(())
+}
+
 pub async fn scan_all_instances(instances: &[(String, String, std::path::PathBuf)]) -> PlayHubSnapshot {
     let mut worlds = Vec::new();
     let mut servers = Vec::new();

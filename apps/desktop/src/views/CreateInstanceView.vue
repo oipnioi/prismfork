@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 export interface MojangVersionRow {
   id: string
@@ -15,6 +16,8 @@ interface ModrinthProjectHit {
   description: string
   project_type: string
   downloads: number
+  icon_url?: string | null
+  author?: string | null
 }
 
 interface ModrinthVersionLite {
@@ -24,6 +27,14 @@ interface ModrinthVersionLite {
   version_type: string
   game_versions: string[]
   loaders: string[]
+}
+
+interface LaunchProgressPayload {
+  instanceId: string
+  stage: string
+  message: string
+  current: number
+  total: number
 }
 
 interface CurseForgeModHit {
@@ -36,6 +47,8 @@ interface CurseForgeModHit {
 
 const props = defineProps<{
   isTauri: boolean
+  defaultMemoryMb?: number
+  existingGroups?: string[]
 }>()
 
 const emit = defineEmits<{
@@ -70,7 +83,7 @@ type SourceId = (typeof sources)[number]['id']
 
 const activeSource = ref<SourceId>('custom')
 const instanceName = ref('')
-const instanceGroup = ref('No group')
+const instanceGroup = ref('')
 const instanceLocation = ref('Default (instances)')
 const useTemplate = ref(false)
 
@@ -83,6 +96,7 @@ const filterExperiments = ref(false)
 const versionSearch = ref('')
 const selectedVersion = ref('1.21.4')
 const mojangRows = ref<MojangVersionRow[]>([])
+const hasAllVersionsLoaded = ref(false)
 const loadingVersions = ref(false)
 const versionError = ref<string | null>(null)
 
@@ -135,18 +149,40 @@ const bedrockChannel = ref<'release' | 'preview'>('release')
 
 // Modrinth state
 const modrinthQuery = ref('')
+const modrinthSort = ref<'downloads' | 'relevance' | 'follows' | 'newest' | 'updated'>('downloads')
 const modrinthResults = ref<ModrinthProjectHit[]>([])
+const modrinthLoadedOnce = ref(false)
 const searchingModrinth = ref(false)
 const selectedModrinthHit = ref<ModrinthProjectHit | null>(null)
+const selectedModrinthVersionId = ref<string | null>(null)
 const modrinthVersions = ref<ModrinthVersionLite[]>([])
 const loadingModrinthVersions = ref(false)
 const installingModpack = ref(false)
+const installProgress = ref<LaunchProgressPayload | null>(null)
 const sourceError = ref<string | null>(null)
+let modrinthDebounce: number | null = null
+let unlistenProgress: UnlistenFn | null = null
 
 // Import state
 const importFilePath = ref('')
 const importGameVersion = ref('1.21.4')
 const importingArchive = ref(false)
+
+function normalizedGroupName(): string {
+  const g = instanceGroup.value.trim()
+  return g.toLowerCase() === 'no group' ? '' : g
+}
+
+async function browseImportArchive() {
+  if (!props.isTauri) return
+  sourceError.value = null
+  try {
+    const picked = await invoke<string | null>('pick_local_file', { filterExt: 'mrpack' })
+    if (picked) importFilePath.value = picked
+  } catch (e) {
+    sourceError.value = String(e)
+  }
+}
 
 // CurseForge state
 const cfQuery = ref('')
@@ -203,19 +239,41 @@ watch(activeSource, (src) => {
   sourceError.value = null
   extResults.value = []
   if (src === 'curseforge') void refreshCfStatus()
+  if (src === 'modrinth' && !modrinthLoadedOnce.value && props.isTauri) {
+    void searchModrinth()
+  }
+})
+
+watch([modrinthQuery, modrinthSort], () => {
+  if (activeSource.value !== 'modrinth' || !props.isTauri) return
+  if (modrinthDebounce !== null) window.clearTimeout(modrinthDebounce)
+  modrinthDebounce = window.setTimeout(() => {
+    void searchModrinth()
+  }, 350)
+})
+
+watch([filterSnapshots, filterBetas, filterAlphas, filterExperiments], () => {
+  const needsAll =
+    filterSnapshots.value || filterBetas.value || filterAlphas.value || filterExperiments.value
+  if (needsAll && !hasAllVersionsLoaded.value && props.isTauri) {
+    void refreshMojangVersions(true)
+  }
 })
 
 async function selectModrinthProject(hit: ModrinthProjectHit) {
   selectedModrinthHit.value = hit
+  selectedModrinthVersionId.value = null
   modrinthVersions.value = []
   loadingModrinthVersions.value = true
   sourceError.value = null
   try {
-    modrinthVersions.value = await invoke<ModrinthVersionLite[]>('list_modrinth_versions', {
+    const list = await invoke<ModrinthVersionLite[]>('list_modrinth_versions', {
       projectId: hit.project_id,
       loader: null,
       gameVersion: null,
     })
+    modrinthVersions.value = list
+    selectedModrinthVersionId.value = list[0]?.id ?? null
   } catch (e) {
     sourceError.value = String(e)
   } finally {
@@ -226,13 +284,14 @@ async function selectModrinthProject(hit: ModrinthProjectHit) {
 async function installSelectedModpack(versionId: string) {
   if (!props.isTauri || !selectedModrinthHit.value) return
   installingModpack.value = true
+  installProgress.value = { instanceId: '', stage: 'download', message: 'Downloading .mrpack...', current: 0, total: 1 }
   sourceError.value = null
   try {
     const created = await invoke('install_modrinth_modpack', {
       payload: {
         versionId,
         name: instanceName.value.trim() || selectedModrinthHit.value.title,
-        groupName: instanceGroup.value.trim(),
+        groupName: normalizedGroupName(),
       },
     })
     emit('imported', created)
@@ -240,6 +299,7 @@ async function installSelectedModpack(versionId: string) {
     sourceError.value = String(e)
   } finally {
     installingModpack.value = false
+    installProgress.value = null
   }
 }
 
@@ -252,7 +312,7 @@ async function submitImportArchive() {
       payload: {
         filePath: importFilePath.value.trim(),
         name: instanceName.value.trim() || null,
-        groupName: instanceGroup.value.trim(),
+        groupName: normalizedGroupName(),
         gameVersion: importGameVersion.value.trim() || null,
       },
     })
@@ -304,23 +364,52 @@ const filteredVersions = computed(() => {
   })
 })
 
-onMounted(() => {
-  if (props.isTauri && mojangRows.value.length === 0) {
-    void refreshMojangVersions()
+const latestReleaseId = computed(
+  () => mojangRows.value.find((r) => r.versionType.toLowerCase() === 'release')?.id ?? null,
+)
+
+onMounted(async () => {
+  if (!props.isTauri) return
+  if (mojangRows.value.length === 0) {
+    void refreshMojangVersions(false)
+  }
+  try {
+    unlistenProgress = await listen<LaunchProgressPayload>('launch-progress', (event) => {
+      if (installingModpack.value) {
+        installProgress.value = event.payload
+      }
+    })
+  } catch {
+    // Non-fatal in web preview
   }
 })
 
-async function refreshMojangVersions() {
+onBeforeUnmount(() => {
+  if (modrinthDebounce !== null) window.clearTimeout(modrinthDebounce)
+  if (unlistenProgress) {
+    unlistenProgress()
+    unlistenProgress = null
+  }
+})
+
+async function refreshMojangVersions(forceAll?: boolean) {
   if (!props.isTauri) return
+  const includeSnapshots =
+    forceAll === true ||
+    filterSnapshots.value ||
+    filterBetas.value ||
+    filterAlphas.value ||
+    filterExperiments.value
   loadingVersions.value = true
   versionError.value = null
   try {
     const list = await invoke<MojangVersionRow[]>('fetch_mojang_versions', {
-      includeSnapshots: filterSnapshots.value || filterBetas.value || filterAlphas.value || filterExperiments.value,
+      includeSnapshots,
     })
-    mojangRows.value = list.slice(0, 120)
-    if (mojangRows.value.length > 0 && !mojangRows.value.some((r) => r.id === selectedVersion.value)) {
-      selectedVersion.value = mojangRows.value[0].id
+    mojangRows.value = list
+    if (includeSnapshots) hasAllVersionsLoaded.value = true
+    if (list.length > 0 && !list.some((r) => r.id === selectedVersion.value)) {
+      selectedVersion.value = list.find((r) => r.versionType === 'release')?.id ?? list[0].id
     }
   } catch (e) {
     versionError.value = String(e)
@@ -330,9 +419,11 @@ async function refreshMojangVersions() {
 }
 
 async function searchModrinth() {
-  if (!props.isTauri || !modrinthQuery.value.trim()) return
+  if (!props.isTauri) return
   searchingModrinth.value = true
+  modrinthLoadedOnce.value = true
   selectedModrinthHit.value = null
+  selectedModrinthVersionId.value = null
   modrinthVersions.value = []
   sourceError.value = null
   try {
@@ -341,7 +432,8 @@ async function searchModrinth() {
       projectType: 'modpack',
       loader: null,
       gameVersion: null,
-      limit: 20,
+      index: modrinthSort.value,
+      limit: 24,
     })
   } catch (e) {
     sourceError.value = String(e)
@@ -350,7 +442,36 @@ async function searchModrinth() {
   }
 }
 
+const okDisabled = computed(() => {
+  if (!props.isTauri || installingModpack.value || importingArchive.value) return true
+  if (activeSource.value === 'custom' || activeSource.value === 'bedrock') return false
+  if (activeSource.value === 'modrinth') return !selectedModrinthVersionId.value
+  if (activeSource.value === 'import') return !importFilePath.value.trim()
+  return true
+})
+
+const okLabel = computed(() => {
+  if (installingModpack.value) return 'Installing...'
+  if (importingArchive.value) return 'Importing...'
+  if (activeSource.value === 'modrinth') return 'Install'
+  if (activeSource.value === 'import') return 'Import'
+  return 'OK'
+})
+
 function handleOk() {
+  if (activeSource.value === 'modrinth') {
+    if (selectedModrinthVersionId.value) {
+      void installSelectedModpack(selectedModrinthVersionId.value)
+    }
+    return
+  }
+  if (activeSource.value === 'import') {
+    void submitImportArchive()
+    return
+  }
+  if (activeSource.value !== 'custom' && activeSource.value !== 'bedrock') {
+    return
+  }
   const edition = activeSource.value === 'bedrock' ? 'bedrock' : 'java'
   const gameVersion = edition === 'bedrock' ? bedrockVersion.value.trim() || '1.21.50' : selectedVersion.value
   const loader = edition === 'bedrock'
@@ -368,8 +489,8 @@ function handleOk() {
       edition === 'java' && (loader === 'fabric' || loader === 'quilt')
         ? selectedLoaderVersion.value || null
         : null,
-    memoryMb: 4096,
-    groupName: instanceGroup.value.trim(),
+    memoryMb: props.defaultMemoryMb ?? 4096,
+    groupName: normalizedGroupName(),
   })
 }
 </script>
@@ -380,7 +501,7 @@ function handleOk() {
     <div class="flex shrink-0 items-center gap-4">
       <button
         type="button"
-        title="Instance icon (Coming in Part B)"
+        title="Instance icon"
         class="flex h-[80px] w-[80px] shrink-0 items-center justify-center rounded-[12px] border border-[#262632] bg-[#14141A] text-xl font-bold text-[#34D399]"
       >
         <svg width="34" height="34" viewBox="0 0 32 32" fill="none">
@@ -400,8 +521,13 @@ function handleOk() {
         <label class="text-right text-[#A1A1AA]">Group:</label>
         <input
           v-model="instanceGroup"
-          class="rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[#FAFAFA] focus:border-[#10B981] focus:outline-none"
+          list="pf-existing-groups"
+          placeholder="No group"
+          class="rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
         />
+        <datalist id="pf-existing-groups">
+          <option v-for="g in (existingGroups ?? [])" :key="g" :value="g" />
+        </datalist>
 
         <label class="text-right text-[#A1A1AA]">Location:</label>
         <select
@@ -464,7 +590,9 @@ function handleOk() {
                       "
                       @click="selectedVersion = row.id"
                     >
-                      <td class="px-3 py-1.5 font-medium">{{ row.id }}</td>
+                      <td class="px-3 py-1.5 font-medium">
+                        <span v-if="latestReleaseId === row.id" class="mr-1 text-[#34D399]">★</span>{{ row.id }}
+                      </td>
                       <td class="px-3 py-1.5 text-[#A1A1AA]">{{ row.releaseTime.slice(0, 10) }}</td>
                       <td class="px-3 py-1.5 text-[#A1A1AA]">{{ row.versionType }}</td>
                     </tr>
@@ -482,7 +610,7 @@ function handleOk() {
                   type="button"
                   :disabled="!isTauri || loadingVersions"
                   class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1 text-[12px] font-semibold text-[#FAFAFA] hover:border-[#3A3A4E] disabled:opacity-40"
-                  @click="refreshMojangVersions"
+                  @click="refreshMojangVersions(undefined)"
                 >
                   {{ loadingVersions ? '...' : 'Refresh' }}
                 </button>
@@ -599,6 +727,16 @@ function handleOk() {
               placeholder="Search Modrinth modpacks..."
               class="flex-1 rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[12px] text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
             />
+            <select
+              v-model="modrinthSort"
+              class="rounded-[8px] border border-[#262632] bg-[#14141A] px-2.5 py-1.5 text-[12px] text-[#FAFAFA] focus:border-[#10B981] focus:outline-none"
+            >
+              <option value="downloads">Downloads</option>
+              <option value="relevance">Relevance</option>
+              <option value="follows">Follows</option>
+              <option value="updated">Updated</option>
+              <option value="newest">Newest</option>
+            </select>
             <button
               type="submit"
               :disabled="!isTauri || searchingModrinth"
@@ -607,16 +745,36 @@ function handleOk() {
               {{ searchingModrinth ? '...' : 'Search' }}
             </button>
           </form>
+          <div
+            v-if="installingModpack && installProgress"
+            class="mb-2 rounded-[8px] border border-[#10B981]/35 bg-[#101A16] px-3 py-2 text-[11px]"
+          >
+            <div class="flex items-center justify-between text-[#D4D4D8]">
+              <span class="truncate">{{ installProgress.message }}</span>
+              <span class="font-mono text-[#34D399]">{{ installProgress.current }}/{{ installProgress.total }}</span>
+            </div>
+            <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#1E2A25]">
+              <div
+                class="h-full bg-[#10B981] transition-all"
+                :style="{
+                  width: `${installProgress.total > 0 ? Math.min(100, Math.round((installProgress.current / installProgress.total) * 100)) : 15}%`,
+                }"
+              />
+            </div>
+          </div>
           <div class="flex min-h-0 flex-1 gap-3">
             <div class="min-h-0 flex-1 space-y-2 overflow-y-auto rounded-[10px] border border-[#24242E] bg-[#111116] p-3">
-              <div v-if="modrinthResults.length === 0" class="py-10 text-center text-xs text-[#71717A]">
-                Search Modrinth to browse & install `.mrpack` modpacks.
+              <div v-if="searchingModrinth && modrinthResults.length === 0" class="py-10 text-center text-xs text-[#71717A]">
+                Loading popular modpacks from Modrinth...
+              </div>
+              <div v-else-if="modrinthResults.length === 0" class="py-10 text-center text-xs text-[#71717A]">
+                No modpacks matched your search.
               </div>
               <button
                 v-for="hit in modrinthResults"
                 :key="hit.project_id"
                 type="button"
-                class="block w-full rounded-[8px] border px-3 py-2 text-left text-xs transition"
+                class="flex w-full items-start gap-3 rounded-[8px] border px-3 py-2 text-left text-xs transition"
                 :class="
                   selectedModrinthHit?.project_id === hit.project_id
                     ? 'border-[#10B981] bg-[#121B18]'
@@ -624,11 +782,26 @@ function handleOk() {
                 "
                 @click="selectModrinthProject(hit)"
               >
-                <div class="flex items-center justify-between gap-2">
-                  <span class="font-semibold text-[#34D399]">{{ hit.title }}</span>
-                  <span class="text-[10px] text-[#71717A]">{{ hit.downloads.toLocaleString() }} dl</span>
+                <img
+                  v-if="hit.icon_url && hit.icon_url.startsWith('https://cdn.modrinth.com/')"
+                  :src="hit.icon_url"
+                  alt=""
+                  class="h-10 w-10 shrink-0 rounded-md border border-[#2A2A35] object-cover"
+                />
+                <div
+                  v-else
+                  class="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[#2A2A35] bg-[#1E1E28] text-[10px] font-bold text-[#34D399]"
+                >
+                  MP
                 </div>
-                <div class="mt-0.5 line-clamp-2 text-[#A1A1AA]">{{ hit.description }}</div>
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="truncate font-semibold text-[#34D399]">{{ hit.title }}</span>
+                    <span class="shrink-0 text-[10px] text-[#71717A]">{{ hit.downloads.toLocaleString() }} dl</span>
+                  </div>
+                  <div v-if="hit.author" class="text-[10px] text-[#71717A]">by {{ hit.author }}</div>
+                  <div class="mt-0.5 line-clamp-2 text-[#A1A1AA]">{{ hit.description }}</div>
+                </div>
               </button>
             </div>
             <div
@@ -641,7 +814,13 @@ function handleOk() {
               <div
                 v-for="v in modrinthVersions.slice(0, 15)"
                 :key="v.id"
-                class="rounded-[8px] border border-[#24242F] bg-[#16161D] p-2"
+                class="cursor-pointer rounded-[8px] border p-2 transition"
+                :class="
+                  selectedModrinthVersionId === v.id
+                    ? 'border-[#10B981] bg-[#121B18]'
+                    : 'border-[#24242F] bg-[#16161D] hover:border-[#363646]'
+                "
+                @click="selectedModrinthVersionId = v.id"
               >
                 <div class="truncate font-semibold text-[#E4E4E7]">{{ v.version_number }}</div>
                 <div class="text-[10px] text-[#71717A]">
@@ -651,7 +830,7 @@ function handleOk() {
                   type="button"
                   :disabled="installingModpack"
                   class="mt-1.5 w-full rounded bg-[#10B981] py-1 text-[11px] font-bold text-[#022C22] disabled:opacity-40"
-                  @click="installSelectedModpack(v.id)"
+                  @click.stop="installSelectedModpack(v.id)"
                 >
                   {{ installingModpack ? 'Installing...' : 'Install Modpack' }}
                 </button>
@@ -669,12 +848,22 @@ function handleOk() {
           <form class="max-w-lg space-y-3 rounded-[10px] border border-[#24242E] bg-[#111116] p-4 text-[12px]" @submit.prevent="submitImportArchive">
             <div>
               <label class="mb-1 block text-[#A1A1AA]">Path to `.mrpack` or `.zip` file</label>
-              <input
-                v-model="importFilePath"
-                required
-                placeholder="C:\Users\...\pack.mrpack"
-                class="w-full rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 font-mono text-[11px] text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
-              />
+              <div class="flex gap-2">
+                <input
+                  v-model="importFilePath"
+                  required
+                  placeholder="C:\Users\...\pack.mrpack"
+                  class="min-w-0 flex-1 rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 font-mono text-[11px] text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  :disabled="!isTauri"
+                  class="shrink-0 rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 font-semibold text-[#FAFAFA] hover:border-[#3A3A4E] disabled:opacity-40"
+                  @click="browseImportArchive"
+                >
+                  Browse...
+                </button>
+              </div>
             </div>
             <div>
               <label class="mb-1 block text-[#A1A1AA]">Minecraft version (used for generic `.zip` only)</label>
@@ -759,7 +948,7 @@ function handleOk() {
               />
             </div>
             <p class="text-[11px] text-[#71717A]">
-              Creates a Bedrock Edition entry in SQLite. Platform runtime launch wiring arrives in Part B.
+              Creates a Bedrock Edition entry. Launching uses the native Windows runtime, mcpelauncher on Linux, or Wine/CrossOver on macOS when detected.
             </p>
           </div>
         </template>
@@ -833,11 +1022,12 @@ function handleOk() {
       <div class="flex items-center gap-2">
         <button
           type="button"
-          :disabled="!isTauri"
+          :disabled="okDisabled"
+          :title="okDisabled && activeSource !== 'custom' && activeSource !== 'bedrock' ? 'Select a version/file or use a direct catalog source' : undefined"
           class="rounded-[8px] bg-[#10B981] px-5 py-1.5 text-[12px] font-bold text-[#022C22] hover:bg-[#34D399] disabled:cursor-not-allowed disabled:bg-[#1E1E28] disabled:text-[#71717A]"
           @click="handleOk"
         >
-          OK
+          {{ okLabel }}
         </button>
         <button
           type="button"

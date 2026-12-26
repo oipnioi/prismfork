@@ -42,6 +42,20 @@ pub struct ModrinthProjectHit {
     pub description: String,
     pub project_type: String,
     pub downloads: u64,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    #[serde(default)]
+    pub author: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModUpdateCandidate {
+    pub file_name: String,
+    pub current_sha1: String,
+    pub version_id: String,
+    pub version_number: String,
+    pub project_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,11 +131,30 @@ pub async fn search_projects_filtered(
     game_version: Option<&str>,
     limit: u32,
 ) -> Result<Vec<ModrinthProjectHit>, reqwest::Error> {
+    search_projects_sorted(query, project_type, loader, game_version, "relevance", limit).await
+}
+
+pub async fn search_projects_sorted(
+    query: &str,
+    project_type: Option<&str>,
+    loader: Option<&str>,
+    game_version: Option<&str>,
+    index: &str,
+    limit: u32,
+) -> Result<Vec<ModrinthProjectHit>, reqwest::Error> {
     let client = http_client()?;
     let limit_str = limit.clamp(1, 50).to_string();
+    let safe_index = match index {
+        "downloads" | "follows" | "newest" | "updated" => index,
+        _ => "relevance",
+    };
     let mut req = client
         .get(format!("{MODRINTH_API_BASE}/search"))
-        .query(&[("query", query), ("limit", limit_str.as_str())]);
+        .query(&[
+            ("query", query),
+            ("index", safe_index),
+            ("limit", limit_str.as_str()),
+        ]);
 
     let mut groups: Vec<String> = Vec::new();
     if let Some(pt) = project_type.map(str::trim).filter(|s| !s.is_empty()) {
@@ -254,6 +287,91 @@ pub async fn install_version_into_instance(
     }
 
     Ok(installed)
+}
+
+/// Checks all enabled `.jar` mods inside `mods_dir` against Modrinth's batch
+/// SHA-1 update endpoint, returning only mods that have a newer version.
+pub async fn check_mod_updates(
+    instance_dir: &Path,
+    loader: &str,
+    game_version: &str,
+) -> Result<Vec<ModUpdateCandidate>, ModrinthError> {
+    use sha1::{Digest, Sha1};
+    use std::collections::HashMap;
+
+    let mods_dir = instance_dir.join("mods");
+    if !mods_dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut hash_to_file: HashMap<String, String> = HashMap::new();
+    let entries = std::fs::read_dir(&mods_dir).map_err(|e| ModrinthError::Download(e.to_string()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.to_ascii_lowercase().ends_with(".jar") {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let mut h = Sha1::new();
+        h.update(&bytes);
+        hash_to_file.insert(hex::encode(h.finalize()), name);
+    }
+    if hash_to_file.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let loaders: Vec<&str> = if loader.is_empty() || loader.eq_ignore_ascii_case("vanilla") {
+        Vec::new()
+    } else {
+        vec![loader]
+    };
+    let hashes: Vec<&String> = hash_to_file.keys().collect();
+    let body = serde_json::json!({
+        "hashes": hashes,
+        "algorithm": "sha1",
+        "loaders": loaders,
+        "game_versions": [game_version],
+    });
+
+    let client = http_client().map_err(|e| ModrinthError::Http(e.to_string()))?;
+    let resp: HashMap<String, ModrinthVersion> = client
+        .post(format!("{MODRINTH_API_BASE}/version_files/update"))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| ModrinthError::Http(e.to_string()))?
+        .error_for_status()
+        .map_err(|e| ModrinthError::Http(e.to_string()))?
+        .json()
+        .await
+        .map_err(|e| ModrinthError::Http(e.to_string()))?;
+
+    let mut out = Vec::new();
+    for (hash, ver) in resp {
+        let Some(file_name) = hash_to_file.get(&hash) else {
+            continue;
+        };
+        let same_hash = pick_primary_file(&ver)
+            .and_then(|f| f.hashes.sha1.as_deref())
+            .is_some_and(|s| s.eq_ignore_ascii_case(&hash));
+        if same_hash {
+            continue;
+        }
+        out.push(ModUpdateCandidate {
+            file_name: file_name.clone(),
+            current_sha1: hash,
+            version_id: ver.id,
+            version_number: ver.version_number,
+            project_id: ver.project_id,
+        });
+    }
+    out.sort_by(|a, b| a.file_name.cmp(&b.file_name));
+    Ok(out)
 }
 
 #[cfg(test)]

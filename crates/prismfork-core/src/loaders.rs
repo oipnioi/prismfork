@@ -32,14 +32,15 @@ pub struct LoaderVersionEntry {
     pub stable: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LoaderLibrary {
     pub name: String,
     pub url: Option<String>,
     pub sha1: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoaderProfile {
     pub id: String,
@@ -49,7 +50,7 @@ pub struct LoaderProfile {
     pub arguments: Option<LoaderArguments>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoaderArguments {
     #[serde(default)]
     pub game: Vec<Value>,

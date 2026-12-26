@@ -200,6 +200,21 @@ const activeAccount = computed(
   () => accounts.value.find((a) => a.isDefault) ?? accounts.value[0] ?? null,
 )
 
+const existingGroups = computed(() =>
+  Array.from(
+    new Set(
+      instances.value
+        .map((i) => i.groupName?.trim() ?? '')
+        .filter((g) => g.length > 0),
+    ),
+  ).sort((a, b) => a.localeCompare(b)),
+)
+
+const defaultMemoryMb = computed(() => {
+  const raw = Number(savedSettings.value.defaultMemoryMb)
+  return Number.isFinite(raw) && raw >= 512 && raw <= 65536 ? raw : 4096
+})
+
 function formatDuration(secs: number): string {
   if (!secs || secs <= 0) return '0s'
   const mins = Math.floor(secs / 60)
@@ -1175,12 +1190,15 @@ onBeforeUnmount(() => {
           @back="activeNav = 'instances'"
           @updated="handleInstanceUpdated"
           @open-live-log="showLogModal = true"
+          @quick-play="handleQuickPlay"
         />
 
         <!-- Create / Download View (full height) -->
         <CreateInstanceView
           v-else-if="activeNav === 'create'"
           :is-tauri="isTauri"
+          :default-memory-mb="defaultMemoryMb"
+          :existing-groups="existingGroups"
           @created="handleCreateFromView"
           @imported="handleImportedInstance"
           @cancel="activeNav = 'instances'"
@@ -1459,9 +1477,13 @@ onBeforeUnmount(() => {
         <h3 class="mb-3 text-base font-semibold text-[#FAFAFA]">Change Group</h3>
         <input
           v-model="groupInput"
+          list="pf-dock-groups"
           placeholder="Group name (empty for Ungrouped)"
           class="w-full rounded-[8px] border border-[#262632] bg-[#0B0B0F] px-3 py-2 text-sm text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
         />
+        <datalist id="pf-dock-groups">
+          <option v-for="g in existingGroups" :key="g" :value="g" />
+        </datalist>
         <div class="mt-4 flex justify-end gap-2">
           <button type="button" class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 text-xs text-[#FAFAFA]" @click="showGroupModal = false">
             Cancel

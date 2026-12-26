@@ -625,9 +625,26 @@ where
                     .ok_or_else(|| RuntimeError::VersionNotFound(format!("{loader_norm} for {game_version}")))?
             }
         };
-        let profile = crate::loaders::fetch_loader_profile(&loader_norm, game_version, &resolved_ver)
-            .await
-            .map_err(|e| RuntimeError::Http(e.to_string()))?;
+        let cache_path = meta_root
+            .join("versions")
+            .join(format!("{}-{loader_norm}-{resolved_ver}.json", summary.id));
+        let profile = if let Ok(cached) = tokio::fs::read(&cache_path).await
+            && let Ok(parsed) = serde_json::from_slice::<crate::loaders::LoaderProfile>(&cached)
+        {
+            parsed
+        } else {
+            let fetched =
+                crate::loaders::fetch_loader_profile(&loader_norm, game_version, &resolved_ver)
+                    .await
+                    .map_err(|e| RuntimeError::Http(e.to_string()))?;
+            if let Some(parent) = cache_path.parent() {
+                let _ = tokio::fs::create_dir_all(parent).await;
+            }
+            if let Ok(json) = serde_json::to_vec(&fetched) {
+                let _ = tokio::fs::write(&cache_path, json).await;
+            }
+            fetched
+        };
         loader_main_class = Some(profile.main_class);
         if let Some(args) = profile.arguments {
             loader_jvm_vals = args.jvm;
@@ -720,6 +737,10 @@ where
     );
     vars.insert("auth_uuid", auth.uuid.clone());
     vars.insert("auth_access_token", auth.access_token.clone());
+    vars.insert("auth_xuid", "0".to_string());
+    vars.insert("clientid", "0".to_string());
+    vars.insert("resolution_width", "854".to_string());
+    vars.insert("resolution_height", "480".to_string());
     vars.insert("user_type", auth.user_type.to_string());
     vars.insert(
         "version_type",

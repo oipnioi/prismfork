@@ -174,6 +174,17 @@ async function openSkinModal() {
   }
 }
 
+async function browseSkinPng() {
+  if (!props.isTauri) return
+  accountError.value = null
+  try {
+    const picked = await invoke<string | null>('pick_local_file', { filterExt: 'png' })
+    if (picked) skinFilePath.value = picked
+  } catch (e) {
+    accountError.value = String(e)
+  }
+}
+
 async function submitUploadSkin() {
   if (!selectedAccount.value || !skinFilePath.value.trim()) return
   skinBusy.value = true
@@ -985,12 +996,22 @@ onBeforeUnmount(() => {
 
         <form class="space-y-2 rounded-[10px] border border-[#24242F] bg-[#0B0B0F] p-3" @submit.prevent="submitUploadSkin">
           <div class="font-semibold text-[#E4E4E7]">Upload Skin (PNG, &lt; 1 MB)</div>
-          <input
-            v-model="skinFilePath"
-            required
-            placeholder="Path to skin.png"
-            class="w-full rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 font-mono text-[11px] text-[#FAFAFA]"
-          />
+          <div class="flex gap-2">
+            <input
+              v-model="skinFilePath"
+              required
+              placeholder="Path to skin.png"
+              class="min-w-0 flex-1 rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 font-mono text-[11px] text-[#FAFAFA]"
+            />
+            <button
+              type="button"
+              :disabled="!isTauri"
+              class="shrink-0 rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 text-[11px] font-semibold text-[#FAFAFA] hover:border-[#3A3A4E] disabled:opacity-40"
+              @click="browseSkinPng"
+            >
+              Browse...
+            </button>
+          </div>
           <div class="flex items-center justify-between gap-2">
             <select v-model="skinVariant" class="rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1 text-[#FAFAFA]">
               <option value="classic">Classic (Steve)</option>

@@ -16,7 +16,7 @@ use prismfork_core::{
     meta::{self, MojangVersionSummary},
     mod_bisect::ModBisectState,
     modpacks,
-    modrinth::{self, ModrinthProjectHit, ModrinthVersion},
+    modrinth::{self, ModUpdateCandidate, ModrinthProjectHit, ModrinthVersion},
     news::{self, NewsEntry},
     play_hub::{self, DiscoveredWorld, PlayHubSnapshot},
     secrets,
@@ -90,6 +90,20 @@ struct ServerStateEvent {
 struct CoopStatusView {
     e4mc_installed: bool,
     link: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InstanceServerEntry {
+    name: String,
+    ip: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApplyModUpdateItem {
+    old_file_name: String,
+    version_id: String,
 }
 
 #[derive(Deserialize)]
@@ -331,7 +345,7 @@ async fn open_instance_folder(
 ) -> Result<(), String> {
     let (_inst, dir) = require_instance_dir(&state, &id).await?;
     let target = match subfolder.as_deref() {
-        Some(sub) if matches!(sub, "mods" | "saves" | "screenshots" | "logs" | "resourcepacks" | "shaderpacks" | "datapacks") => {
+        Some(sub) if matches!(sub, "mods" | "config" | "saves" | "screenshots" | "logs" | "resourcepacks" | "shaderpacks" | "datapacks") => {
             let p = dir.join(sub);
             let _ = std::fs::create_dir_all(&p);
             p
@@ -349,6 +363,137 @@ async fn create_instance_shortcut(state: State<'_, AppState>, id: String) -> Res
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let path = instance_ops::create_desktop_shortcut(&desktop, &inst.id, &inst.name, &exe)?;
     Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn pick_local_file(filter_ext: String) -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || instance_ops::pick_local_file_native(&filter_ext))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn add_instance_content_file(
+    state: State<'_, AppState>,
+    id: String,
+    category: String,
+    src_path: String,
+) -> Result<String, String> {
+    let (_inst, dir) = require_instance_dir(&state, &id).await?;
+    tokio::task::spawn_blocking(move || {
+        instance_ops::copy_local_content_file(&dir, &category, std::path::Path::new(&src_path))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn check_instance_mod_updates(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<ModUpdateCandidate>, String> {
+    let (inst, dir) = require_instance_dir(&state, &id).await?;
+    modrinth::check_mod_updates(&dir, &inst.loader, &inst.game_version)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn apply_instance_mod_updates(
+    state: State<'_, AppState>,
+    id: String,
+    updates: Vec<ApplyModUpdateItem>,
+) -> Result<Vec<String>, String> {
+    if updates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (inst, dir) = require_instance_dir(&state, &id).await?;
+    let snap_dir = dir.clone();
+    tokio::task::spawn_blocking(move || instance_ops::snapshot_mods_for_rollback(&snap_dir))
+        .await
+        .map_err(|e| e.to_string())??;
+
+    let mut installed_all = Vec::new();
+    for item in updates {
+        let installed = modrinth::install_version_into_instance(
+            &dir,
+            "mods",
+            &item.version_id,
+            Some(inst.loader.as_str()),
+            Some(inst.game_version.as_str()),
+            false,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        let new_primary = installed.first().cloned().unwrap_or_default();
+        if !new_primary.is_empty() && new_primary != item.old_file_name {
+            let del_dir = dir.clone();
+            let old_name = item.old_file_name;
+            let _ = tokio::task::spawn_blocking(move || {
+                instance_ops::delete_content_item(&del_dir, "mods", &old_name)
+            })
+            .await;
+        }
+        installed_all.extend(installed);
+    }
+    Ok(installed_all)
+}
+
+#[tauri::command]
+async fn has_instance_mods_rollback(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    let (_inst, dir) = require_instance_dir(&state, &id).await?;
+    Ok(instance_ops::has_mods_rollback(&dir))
+}
+
+#[tauri::command]
+async fn restore_instance_mods_rollback(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let (_inst, dir) = require_instance_dir(&state, &id).await?;
+    tokio::task::spawn_blocking(move || instance_ops::restore_mods_rollback(&dir))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn list_instance_servers(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<InstanceServerEntry>, String> {
+    let (_inst, dir) = require_instance_dir(&state, &id).await?;
+    let path = dir.join("servers.dat");
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let bytes = tokio::fs::read(&path).await.map_err(|e| e.to_string())?;
+    Ok(play_hub::parse_servers_dat(&bytes)
+        .into_iter()
+        .map(|(name, ip)| InstanceServerEntry { name, ip })
+        .collect())
+}
+
+#[tauri::command]
+async fn save_instance_servers(
+    state: State<'_, AppState>,
+    id: String,
+    entries: Vec<InstanceServerEntry>,
+) -> Result<(), String> {
+    let (_inst, dir) = require_instance_dir(&state, &id).await?;
+    let path = dir.join("servers.dat");
+    let pairs: Vec<(String, String)> = entries
+        .into_iter()
+        .filter(|e| !e.ip.trim().is_empty())
+        .map(|e| {
+            let ip = e.ip.trim().to_string();
+            let name = if e.name.trim().is_empty() {
+                ip.clone()
+            } else {
+                e.name.trim().to_string()
+            };
+            (name, ip)
+        })
+        .collect();
+    tokio::task::spawn_blocking(move || play_hub::write_servers_dat(&path, &pairs))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -801,7 +946,7 @@ async fn launch_instance(
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "Instance not found.".to_string())?;
     if inst.edition != "java" {
-        return Err("Bedrock Edition launch wiring arrives in Slice B6.".to_string());
+        return Err("Use the Bedrock launcher for Bedrock Edition instances.".to_string());
     }
 
     {
@@ -1614,13 +1759,15 @@ async fn search_modrinth(
     project_type: Option<String>,
     loader: Option<String>,
     game_version: Option<String>,
+    index: Option<String>,
     limit: u32,
 ) -> Result<Vec<ModrinthProjectHit>, String> {
-    modrinth::search_projects_filtered(
+    modrinth::search_projects_sorted(
         &query,
         project_type.as_deref(),
         loader.as_deref(),
         game_version.as_deref(),
+        index.as_deref().unwrap_or("relevance"),
         limit,
     )
     .await
@@ -1702,6 +1849,16 @@ async fn install_modrinth_modpack(
     res
 }
 
+async fn resolve_default_memory_mb(pool: &SqlitePool) -> i64 {
+    db::get_setting(pool, "defaultMemoryMb")
+        .await
+        .ok()
+        .flatten()
+        .and_then(|s| s.parse::<i64>().ok())
+        .map(|m| m.clamp(512, 65536))
+        .unwrap_or(4096)
+}
+
 async fn import_mrpack_from_path(
     app: &tauri::AppHandle,
     state: &State<'_, AppState>,
@@ -1715,6 +1872,7 @@ async fn import_mrpack_from_path(
         .filter(|s| !s.is_empty())
         .unwrap_or(&summary.name)
         .to_string();
+    let default_mem = resolve_default_memory_mb(&state.pool).await;
 
     let inst = db::create_instance_with_dir(
         &state.pool,
@@ -1725,7 +1883,7 @@ async fn import_mrpack_from_path(
             game_version: &summary.game_version,
             loader: &summary.loader,
             loader_version: summary.loader_version.as_deref(),
-            memory_mb: 4096,
+            memory_mb: default_mem,
             group_name,
         },
     )
@@ -1813,6 +1971,7 @@ async fn import_local_archive(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("1.21.4");
+    let default_mem = resolve_default_memory_mb(&state.pool).await;
     let inst = db::create_instance_with_dir(
         &state.pool,
         &state.instances_root,
@@ -1822,7 +1981,7 @@ async fn import_local_archive(
             game_version: mc_ver,
             loader: "vanilla",
             loader_version: None,
-            memory_mb: 4096,
+            memory_mb: default_mem,
             group_name: payload.group_name.as_deref().unwrap_or(""),
         },
     )
@@ -1966,6 +2125,14 @@ fn main() {
             create_instance_shortcut,
             delete_instance,
             fetch_loader_versions,
+            pick_local_file,
+            add_instance_content_file,
+            check_instance_mod_updates,
+            apply_instance_mod_updates,
+            has_instance_mods_rollback,
+            restore_instance_mods_rollback,
+            list_instance_servers,
+            save_instance_servers,
             list_instance_content,
             toggle_instance_content,
             delete_instance_content,

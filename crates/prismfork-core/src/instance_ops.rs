@@ -72,6 +72,131 @@ fn resolve_child_strict(parent: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(canon_child)
 }
 
+pub fn copy_local_content_file(
+    instance_dir: &Path,
+    category: &str,
+    src_path: &Path,
+) -> Result<String, String> {
+    let cat = validate_category(category)?;
+    if !matches!(cat, "mods" | "resourcepacks" | "shaderpacks" | "datapacks") {
+        return Err(format!("Adding files is not supported for {cat}"));
+    }
+    if !src_path.is_file() {
+        return Err("Source file does not exist.".to_string());
+    }
+    let file_name = src_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Invalid filename.".to_string())?
+        .to_string();
+    if !is_safe_single_segment_name(&file_name) {
+        return Err(format!("Unsafe filename: {file_name}"));
+    }
+    let target_dir = instance_dir.join(cat);
+    std::fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
+    let dst = target_dir.join(&file_name);
+    if dst.exists()
+        && std::fs::canonicalize(src_path).ok() == std::fs::canonicalize(&dst).ok()
+    {
+        return Ok(file_name);
+    }
+    std::fs::copy(src_path, &dst).map_err(|e| format!("Failed to copy file: {e}"))?;
+    Ok(file_name)
+}
+
+const ROLLBACK_DIR: &str = ".pf_rollback";
+
+pub fn has_mods_rollback(instance_dir: &Path) -> bool {
+    instance_dir.join(ROLLBACK_DIR).join("mods").is_dir()
+}
+
+/// Saves a snapshot of `mods/` before applying updates so users can roll back cleanly.
+pub fn snapshot_mods_for_rollback(instance_dir: &Path) -> Result<(), String> {
+    let mods_dir = instance_dir.join("mods");
+    if !mods_dir.is_dir() {
+        return Ok(());
+    }
+    let snap_dir = instance_dir.join(ROLLBACK_DIR).join("mods");
+    if snap_dir.exists() {
+        std::fs::remove_dir_all(&snap_dir).map_err(|e| e.to_string())?;
+    }
+    copy_dir_recursive(&mods_dir, &snap_dir)
+}
+
+/// Restores `mods/` from the last rollback snapshot.
+pub fn restore_mods_rollback(instance_dir: &Path) -> Result<(), String> {
+    let snap_dir = instance_dir.join(ROLLBACK_DIR).join("mods");
+    if !snap_dir.is_dir() {
+        return Err("No rollback snapshot available.".to_string());
+    }
+    let mods_dir = instance_dir.join("mods");
+    if mods_dir.exists() {
+        std::fs::remove_dir_all(&mods_dir).map_err(|e| e.to_string())?;
+    }
+    copy_dir_recursive(&snap_dir, &mods_dir)
+}
+
+/// Opens a native OS file dialog without adding extra dependencies or shell interpolation.
+pub fn pick_local_file_native(filter_ext: &str) -> Result<Option<String>, String> {
+    let clean_ext = filter_ext.trim().trim_start_matches('.').to_ascii_lowercase();
+    #[cfg(windows)]
+    {
+        let filter = match clean_ext.as_str() {
+            "mrpack" => "Modpack / Zip (*.mrpack;*.zip)|*.mrpack;*.zip|All files (*.*)|*.*",
+            "jar" => "Mods / Packs (*.jar;*.zip)|*.jar;*.zip|All files (*.*)|*.*",
+            "png" => "PNG Images (*.png)|*.png|All files (*.*)|*.*",
+            _ => "All files (*.*)|*.*",
+        };
+        let script = concat!(
+            "Add-Type -AssemblyName System.Windows.Forms; ",
+            "$d = New-Object System.Windows.Forms.OpenFileDialog; ",
+            "$d.Filter = $env:PF_FILTER; ",
+            "if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.FileName) }"
+        );
+        let mut cmd = std::process::Command::new("powershell");
+        cmd.args(["-NoProfile", "-STA", "-Command", script])
+            .env("PF_FILTER", filter);
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let out = cmd
+            .output()
+            .map_err(|e| format!("Failed to open file dialog: {e}"))?;
+        if !out.status.success() {
+            return Err("File dialog failed.".to_string());
+        }
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        Ok(if s.is_empty() { None } else { Some(s) })
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = clean_ext;
+        let out = std::process::Command::new("osascript")
+            .args(["-e", "POSIX path of (choose file)"])
+            .output()
+            .map_err(|e| format!("Failed to open file dialog: {e}"))?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        Ok(if s.is_empty() { None } else { Some(s) })
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = clean_ext;
+        let out = std::process::Command::new("zenity")
+            .args(["--file-selection"])
+            .output()
+            .map_err(|e| format!("Install zenity or paste path directly: {e}"))?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        Ok(if s.is_empty() { None } else { Some(s) })
+    }
+}
+
 pub fn list_content_items(instance_dir: &Path, category: &str) -> Result<Vec<ContentItem>, String> {
     let cat = validate_category(category)?;
     let dir = instance_dir.join(cat);
