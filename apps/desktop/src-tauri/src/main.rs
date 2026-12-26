@@ -2,24 +2,72 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use prismfork_core::{
+    auth_msa::{self, DevicePollResult},
     coop,
-    db::{self, AccountRecord, InstanceRecord, PlaytimeStats},
+    db::{self, AccountRecord, InstanceRecord, JavaInstallRecord, PlaytimeStats},
     java::{self, DiscoveredJava},
     meta::{self, MojangVersionSummary},
     mod_bisect::ModBisectState,
     modrinth::{self, ModrinthProjectHit},
     play_hub::{self, DiscoveredWorld},
+    secrets,
     server_jar,
     server_ping::{self, ServerPingResult},
     server_props,
     LauncherInfo,
 };
-use std::collections::BTreeMap;
+use serde::Serialize;
 use sqlx::SqlitePool;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use tauri::State;
+use tokio::sync::Mutex;
+
+struct PendingMsaLogin {
+    client_id: String,
+    device_code: String,
+    interval_secs: u64,
+    expires_at_unix: i64,
+}
 
 struct AppState {
     pool: SqlitePool,
+    instances_root: PathBuf,
+    pending_msa: Mutex<Option<PendingMsaLogin>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MsaClientIdStatus {
+    configured: bool,
+    source: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MsaDeviceStartView {
+    user_code: String,
+    verification_uri: String,
+    expires_in: u64,
+    interval: u64,
+    message: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MsaPollView {
+    status: &'static str,
+    interval_secs: u64,
+    account: Option<AccountRecord>,
+    message: Option<String>,
+}
+
+fn is_valid_setting_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 64
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'-')
 }
 
 #[tauri::command]
@@ -35,6 +83,7 @@ async fn list_instances(state: State<'_, AppState>) -> Result<Vec<InstanceRecord
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn create_instance(
     state: State<'_, AppState>,
     name: String,
@@ -42,6 +91,7 @@ async fn create_instance(
     game_version: String,
     loader: String,
     memory_mb: i64,
+    group_name: Option<String>,
 ) -> Result<InstanceRecord, String> {
     if name.trim().is_empty() {
         return Err("Instance name cannot be empty".to_string());
@@ -49,13 +99,30 @@ async fn create_instance(
     if edition != "java" && edition != "bedrock" {
         return Err("Invalid edition".to_string());
     }
-    db::create_instance(&state.pool, &name, &edition, &game_version, &loader, memory_mb)
-        .await
-        .map_err(|e| e.to_string())
+    db::create_instance_with_dir(
+        &state.pool,
+        &state.instances_root,
+        &name,
+        &edition,
+        &game_version,
+        &loader,
+        memory_mb,
+        group_name.as_deref().unwrap_or(""),
+    )
+    .await
 }
 
 #[tauri::command]
 async fn delete_instance(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let existing = db::get_instance(&state.pool, &id)
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(inst) = existing
+        && let Some(dir) = inst.instance_dir
+    {
+        db::remove_instance_dir_safe(&state.instances_root, std::path::Path::new(&dir), &inst.id)
+            .await?;
+    }
     db::delete_instance(&state.pool, &id)
         .await
         .map_err(|e| e.to_string())
@@ -84,14 +151,286 @@ async fn add_offline_account(
 
 #[tauri::command]
 async fn delete_account(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let existing = db::get_account(&state.pool, &id)
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(acc) = existing
+        && acc.account_type == "msa"
+    {
+        let _ = secrets::delete_msa_secrets(&acc.id).await;
+    }
     db::delete_account(&state.pool, &id)
         .await
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn discover_java() -> Result<Vec<DiscoveredJava>, String> {
-    Ok(java::discover_java_installs().await)
+async fn set_default_account(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    db::set_default_account(&state.pool, &id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn clear_default_account(state: State<'_, AppState>) -> Result<(), String> {
+    db::clear_default_account(&state.pool)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn move_account(
+    state: State<'_, AppState>,
+    id: String,
+    move_up: bool,
+) -> Result<Vec<AccountRecord>, String> {
+    db::move_account(&state.pool, &id, move_up)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn msa_client_id_status(state: State<'_, AppState>) -> Result<MsaClientIdStatus, String> {
+    if auth_msa::client_id_from_env().is_some() {
+        return Ok(MsaClientIdStatus {
+            configured: true,
+            source: "env",
+        });
+    }
+    let saved = db::get_setting(&state.pool, "msaClientId")
+        .await
+        .map_err(|e| e.to_string())?;
+    if saved.is_some_and(|s| !s.trim().is_empty()) {
+        return Ok(MsaClientIdStatus {
+            configured: true,
+            source: "settings",
+        });
+    }
+    Ok(MsaClientIdStatus {
+        configured: false,
+        source: "none",
+    })
+}
+
+#[tauri::command]
+async fn msa_start_login(state: State<'_, AppState>) -> Result<MsaDeviceStartView, String> {
+    let saved = db::get_setting(&state.pool, "msaClientId")
+        .await
+        .map_err(|e| e.to_string())?;
+    let client_id = auth_msa::resolve_client_id(saved.as_deref())
+        .ok_or_else(|| auth_msa::MsaAuthError::MissingClientId.to_string())?;
+
+    let resp = auth_msa::request_device_code(&client_id)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let interval = resp.interval.max(3);
+    let expires_at_unix = chrono::Utc::now().timestamp() + resp.expires_in as i64;
+    let mut guard = state.pending_msa.lock().await;
+    *guard = Some(PendingMsaLogin {
+        client_id,
+        device_code: resp.device_code,
+        interval_secs: interval,
+        expires_at_unix,
+    });
+
+    Ok(MsaDeviceStartView {
+        user_code: resp.user_code,
+        verification_uri: resp.verification_uri,
+        expires_in: resp.expires_in,
+        interval,
+        message: resp.message,
+    })
+}
+
+#[tauri::command]
+async fn msa_poll_login(state: State<'_, AppState>) -> Result<MsaPollView, String> {
+    let (client_id, device_code, interval_secs, expires_at) = {
+        let guard = state.pending_msa.lock().await;
+        match guard.as_ref() {
+            Some(p) => (
+                p.client_id.clone(),
+                p.device_code.clone(),
+                p.interval_secs,
+                p.expires_at_unix,
+            ),
+            None => {
+                return Ok(MsaPollView {
+                    status: "cancelled",
+                    interval_secs: 5,
+                    account: None,
+                    message: Some("No active Microsoft sign-in session.".to_string()),
+                });
+            }
+        }
+    };
+
+    if chrono::Utc::now().timestamp() >= expires_at {
+        let mut guard = state.pending_msa.lock().await;
+        *guard = None;
+        return Ok(MsaPollView {
+            status: "expired",
+            interval_secs,
+            account: None,
+            message: Some("Sign-in code expired. Please try again.".to_string()),
+        });
+    }
+
+    match auth_msa::poll_device_code_token(&client_id, &device_code)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        DevicePollResult::Pending => Ok(MsaPollView {
+            status: "pending",
+            interval_secs,
+            account: None,
+            message: None,
+        }),
+        DevicePollResult::SlowDown => {
+            let next_interval = interval_secs + 5;
+            let mut guard = state.pending_msa.lock().await;
+            if let Some(p) = guard.as_mut() {
+                p.interval_secs = next_interval;
+            }
+            Ok(MsaPollView {
+                status: "slowDown",
+                interval_secs: next_interval,
+                account: None,
+                message: None,
+            })
+        }
+        DevicePollResult::Expired => {
+            let mut guard = state.pending_msa.lock().await;
+            *guard = None;
+            Ok(MsaPollView {
+                status: "expired",
+                interval_secs,
+                account: None,
+                message: Some("Sign-in code expired.".to_string()),
+            })
+        }
+        DevicePollResult::Declined => {
+            let mut guard = state.pending_msa.lock().await;
+            *guard = None;
+            Ok(MsaPollView {
+                status: "declined",
+                interval_secs,
+                account: None,
+                message: Some("Sign-in request was declined.".to_string()),
+            })
+        }
+        DevicePollResult::Failed(msg) => {
+            let mut guard = state.pending_msa.lock().await;
+            *guard = None;
+            Ok(MsaPollView {
+                status: "failed",
+                interval_secs,
+                account: None,
+                message: Some(msg),
+            })
+        }
+        DevicePollResult::Authorized(tokens) => {
+            {
+                let mut guard = state.pending_msa.lock().await;
+                *guard = None;
+            }
+            let (session_secrets, summary) = auth_msa::complete_msa_login(&client_id, tokens)
+                .await
+                .map_err(|e| e.to_string())?;
+            let account = db::upsert_msa_account(
+                &state.pool,
+                &summary.username,
+                summary.uuid.as_deref(),
+                summary.skin_url.as_deref(),
+                summary.cape_url.as_deref(),
+                summary.owns_minecraft,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+
+            if let Err(err) = secrets::store_msa_secrets(&account.id, &session_secrets).await {
+                return Err(format!(
+                    "Signed in, but failed to store tokens in OS keyring: {err}"
+                ));
+            }
+
+            Ok(MsaPollView {
+                status: "authorized",
+                interval_secs,
+                account: Some(account),
+                message: None,
+            })
+        }
+    }
+}
+
+#[tauri::command]
+async fn msa_cancel_login(state: State<'_, AppState>) -> Result<(), String> {
+    let mut guard = state.pending_msa.lock().await;
+    *guard = None;
+    Ok(())
+}
+
+#[tauri::command]
+async fn msa_refresh_account(state: State<'_, AppState>, id: String) -> Result<AccountRecord, String> {
+    let account = db::get_account(&state.pool, &id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Account not found".to_string())?;
+    if account.account_type != "msa" {
+        return Err("Only Microsoft accounts can be refreshed.".to_string());
+    }
+
+    let stored = secrets::load_msa_secrets(&account.id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "No stored session found in OS keyring. Please sign in again.".to_string())?;
+
+    let saved = db::get_setting(&state.pool, "msaClientId")
+        .await
+        .map_err(|e| e.to_string())?;
+    let client_id = if !stored.msa_client_id.trim().is_empty() {
+        stored.msa_client_id.clone()
+    } else {
+        auth_msa::resolve_client_id(saved.as_deref())
+            .ok_or_else(|| auth_msa::MsaAuthError::MissingClientId.to_string())?
+    };
+
+    let (new_secrets, summary) = auth_msa::refresh_msa_session(&client_id, &stored)
+        .await
+        .map_err(|e| e.to_string())?;
+    secrets::store_msa_secrets(&account.id, &new_secrets)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    db::update_account_profile(
+        &state.pool,
+        &account.id,
+        &summary.username,
+        summary.uuid.as_deref(),
+        summary.skin_url.as_deref(),
+        summary.cape_url.as_deref(),
+        summary.owns_minecraft,
+    )
+    .await
+    .map_err(|e| e.to_string())?
+    .ok_or_else(|| "Account disappeared during refresh".to_string())
+}
+
+#[tauri::command]
+async fn discover_java(state: State<'_, AppState>) -> Result<Vec<DiscoveredJava>, String> {
+    let found = java::discover_java_installs().await;
+    db::persist_java_installs(&state.pool, &found)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(found)
+}
+
+#[tauri::command]
+async fn list_cached_java(state: State<'_, AppState>) -> Result<Vec<JavaInstallRecord>, String> {
+    db::list_java_installs(&state.pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -105,7 +444,17 @@ async fn fetch_mojang_versions(
 
 #[tauri::command]
 async fn get_setting(state: State<'_, AppState>, key: String) -> Result<Option<String>, String> {
+    if !is_valid_setting_key(&key) {
+        return Err("Invalid setting key".to_string());
+    }
     db::get_setting(&state.pool, &key)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_all_settings(state: State<'_, AppState>) -> Result<BTreeMap<String, String>, String> {
+    db::get_all_settings(&state.pool)
         .await
         .map_err(|e| e.to_string())
 }
@@ -116,16 +465,19 @@ async fn set_setting(
     key: String,
     value: String,
 ) -> Result<(), String> {
+    if !is_valid_setting_key(&key) {
+        return Err("Invalid setting key".to_string());
+    }
+    if value.len() > 4096 {
+        return Err("Setting value is too long".to_string());
+    }
     db::set_setting(&state.pool, &key, &value)
         .await
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn merge_server_properties(
-    existing: String,
-    updates: BTreeMap<String, String>,
-) -> String {
+fn merge_server_properties(existing: String, updates: BTreeMap<String, String>) -> String {
     server_props::merge_server_properties(&existing, &updates)
 }
 
@@ -185,6 +537,7 @@ fn main() {
         .unwrap_or_else(std::env::temp_dir)
         .join("PrismFork");
     let db_path = data_dir.join("prismfork.sqlite");
+    let instances_root = data_dir.join("instances");
 
     let rt = tokio::runtime::Runtime::new().expect("failed to create Tokio runtime");
     let pool = rt
@@ -192,7 +545,11 @@ fn main() {
         .expect("failed to initialize SQLite database");
 
     tauri::Builder::default()
-        .manage(AppState { pool })
+        .manage(AppState {
+            pool,
+            instances_root,
+            pending_msa: Mutex::new(None),
+        })
         .invoke_handler(tauri::generate_handler![
             get_launcher_info,
             list_instances,
@@ -201,9 +558,19 @@ fn main() {
             list_accounts,
             add_offline_account,
             delete_account,
+            set_default_account,
+            clear_default_account,
+            move_account,
+            msa_client_id_status,
+            msa_start_login,
+            msa_poll_login,
+            msa_cancel_login,
+            msa_refresh_account,
             discover_java,
+            list_cached_java,
             fetch_mojang_versions,
             get_setting,
+            get_all_settings,
             set_setting,
             merge_server_properties,
             mod_bisect_start,

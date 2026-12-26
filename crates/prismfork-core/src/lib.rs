@@ -15,6 +15,7 @@ pub mod mod_bisect;
 pub mod modrinth;
 pub mod murmur2;
 pub mod play_hub;
+pub mod secrets;
 pub mod server_jar;
 pub mod server_ping;
 pub mod server_props;

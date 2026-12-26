@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 
 export interface MojangVersionRow {
@@ -28,6 +28,7 @@ const emit = defineEmits<{
     gameVersion: string
     loader: string
     memoryMb: number
+    groupName: string
   }): void
   (e: 'cancel'): void
   (e: 'help'): void
@@ -87,13 +88,25 @@ const filteredVersions = computed(() => {
     : [{ id: '1.21.4', versionType: 'release', releaseTime: '2024-12-03' }]
   return base.filter((row) => {
     const type = row.versionType.toLowerCase()
-    if (type === 'release' && !filterReleases.value) return false
-    if (type === 'snapshot' && !filterSnapshots.value) return false
-    if (type === 'old_beta' && !filterBetas.value) return false
-    if (type === 'old_alpha' && !filterAlphas.value) return false
+    const isRelease = type === 'release'
+    const isSnapshot = type === 'snapshot'
+    const isBeta = type === 'old_beta'
+    const isAlpha = type === 'old_alpha'
+    const isExperiment = !isRelease && !isSnapshot && !isBeta && !isAlpha
+    if (isRelease && !filterReleases.value) return false
+    if (isSnapshot && !filterSnapshots.value) return false
+    if (isBeta && !filterBetas.value) return false
+    if (isAlpha && !filterAlphas.value) return false
+    if (isExperiment && !filterExperiments.value) return false
     if (q && !row.id.toLowerCase().includes(q)) return false
     return true
   })
+})
+
+onMounted(() => {
+  if (props.isTauri && mojangRows.value.length === 0) {
+    void refreshMojangVersions()
+  }
 })
 
 async function refreshMojangVersions() {
@@ -144,6 +157,7 @@ function handleOk() {
     gameVersion,
     loader,
     memoryMb: 4096,
+    groupName: instanceGroup.value.trim(),
   })
 }
 </script>

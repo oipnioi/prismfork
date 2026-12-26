@@ -25,6 +25,10 @@ interface InstanceRecord {
   gameVersion: string
   loader: string
   memoryMb: number
+  groupName: string
+  iconKey: string
+  notes: string
+  instanceDir: string | null
   lastPlayed: number | null
   totalPlaytimeSecs: number
   createdAt: number
@@ -35,6 +39,11 @@ interface AccountRecord {
   username: string
   accountType: 'msa' | 'offline'
   isDefault: boolean
+  uuid: string | null
+  skinUrl: string | null
+  capeUrl: string | null
+  ownsMinecraft: boolean
+  sortOrder: number
   createdAt: number
 }
 
@@ -59,7 +68,8 @@ const settingsCategory = ref('general')
 const editionFilter = ref<EditionFilter>('all')
 const searchQuery = ref('')
 const sortMode = ref<'name' | 'lastPlayed' | 'playtime'>('name')
-const ungroupedOpen = ref(true)
+const collapsedGroups = ref<Record<string, boolean>>({})
+const savedSettings = ref<Record<string, string>>({})
 const launcherInfo = ref<LauncherInfo | null>(null)
 const isTauri = ref(true)
 
@@ -99,6 +109,33 @@ const selectedInstance = computed(
   () => instances.value.find((i) => i.id === selectedId.value) ?? filteredInstances.value[0] ?? null,
 )
 
+const groupedInstances = computed(() => {
+  const buckets = new Map<string, InstanceRecord[]>()
+  for (const inst of filteredInstances.value) {
+    const key = inst.groupName?.trim() || t('filters.ungrouped')
+    const arr = buckets.get(key)
+    if (arr) {
+      arr.push(inst)
+    } else {
+      buckets.set(key, [inst])
+    }
+  }
+  return Array.from(buckets.entries()).sort(([a], [b]) => {
+    const ungrouped = t('filters.ungrouped')
+    if (a === ungrouped) return -1
+    if (b === ungrouped) return 1
+    return a.localeCompare(b)
+  })
+})
+
+function isGroupOpen(name: string): boolean {
+  return !collapsedGroups.value[name]
+}
+
+function toggleGroup(name: string) {
+  collapsedGroups.value[name] = !collapsedGroups.value[name]
+}
+
 const activeAccount = computed(
   () => accounts.value.find((a) => a.isDefault) ?? accounts.value[0] ?? null,
 )
@@ -118,6 +155,9 @@ function formatDuration(secs: number): string {
 
 function toggleLocale() {
   locale.value = locale.value === 'en' ? 'vi' : 'en'
+  if (isTauri.value) {
+    void invoke('set_setting', { key: 'locale', value: locale.value })
+  }
 }
 
 async function refreshInstances() {
@@ -139,6 +179,44 @@ async function runDiscoverJava() {
   javaList.value = await invoke<DiscoveredJava[]>('discover_java')
 }
 
+async function loadCachedJavaOrDiscover() {
+  if (!isTauri.value) return
+  try {
+    const cached = await invoke<DiscoveredJava[]>('list_cached_java')
+    if (cached.length > 0) {
+      javaList.value = cached
+      return
+    }
+    await runDiscoverJava()
+  } catch (e) {
+    statusMessage.value = String(e)
+  }
+}
+
+async function loadSettings() {
+  if (!isTauri.value) return
+  try {
+    const map = await invoke<Record<string, string>>('get_all_settings')
+    savedSettings.value = map
+    if (map.locale === 'en' || map.locale === 'vi') {
+      locale.value = map.locale
+    }
+    if (map.instanceSorting === 'name' || map.instanceSorting === 'lastPlayed' || map.instanceSorting === 'playtime') {
+      sortMode.value = map.instanceSorting
+    }
+  } catch (e) {
+    statusMessage.value = String(e)
+  }
+}
+
+function handleSettingsApplied(next: Record<string, string>) {
+  savedSettings.value = { ...savedSettings.value, ...next }
+  if (next.instanceSorting === 'name' || next.instanceSorting === 'lastPlayed' || next.instanceSorting === 'playtime') {
+    sortMode.value = next.instanceSorting
+  }
+  activeNav.value = 'instances'
+}
+
 function openSettings(category: string) {
   settingsCategory.value = category
   activeNav.value = 'settings'
@@ -150,6 +228,7 @@ async function handleCreateFromView(payload: {
   gameVersion: string
   loader: string
   memoryMb: number
+  groupName: string
 }) {
   statusMessage.value = null
   try {
@@ -167,24 +246,34 @@ async function handleAddOfflineFromView(username: string) {
   statusMessage.value = null
   try {
     const acc = await invoke<AccountRecord>('add_offline_account', { username })
-    accounts.value.unshift(acc)
+    accounts.value.push(acc)
   } catch (e) {
     statusMessage.value = String(e)
   }
 }
 
 async function handleDeleteInstance(id: string) {
-  await invoke('delete_instance', { id })
-  instances.value = instances.value.filter((i) => i.id !== id)
-  if (selectedId.value === id) {
-    selectedId.value = instances.value[0]?.id ?? null
+  statusMessage.value = null
+  try {
+    await invoke('delete_instance', { id })
+    instances.value = instances.value.filter((i) => i.id !== id)
+    if (selectedId.value === id) {
+      selectedId.value = instances.value[0]?.id ?? null
+    }
+    playtimeStats.value = await invoke<PlaytimeStats>('get_playtime_stats')
+  } catch (e) {
+    statusMessage.value = String(e)
   }
-  playtimeStats.value = await invoke<PlaytimeStats>('get_playtime_stats')
 }
 
 async function handleDeleteAccount(id: string) {
-  await invoke('delete_account', { id })
-  accounts.value = accounts.value.filter((a) => a.id !== id)
+  statusMessage.value = null
+  try {
+    await invoke('delete_account', { id })
+    accounts.value = accounts.value.filter((a) => a.id !== id)
+  } catch (e) {
+    statusMessage.value = String(e)
+  }
 }
 
 async function handleScanCoop() {
@@ -204,7 +293,7 @@ async function handleScanCoop() {
 onMounted(async () => {
   try {
     launcherInfo.value = await invoke<LauncherInfo>('get_launcher_info')
-    await Promise.all([refreshInstances(), refreshAccounts(), runDiscoverJava()])
+    await Promise.all([loadSettings(), refreshInstances(), refreshAccounts(), loadCachedJavaOrDiscover()])
   } catch {
     isTauri.value = false
     launcherInfo.value = {
@@ -251,9 +340,16 @@ onMounted(async () => {
           class="flex items-center gap-2 rounded-[12px] border border-[#2A2A35] bg-[#181820] py-[3px] pl-[5px] pr-2.5 text-[11px] font-medium text-[#D4D4D8] transition hover:border-[#3A3A4A] hover:bg-[#20202C] hover:text-[#FAFAFA]"
           @click="openSettings('accounts')"
         >
+          <img
+            v-if="activeAccount?.skinUrl"
+            :src="activeAccount.skinUrl"
+            alt=""
+            class="h-5 w-5 rounded-[4px] border border-[#2A2A35] object-cover"
+          />
           <span
-            v-if="activeAccount"
-            class="flex h-5 w-5 items-center justify-center rounded-[4px] bg-[#E11D48]/85 text-[10px] font-bold text-white"
+            v-else-if="activeAccount"
+            class="flex h-5 w-5 items-center justify-center rounded-[4px] text-[10px] font-bold text-white"
+            :class="activeAccount.accountType === 'msa' ? 'bg-[#10B981]/85' : 'bg-[#E11D48]/85'"
           >
             {{ activeAccount.username[0].toUpperCase() }}
           </span>
@@ -427,9 +523,10 @@ onMounted(async () => {
       <main class="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto bg-[#0B0B0F] p-5">
         <div
           v-if="statusMessage"
-          class="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+          class="flex items-center justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
         >
-          {{ statusMessage }}
+          <span>{{ statusMessage }}</span>
+          <button type="button" class="text-rose-300 hover:text-white" @click="statusMessage = null">×</button>
         </div>
 
         <!-- Instances View -->
@@ -559,26 +656,35 @@ onMounted(async () => {
             </div>
           </section>
 
-          <!-- Collapsible Ungrouped Header + Fixed-Feel Horizontal Cards -->
-          <section class="flex flex-col gap-3">
-            <button
-              type="button"
-              class="flex items-center gap-2 text-left text-[12px] font-semibold text-[#E4E4E7] hover:text-[#FAFAFA]"
-              @click="ungroupedOpen = !ungroupedOpen"
+          <!-- Collapsible Instance Groups -->
+          <section class="flex flex-col gap-4">
+            <div
+              v-if="filteredInstances.length === 0"
+              class="flex flex-col items-center justify-center rounded-[12px] border border-dashed border-[#24242F] bg-[#111116] p-10 text-center"
             >
-              <span class="text-[#A1A1AA]">{{ ungroupedOpen ? '⌄' : '›' }}</span>
-              <span>{{ t('filters.ungrouped') }}</span>
-              <span class="h-px flex-1 bg-[#22222B]" />
-            </button>
+              <div class="text-sm font-medium text-[#E4E4E7]">{{ t('empty.title') }}</div>
+              <p class="mt-1 text-xs text-[#71717A]">{{ t('empty.subtitle') }}</p>
+            </div>
 
-            <template v-if="ungroupedOpen">
+            <div v-for="[groupName, groupList] in groupedInstances" :key="groupName" class="flex flex-col gap-2.5">
+              <button
+                type="button"
+                class="flex items-center gap-2 text-left text-[12px] font-semibold text-[#E4E4E7] hover:text-[#FAFAFA]"
+                @click="toggleGroup(groupName)"
+              >
+                <span class="text-[#A1A1AA]">{{ isGroupOpen(groupName) ? '⌄' : '›' }}</span>
+                <span>{{ groupName }}</span>
+                <span class="text-[10px] font-normal text-[#71717A]">({{ groupList.length }})</span>
+                <span class="h-px flex-1 bg-[#22222B]" />
+              </button>
+
               <div
-                v-if="filteredInstances.length > 0"
+                v-if="isGroupOpen(groupName)"
                 class="grid gap-3"
                 style="grid-template-columns: repeat(auto-fill, minmax(220px, 248px))"
               >
                 <button
-                  v-for="inst in filteredInstances"
+                  v-for="inst in groupList"
                   :key="inst.id"
                   type="button"
                   class="flex items-center gap-3 rounded-[12px] px-[14px] py-[12px] text-left transition"
@@ -619,15 +725,7 @@ onMounted(async () => {
                   </div>
                 </button>
               </div>
-
-              <div
-                v-else
-                class="flex flex-col items-center justify-center rounded-[12px] border border-dashed border-[#24242F] bg-[#111116] p-10 text-center"
-              >
-                <div class="text-sm font-medium text-[#E4E4E7]">{{ t('empty.title') }}</div>
-                <p class="mt-1 text-xs text-[#71717A]">{{ t('empty.subtitle') }}</p>
-              </div>
-            </template>
+            </div>
           </section>
         </template>
 
@@ -660,10 +758,13 @@ onMounted(async () => {
           :initial-category="activeNav === 'accounts' ? 'accounts' : settingsCategory"
           :accounts="accounts"
           :java-list="javaList"
+          :saved-settings="savedSettings"
           @back="activeNav = 'instances'"
+          @settings-applied="handleSettingsApplied"
           @refresh-java="runDiscoverJava"
           @add-offline="handleAddOfflineFromView"
           @delete-account="handleDeleteAccount"
+          @accounts-changed="refreshAccounts"
         />
       </main>
 

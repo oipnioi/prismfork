@@ -14,16 +14,82 @@ pub struct DiscoveredJava {
     pub arch: String,
 }
 
+fn java_exe_name() -> &'static str {
+    if cfg!(windows) { "java.exe" } else { "java" }
+}
+
+fn collect_standard_java_dirs(candidates: &mut HashSet<PathBuf>) {
+    let exe = java_exe_name();
+
+    #[cfg(windows)]
+    {
+        let roots = [
+            std::env::var_os("ProgramFiles").map(PathBuf::from),
+            std::env::var_os("ProgramFiles(x86)").map(PathBuf::from),
+            std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Programs")),
+        ];
+        let vendors = [
+            "Eclipse Adoptium",
+            "Zulu",
+            "Microsoft",
+            "Java",
+            "Temurin",
+            "BellSoft",
+            "Amazon Corretto",
+        ];
+        for root in roots.into_iter().flatten() {
+            for vendor in vendors {
+                let vendor_dir = root.join(vendor);
+                if let Ok(entries) = std::fs::read_dir(vendor_dir) {
+                    for entry in entries.flatten() {
+                        let candidate = entry.path().join("bin").join(exe);
+                        if candidate.is_file() {
+                            candidates.insert(candidate);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let jvm_root = Path::new("/Library/Java/JavaVirtualMachines");
+        if let Ok(entries) = std::fs::read_dir(jvm_root) {
+            for entry in entries.flatten() {
+                let candidate = entry.path().join("Contents/Home/bin").join(exe);
+                if candidate.is_file() {
+                    candidates.insert(candidate);
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let jvm_roots = ["/usr/lib/jvm", "/usr/java"];
+        for root in jvm_roots {
+            if let Ok(entries) = std::fs::read_dir(root) {
+                for entry in entries.flatten() {
+                    let candidate = entry.path().join("bin").join(exe);
+                    if candidate.is_file() {
+                        candidates.insert(candidate);
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub async fn discover_java_installs() -> Vec<DiscoveredJava> {
     let mut candidates = HashSet::<PathBuf>::new();
+    let exe = java_exe_name();
 
     if let Ok(java_home) = std::env::var("JAVA_HOME") {
-        let exe = if cfg!(windows) { "java.exe" } else { "java" };
         candidates.insert(PathBuf::from(java_home).join("bin").join(exe));
     }
 
     if let Ok(path_var) = std::env::var("PATH") {
-        let exe = if cfg!(windows) { "java.exe" } else { "java" };
         for dir in std::env::split_paths(&path_var) {
             let p = dir.join(exe);
             if p.is_file() {
@@ -32,13 +98,20 @@ pub async fn discover_java_installs() -> Vec<DiscoveredJava> {
         }
     }
 
+    collect_standard_java_dirs(&mut candidates);
+
     let mut found = Vec::new();
+    let mut seen_canon = HashSet::<PathBuf>::new();
     for path in candidates {
+        let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if !seen_canon.insert(canon) {
+            continue;
+        }
         if let Some(info) = probe_java(&path).await {
             found.push(info);
         }
     }
-    found.sort_by(|a, b| b.version.cmp(&a.version));
+    found.sort_by(|a, b| crate::version::compare_versions(&b.version, &a.version));
     found
 }
 

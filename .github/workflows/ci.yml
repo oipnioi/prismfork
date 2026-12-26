@@ -9,6 +9,7 @@ jobs:
   check-and-build:
     name: Build (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -23,11 +24,16 @@ jobs:
             artifact_name: PrismFork-RS-Linux-x86_64
             tauri_args: --bundles appimage,deb
             bundle_path: target/release/bundle/**
-          - label: macOS Universal (12+)
+          - label: macOS ARM64 (12+)
             os: macos-latest
-            artifact_name: PrismFork-RS-macOS-Universal
-            tauri_args: --target universal-apple-darwin --bundles dmg,app
-            bundle_path: target/universal-apple-darwin/release/bundle/**
+            artifact_name: PrismFork-RS-macOS-arm64
+            tauri_args: --target aarch64-apple-darwin --bundles dmg,app
+            bundle_path: target/aarch64-apple-darwin/release/bundle/**
+          - label: macOS x86_64 (12+)
+            os: macos-latest
+            artifact_name: PrismFork-RS-macOS-x86_64
+            tauri_args: --target x86_64-apple-darwin --bundles dmg,app
+            bundle_path: target/x86_64-apple-darwin/release/bundle/**
 
     steps:
       - uses: actions/checkout@v4
