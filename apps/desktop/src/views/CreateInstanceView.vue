@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { INSTANCE_ICON_KEYS, resolveInstanceIcon } from '../icons'
 
 export interface MojangVersionRow {
   id: string
@@ -60,6 +61,7 @@ const emit = defineEmits<{
     loaderVersion: string | null
     memoryMb: number
     groupName: string
+    iconKey: string
   }): void
   (e: 'imported', inst: unknown): void
   (e: 'cancel'): void
@@ -67,16 +69,16 @@ const emit = defineEmits<{
 }>()
 
 const sources = [
-  { id: 'custom', label: 'Custom' },
-  { id: 'bedrock', label: 'Minecraft Bedrock' },
-  { id: 'import', label: 'Import' },
-  { id: 'atlauncher', label: 'ATLauncher' },
-  { id: 'curseforge', label: 'CurseForge' },
-  { id: 'ftb', label: 'FTB' },
-  { id: 'ftb-legacy', label: 'FTB Legacy' },
-  { id: 'ftb-app', label: 'FTB App Import' },
-  { id: 'modrinth', label: 'Modrinth' },
-  { id: 'technic', label: 'Technic' },
+  { id: 'custom', label: 'Custom', icon: '/icons/sources/custom.svg' },
+  { id: 'bedrock', label: 'Minecraft Bedrock', icon: '/icons/sources/bedrock.svg' },
+  { id: 'import', label: 'Import', icon: '/icons/sources/import.svg' },
+  { id: 'atlauncher', label: 'ATLauncher', icon: '/icons/sources/atlauncher.svg' },
+  { id: 'curseforge', label: 'CurseForge', icon: '/icons/sources/curseforge.svg' },
+  { id: 'ftb', label: 'FTB', icon: '/icons/sources/ftb.svg' },
+  { id: 'ftb-legacy', label: 'FTB Legacy', icon: '/icons/sources/ftb.svg' },
+  { id: 'ftb-app', label: 'FTB App Import', icon: '/icons/sources/ftb.svg' },
+  { id: 'modrinth', label: 'Modrinth', icon: '/icons/sources/modrinth.svg' },
+  { id: 'technic', label: 'Technic', icon: '/icons/sources/technic.svg' },
 ] as const
 
 type SourceId = (typeof sources)[number]['id']
@@ -85,7 +87,24 @@ const activeSource = ref<SourceId>('custom')
 const instanceName = ref('')
 const instanceGroup = ref('')
 const instanceLocation = ref('Default (instances)')
+const instanceIconKey = ref<string>('grass')
+const showIconPicker = ref(false)
 const useTemplate = ref(false)
+
+function loaderIconPath(name: string): string | null {
+  switch (name.toLowerCase()) {
+    case 'fabric':
+      return '/icons/instances/fabricmc.svg'
+    case 'quilt':
+      return '/icons/instances/quiltmc.svg'
+    case 'neoforge':
+      return '/icons/instances/neoforged.svg'
+    case 'forge':
+      return '/icons/instances/gear.svg'
+    default:
+      return null
+  }
+}
 
 // Custom Minecraft versions state
 const filterReleases = ref(true)
@@ -150,6 +169,8 @@ const bedrockChannel = ref<'release' | 'preview'>('release')
 // Modrinth state
 const modrinthQuery = ref('')
 const modrinthSort = ref<'downloads' | 'relevance' | 'follows' | 'newest' | 'updated'>('downloads')
+const modrinthLoader = ref('')
+const modrinthGameVer = ref('')
 const modrinthResults = ref<ModrinthProjectHit[]>([])
 const modrinthLoadedOnce = ref(false)
 const searchingModrinth = ref(false)
@@ -244,7 +265,7 @@ watch(activeSource, (src) => {
   }
 })
 
-watch([modrinthQuery, modrinthSort], () => {
+watch([modrinthQuery, modrinthSort, modrinthLoader, modrinthGameVer], () => {
   if (activeSource.value !== 'modrinth' || !props.isTauri) return
   if (modrinthDebounce !== null) window.clearTimeout(modrinthDebounce)
   modrinthDebounce = window.setTimeout(() => {
@@ -344,10 +365,7 @@ async function searchCurseForge() {
 
 const filteredVersions = computed(() => {
   const q = versionSearch.value.trim().toLowerCase()
-  const base = mojangRows.value.length > 0
-    ? mojangRows.value
-    : [{ id: '1.21.4', versionType: 'release', releaseTime: '2024-12-03' }]
-  return base.filter((row) => {
+  return mojangRows.value.filter((row) => {
     const type = row.versionType.toLowerCase()
     const isRelease = type === 'release'
     const isSnapshot = type === 'snapshot'
@@ -362,6 +380,12 @@ const filteredVersions = computed(() => {
     if (q && !row.id.toLowerCase().includes(q)) return false
     return true
   })
+})
+
+const suggestedName = computed(() => {
+  if (activeSource.value === 'bedrock') return `Bedrock ${bedrockVersion.value.trim() || '1.21.50'}`
+  if (activeSource.value === 'modrinth' && selectedModrinthHit.value) return selectedModrinthHit.value.title
+  return selectedVersion.value || 'New Instance'
 })
 
 const latestReleaseId = computed(
@@ -392,7 +416,7 @@ onBeforeUnmount(() => {
   }
 })
 
-async function refreshMojangVersions(forceAll?: boolean) {
+async function refreshMojangVersions(forceAll?: boolean, forceRefresh?: boolean) {
   if (!props.isTauri) return
   const includeSnapshots =
     forceAll === true ||
@@ -405,6 +429,7 @@ async function refreshMojangVersions(forceAll?: boolean) {
   try {
     const list = await invoke<MojangVersionRow[]>('fetch_mojang_versions', {
       includeSnapshots,
+      forceRefresh: forceRefresh === true,
     })
     mojangRows.value = list
     if (includeSnapshots) hasAllVersionsLoaded.value = true
@@ -430,8 +455,8 @@ async function searchModrinth() {
     modrinthResults.value = await invoke<ModrinthProjectHit[]>('search_modrinth', {
       query: modrinthQuery.value.trim(),
       projectType: 'modpack',
-      loader: null,
-      gameVersion: null,
+      loader: modrinthLoader.value || null,
+      gameVersion: modrinthGameVer.value.trim() || null,
       index: modrinthSort.value,
       limit: 24,
     })
@@ -491,6 +516,7 @@ function handleOk() {
         : null,
     memoryMb: props.defaultMemoryMb ?? 4096,
     groupName: normalizedGroupName(),
+    iconKey: instanceIconKey.value,
   })
 }
 </script>
@@ -501,20 +527,18 @@ function handleOk() {
     <div class="flex shrink-0 items-center gap-4">
       <button
         type="button"
-        title="Instance icon"
-        class="flex h-[80px] w-[80px] shrink-0 items-center justify-center rounded-[12px] border border-[#262632] bg-[#14141A] text-xl font-bold text-[#34D399]"
+        title="Choose instance icon"
+        class="flex h-[84px] w-[84px] shrink-0 items-center justify-center rounded-[12px] border border-[#262632] bg-[#14141A] p-2.5 transition hover:border-[#10B981] hover:bg-[#161D1A]"
+        @click="showIconPicker = true"
       >
-        <svg width="34" height="34" viewBox="0 0 32 32" fill="none">
-          <path d="M16 3L29 27H3L16 3Z" fill="#10B981" fill-opacity="0.16" stroke="#34D399" stroke-width="2" />
-          <path d="M16 11L22.5 23H9.5L16 11Z" fill="#34D399" fill-opacity="0.72" />
-        </svg>
+        <img :src="resolveInstanceIcon(instanceIconKey)" alt="Instance icon" class="h-full w-full object-contain" />
       </button>
 
       <div class="grid flex-1 grid-cols-[72px_1fr] items-center gap-x-3 gap-y-2 text-[12px]">
         <label class="text-right text-[#A1A1AA]">Name:</label>
         <input
           v-model="instanceName"
-          placeholder="New Instance"
+          :placeholder="suggestedName"
           class="rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
         />
 
@@ -555,7 +579,7 @@ function handleOk() {
           "
           @click="activeSource = s.id"
         >
-          <span class="h-2 w-2 shrink-0 rounded-sm" :class="activeSource === s.id ? 'bg-[#34D399]' : 'bg-[#3A3A4A]'" />
+          <img :src="s.icon" alt="" class="h-4 w-4 shrink-0 object-contain" />
           <span class="truncate">{{ s.label }}</span>
         </button>
       </aside>
@@ -579,6 +603,16 @@ function handleOk() {
                     </tr>
                   </thead>
                   <tbody>
+                    <tr v-if="loadingVersions && mojangRows.length === 0">
+                      <td colspan="3" class="px-3 py-10 text-center text-[#A1A1AA]">
+                        Loading Minecraft versions from Mojang...
+                      </td>
+                    </tr>
+                    <tr v-else-if="filteredVersions.length === 0">
+                      <td colspan="3" class="px-3 py-10 text-center text-[#71717A]">
+                        {{ versionError ? 'Failed to load versions. Click Refresh to retry.' : 'No Minecraft versions match your filters.' }}
+                      </td>
+                    </tr>
                     <tr
                       v-for="row in filteredVersions"
                       :key="row.id"
@@ -609,10 +643,10 @@ function handleOk() {
                 <button
                   type="button"
                   :disabled="!isTauri || loadingVersions"
-                  class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1 text-[12px] font-semibold text-[#FAFAFA] hover:border-[#3A3A4E] disabled:opacity-40"
-                  @click="refreshMojangVersions(undefined)"
+                  class="min-w-[78px] shrink-0 rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1 text-[12px] font-semibold text-[#FAFAFA] hover:border-[#3A3A4E] disabled:opacity-50"
+                  @click="refreshMojangVersions(undefined, true)"
                 >
-                  {{ loadingVersions ? '...' : 'Refresh' }}
+                  {{ loadingVersions ? 'Loading' : 'Refresh' }}
                 </button>
               </div>
               <div v-if="versionError" class="text-[11px] text-[#F87171]">{{ versionError }}</div>
@@ -709,7 +743,8 @@ function handleOk() {
                 class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]"
               >
                 <input v-model="selectedLoader" type="radio" :value="l" class="accent-[#10B981]" />
-                {{ l }}
+                <img v-if="loaderIconPath(l)" :src="loaderIconPath(l)!" alt="" class="h-3.5 w-3.5 shrink-0 object-contain" />
+                <span>{{ l }}</span>
               </label>
             </div>
           </div>
@@ -721,11 +756,26 @@ function handleOk() {
           <div v-if="sourceError" class="mb-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-200">
             {{ sourceError }}
           </div>
-          <form class="mb-3 flex gap-2" @submit.prevent="searchModrinth">
+          <form class="mb-3 flex flex-wrap gap-2" @submit.prevent="searchModrinth">
             <input
               v-model="modrinthQuery"
               placeholder="Search Modrinth modpacks..."
-              class="flex-1 rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[12px] text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
+              class="min-w-[180px] flex-1 rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[12px] text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
+            />
+            <select
+              v-model="modrinthLoader"
+              class="rounded-[8px] border border-[#262632] bg-[#14141A] px-2.5 py-1.5 text-[12px] text-[#FAFAFA] focus:border-[#10B981] focus:outline-none"
+            >
+              <option value="">All Loaders</option>
+              <option value="fabric">Fabric</option>
+              <option value="quilt">Quilt</option>
+              <option value="forge">Forge</option>
+              <option value="neoforge">NeoForge</option>
+            </select>
+            <input
+              v-model="modrinthGameVer"
+              placeholder="MC ver (e.g. 1.21.1)"
+              class="w-32 rounded-[8px] border border-[#262632] bg-[#14141A] px-2.5 py-1.5 text-[12px] text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
             />
             <select
               v-model="modrinthSort"
@@ -742,7 +792,7 @@ function handleOk() {
               :disabled="!isTauri || searchingModrinth"
               class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-[12px] font-bold text-[#022C22] disabled:bg-[#1E1E28] disabled:text-[#71717A]"
             >
-              {{ searchingModrinth ? '...' : 'Search' }}
+              {{ searchingModrinth ? 'Searching' : 'Search' }}
             </button>
           </form>
           <div
@@ -822,7 +872,21 @@ function handleOk() {
                 "
                 @click="selectedModrinthVersionId = v.id"
               >
-                <div class="truncate font-semibold text-[#E4E4E7]">{{ v.version_number }}</div>
+                <div class="flex items-center justify-between gap-1.5">
+                  <span class="truncate font-semibold text-[#E4E4E7]">{{ v.version_number }}</span>
+                  <span
+                    class="shrink-0 rounded px-1.5 py-[1px] text-[9px] font-bold uppercase"
+                    :class="
+                      v.version_type === 'release'
+                        ? 'bg-[#10B981]/20 text-[#34D399]'
+                        : v.version_type === 'beta'
+                          ? 'bg-amber-400/20 text-amber-300'
+                          : 'bg-rose-400/20 text-rose-300'
+                    "
+                  >
+                    {{ v.version_type }}
+                  </span>
+                </div>
                 <div class="text-[10px] text-[#71717A]">
                   {{ v.game_versions.slice(0, 3).join(', ') }} · {{ v.loaders.join(', ') }}
                 </div>
@@ -1043,6 +1107,38 @@ function handleOk() {
         >
           Help
         </button>
+      </div>
+    </div>
+
+    <!-- Recycled PrismFork Instance Icon Picker Modal -->
+    <div
+      v-if="showIconPicker"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      @click.self="showIconPicker = false"
+    >
+      <div class="w-full max-w-lg rounded-[16px] border border-[#262634] bg-[#14141A] p-5">
+        <div class="mb-3 flex items-center justify-between">
+          <h3 class="text-sm font-bold text-[#FAFAFA]">Choose Instance Icon</h3>
+          <button type="button" class="text-[#A1A1AA] hover:text-white" @click="showIconPicker = false">×</button>
+        </div>
+        <div class="grid max-h-72 grid-cols-6 gap-2 overflow-y-auto pr-1">
+          <button
+            v-for="key in INSTANCE_ICON_KEYS"
+            :key="key"
+            type="button"
+            :title="key"
+            class="flex flex-col items-center gap-1 rounded-[10px] border p-2 transition"
+            :class="
+              instanceIconKey === key
+                ? 'border-[#10B981] bg-[#10B981]/15'
+                : 'border-[#24242F] bg-[#111116] hover:border-[#3A3A4E]'
+            "
+            @click="instanceIconKey = key; showIconPicker = false"
+          >
+            <img :src="resolveInstanceIcon(key)" :alt="key" class="h-9 w-9 object-contain" />
+            <span class="w-full truncate text-center text-[9px] text-[#A1A1AA]">{{ key }}</span>
+          </button>
+        </div>
       </div>
     </div>
   </div>

@@ -118,6 +118,7 @@ struct UpdateInstancePayload {
     memory_mb: i64,
     group_name: String,
     notes: String,
+    icon_key: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -218,6 +219,7 @@ struct CreateInstancePayload {
     loader_version: Option<String>,
     memory_mb: i64,
     group_name: Option<String>,
+    icon_key: Option<String>,
 }
 
 #[tauri::command]
@@ -242,6 +244,7 @@ async fn create_instance(
             loader_version: payload.loader_version.as_deref(),
             memory_mb: payload.memory_mb,
             group_name: payload.group_name.as_deref().unwrap_or(""),
+            icon_key: payload.icon_key.as_deref(),
         },
     )
     .await
@@ -286,6 +289,7 @@ async fn update_instance(
             memory_mb: payload.memory_mb,
             group_name: &payload.group_name,
             notes: &payload.notes,
+            icon_key: payload.icon_key.as_deref(),
         },
     )
     .await?
@@ -1238,11 +1242,16 @@ async fn list_cached_java(state: State<'_, AppState>) -> Result<Vec<JavaInstallR
 
 #[tauri::command]
 async fn fetch_mojang_versions(
+    state: State<'_, AppState>,
     include_snapshots: bool,
+    force_refresh: Option<bool>,
 ) -> Result<Vec<MojangVersionSummary>, String> {
-    meta::fetch_mojang_versions(include_snapshots)
-        .await
-        .map_err(|e| e.to_string())
+    meta::fetch_mojang_versions_cached(
+        &state.meta_root,
+        include_snapshots,
+        force_refresh.unwrap_or(false),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1885,6 +1894,7 @@ async fn import_mrpack_from_path(
             loader_version: summary.loader_version.as_deref(),
             memory_mb: default_mem,
             group_name,
+            icon_key: Some("modrinth"),
         },
     )
     .await?;
@@ -1983,6 +1993,7 @@ async fn import_local_archive(
             loader_version: None,
             memory_mb: default_mem,
             group_name: payload.group_name.as_deref().unwrap_or(""),
+            icon_key: Some("grass"),
         },
     )
     .await?;

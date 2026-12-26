@@ -331,6 +331,22 @@ pub async fn get_instance(pool: &SqlitePool, id: &str) -> Result<Option<Instance
     .await
 }
 
+/// Normalizes an instance icon key to a safe identifier (defaults to `"grass"`).
+pub fn normalize_icon_key(raw: Option<&str>) -> String {
+    let trimmed = raw.map(str::trim).unwrap_or("");
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.len() > 40
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        "grass".to_string()
+    } else {
+        trimmed.to_ascii_lowercase()
+    }
+}
+
 pub struct NewInstanceParams<'a> {
     pub name: &'a str,
     pub edition: &'a str,
@@ -339,6 +355,7 @@ pub struct NewInstanceParams<'a> {
     pub loader_version: Option<&'a str>,
     pub memory_mb: i64,
     pub group_name: &'a str,
+    pub icon_key: Option<&'a str>,
 }
 
 pub struct InstanceUpdateParams<'a> {
@@ -351,6 +368,7 @@ pub struct InstanceUpdateParams<'a> {
     pub memory_mb: i64,
     pub group_name: &'a str,
     pub notes: &'a str,
+    pub icon_key: Option<&'a str>,
 }
 
 pub async fn create_instance_with_dir(
@@ -373,7 +391,7 @@ pub async fn create_instance_with_dir(
         java_path: None,
         memory_mb: params.memory_mb.clamp(512, 65536),
         group_name: normalize_group_name(params.group_name),
-        icon_key: "default".to_string(),
+        icon_key: normalize_icon_key(params.icon_key),
         notes: String::new(),
         instance_dir: Some(dir_str),
         last_played: None,
@@ -438,21 +456,41 @@ pub async fn update_instance(
     let group_name = normalize_group_name(params.group_name);
     let memory_mb = params.memory_mb.clamp(512, 65536);
 
-    sqlx::query(
-        "UPDATE instances SET name = ?, game_version = ?, loader = ?, loader_version = ?, java_path = ?, memory_mb = ?, group_name = ?, notes = ? WHERE id = ?",
-    )
-    .bind(name)
-    .bind(game_version)
-    .bind(params.loader.trim())
-    .bind(loader_version)
-    .bind(java_path)
-    .bind(memory_mb)
-    .bind(group_name)
-    .bind(params.notes)
-    .bind(params.id)
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    if let Some(raw_icon) = params.icon_key {
+        let icon_key = normalize_icon_key(Some(raw_icon));
+        sqlx::query(
+            "UPDATE instances SET name = ?, game_version = ?, loader = ?, loader_version = ?, java_path = ?, memory_mb = ?, group_name = ?, notes = ?, icon_key = ? WHERE id = ?",
+        )
+        .bind(name)
+        .bind(game_version)
+        .bind(params.loader.trim())
+        .bind(loader_version)
+        .bind(java_path)
+        .bind(memory_mb)
+        .bind(group_name)
+        .bind(params.notes)
+        .bind(icon_key)
+        .bind(params.id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    } else {
+        sqlx::query(
+            "UPDATE instances SET name = ?, game_version = ?, loader = ?, loader_version = ?, java_path = ?, memory_mb = ?, group_name = ?, notes = ? WHERE id = ?",
+        )
+        .bind(name)
+        .bind(game_version)
+        .bind(params.loader.trim())
+        .bind(loader_version)
+        .bind(java_path)
+        .bind(memory_mb)
+        .bind(group_name)
+        .bind(params.notes)
+        .bind(params.id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    }
 
     get_instance(pool, params.id)
         .await

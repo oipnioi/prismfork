@@ -198,7 +198,7 @@ where
     let file = std::fs::File::open(mrpack_path).map_err(|e| ModpackError::Io(e.to_string()))?;
     let index = read_mrpack_index(file)?;
 
-    let mut downloads: Vec<(String, PathBuf, Option<String>)> = Vec::new();
+    let mut downloads: Vec<(Vec<String>, PathBuf, Option<String>)> = Vec::new();
     for entry in index.files {
         let is_client = entry
             .env
@@ -210,10 +210,15 @@ where
         }
         let norm_path = entry.path.replace('\\', "/");
         let dest = join_safe(instance_dir, &norm_path)?;
-        let Some(url) = entry.downloads.into_iter().find(|u| u.starts_with("https://")) else {
+        let urls: Vec<String> = entry
+            .downloads
+            .into_iter()
+            .filter(|u| u.starts_with("https://"))
+            .collect();
+        if urls.is_empty() {
             continue;
-        };
-        downloads.push((url, dest, entry.hashes.sha1));
+        }
+        downloads.push((urls, dest, entry.hashes.sha1));
     }
 
     let total = downloads.len();
@@ -230,7 +235,7 @@ where
         let done = Arc::new(AtomicUsize::new(0));
         let mut handles = Vec::with_capacity(total);
 
-        for (url, dest, sha1) in downloads {
+        for (urls, dest, sha1) in downloads {
             let permit = sem
                 .clone()
                 .acquire_owned()
@@ -239,10 +244,31 @@ where
             let client = client.clone();
             let done_c = done.clone();
             handles.push(tokio::spawn(async move {
-                let res = download_file_verified(&client, &url, &dest, sha1.as_deref()).await;
+                let mut last_err = String::from("No HTTPS mirror URLs available.");
+                let mut ok = false;
+                'outer: for attempt in 0..2 {
+                    for url in &urls {
+                        match download_file_verified(&client, url, &dest, sha1.as_deref()).await {
+                            Ok(()) => {
+                                ok = true;
+                                break 'outer;
+                            }
+                            Err(e) => {
+                                last_err = e.to_string();
+                            }
+                        }
+                    }
+                    if attempt == 0 {
+                        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                    }
+                }
                 let count = done_c.fetch_add(1, Ordering::Relaxed) + 1;
                 drop(permit);
-                res.map(|()| count)
+                if ok {
+                    Ok(count)
+                } else {
+                    Err(last_err)
+                }
             }));
         }
 
@@ -251,7 +277,7 @@ where
             let count = h
                 .await
                 .map_err(|e| ModpackError::Download(e.to_string()))?
-                .map_err(|e| ModpackError::Download(e.to_string()))?;
+                .map_err(ModpackError::Download)?;
             if count == total || count.saturating_sub(last_reported) >= 5 {
                 last_reported = count;
                 on_progress(LaunchProgress {

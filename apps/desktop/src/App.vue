@@ -8,6 +8,7 @@ import EditInstanceView from './views/EditInstanceView.vue'
 import ServersHubView from './views/ServersHubView.vue'
 import PlayHubView from './views/PlayHubView.vue'
 import SettingsView from './views/SettingsView.vue'
+import { resolveInstanceIcon } from './icons'
 
 type NavKey = 'instances' | 'editInstance' | 'playHub' | 'servers' | 'create' | 'settings' | 'accounts'
 type EditionFilter = 'all' | 'java' | 'bedrock'
@@ -389,6 +390,7 @@ async function handleCreateFromView(payload: {
   loaderVersion: string | null
   memoryMb: number
   groupName: string
+  iconKey: string
 }) {
   statusMessage.value = null
   try {
@@ -918,14 +920,25 @@ onBeforeUnmount(() => {
           >
             <div class="flex min-w-0 flex-1 items-center gap-4">
               <div
-                class="flex h-[56px] w-[56px] shrink-0 items-center justify-center rounded-xl border text-lg font-bold"
+                class="flex h-[56px] w-[56px] shrink-0 items-center justify-center rounded-xl border p-1.5"
                 :class="
                   selectedInstance?.edition === 'bedrock'
-                    ? 'border-[#10B981]/35 bg-[#10B981]/15 text-[#34D399]'
-                    : 'border-[#38BDF8]/35 bg-[#38BDF8]/15 text-[#38BDF8]'
+                    ? 'border-[#10B981]/35 bg-[#10B981]/15'
+                    : 'border-[#38BDF8]/35 bg-[#38BDF8]/15'
                 "
               >
-                {{ selectedInstance ? selectedInstance.name.slice(0, 2).toUpperCase() : 'PF' }}
+                <img
+                  v-if="selectedInstance"
+                  :src="resolveInstanceIcon(selectedInstance.iconKey)"
+                  :alt="selectedInstance.name"
+                  class="h-full w-full object-contain"
+                />
+                <img
+                  v-else
+                  src="/icons/instances/grass.svg"
+                  alt="PrismFork"
+                  class="h-full w-full object-contain opacity-80"
+                />
               </div>
 
               <div class="min-w-0 flex-1">
@@ -1148,14 +1161,14 @@ onBeforeUnmount(() => {
                   @dblclick="handleCardDoubleClick(inst)"
                 >
                   <div
-                    class="flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-lg text-[12px] font-bold"
+                    class="flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-lg p-1"
                     :class="
                       inst.edition === 'bedrock'
-                        ? 'bg-[#10B981]/[0.18] text-[#34D399]'
-                        : 'bg-[#38BDF8]/[0.18] text-[#38BDF8]'
+                        ? 'bg-[#10B981]/[0.14]'
+                        : 'bg-[#38BDF8]/[0.12]'
                     "
                   >
-                    {{ inst.name.slice(0, 2).toUpperCase() }}
+                    <img :src="resolveInstanceIcon(inst.iconKey)" :alt="inst.name" class="h-full w-full object-contain" />
                   </div>
                   <div class="min-w-0 flex-1">
                     <div class="truncate text-[12px] font-semibold text-[#FAFAFA]">{{ inst.name }}</div>
@@ -1249,9 +1262,9 @@ onBeforeUnmount(() => {
           class="mb-2.5 flex items-center gap-2.5 rounded-[10px] border border-[#24242F] bg-[#16161D] p-[8px]"
         >
           <div
-            class="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[8px] border border-[#2C2C3A] bg-[#1E1E28] text-[10px] font-bold text-[#FAFAFA]"
+            class="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[8px] border border-[#2C2C3A] bg-[#1E1E28] p-1"
           >
-            {{ selectedInstance.name.slice(0, 2).toUpperCase() }}
+            <img :src="resolveInstanceIcon(selectedInstance.iconKey)" :alt="selectedInstance.name" class="h-full w-full object-contain" />
           </div>
           <div class="min-w-0">
             <div class="truncate text-[11px] font-bold text-[#FAFAFA]">{{ selectedInstance.name }}</div>
@@ -1275,9 +1288,7 @@ onBeforeUnmount(() => {
             class="flex w-full items-center gap-2.5 rounded-[8px] border border-[#24242F] bg-[#16161D] px-[10px] py-[6px] text-left text-[12px] text-[#E4E4E7] transition hover:border-[#3A3A4E] hover:bg-[#1E1E28] disabled:cursor-not-allowed disabled:border-[#1E1E28] disabled:bg-[#121218] disabled:text-[#52525B]"
             @click="activeNav = 'editInstance'"
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />
-            </svg>
+            <span class="pf-ui-icon" style="-webkit-mask-image: url('/icons/ui/instance-settings.svg'); mask-image: url('/icons/ui/instance-settings.svg')" aria-hidden="true" />
             {{ t('dock.edit') }}
           </button>
 
@@ -1287,9 +1298,7 @@ onBeforeUnmount(() => {
             class="flex w-full items-center gap-2.5 rounded-[8px] border border-[#24242F] bg-[#16161D] px-[10px] py-[6px] text-left text-[12px] text-[#E4E4E7] transition hover:border-[#3A3A4E] hover:bg-[#1E1E28] disabled:cursor-not-allowed disabled:border-[#1E1E28] disabled:bg-[#121218] disabled:text-[#52525B]"
             @click="openChangeGroupModal"
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M12 2l9 10-9 10-9-10z" />
-            </svg>
+            <span class="pf-ui-icon" style="-webkit-mask-image: url('/icons/ui/tag.svg'); mask-image: url('/icons/ui/tag.svg')" aria-hidden="true" />
             {{ t('dock.changeGroup') }}
           </button>
 
@@ -1299,9 +1308,7 @@ onBeforeUnmount(() => {
             class="flex w-full items-center gap-2.5 rounded-[8px] border border-[#24242F] bg-[#16161D] px-[10px] py-[6px] text-left text-[12px] text-[#E4E4E7] transition hover:border-[#3A3A4E] hover:bg-[#1E1E28] disabled:cursor-not-allowed disabled:border-[#1E1E28] disabled:bg-[#121218] disabled:text-[#52525B]"
             @click="handleOpenFolder"
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-            </svg>
+            <span class="pf-ui-icon" style="-webkit-mask-image: url('/icons/ui/viewfolder.svg'); mask-image: url('/icons/ui/viewfolder.svg')" aria-hidden="true" />
             {{ t('dock.folder') }}
           </button>
 
@@ -1311,9 +1318,7 @@ onBeforeUnmount(() => {
             class="flex w-full items-center gap-2.5 rounded-[8px] border border-[#24242F] bg-[#16161D] px-[10px] py-[6px] text-left text-[12px] text-[#E4E4E7] transition hover:border-[#3A3A4E] hover:bg-[#1E1E28] disabled:cursor-not-allowed disabled:border-[#1E1E28] disabled:bg-[#121218] disabled:text-[#52525B]"
             @click="handleExportSelected"
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M12 3v12M7 8l5-5 5 5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
-            </svg>
+            <span class="pf-ui-icon" style="-webkit-mask-image: url('/icons/ui/export.svg'); mask-image: url('/icons/ui/export.svg')" aria-hidden="true" />
             {{ t('dock.export') }}
           </button>
 
@@ -1323,10 +1328,7 @@ onBeforeUnmount(() => {
             class="flex w-full items-center gap-2.5 rounded-[8px] border border-[#24242F] bg-[#16161D] px-[10px] py-[6px] text-left text-[12px] text-[#E4E4E7] transition hover:border-[#3A3A4E] hover:bg-[#1E1E28] disabled:cursor-not-allowed disabled:border-[#1E1E28] disabled:bg-[#121218] disabled:text-[#52525B]"
             @click="openCopyModal"
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="9" y="9" width="11" height="11" rx="2" />
-              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-            </svg>
+            <span class="pf-ui-icon" style="-webkit-mask-image: url('/icons/ui/copy.svg'); mask-image: url('/icons/ui/copy.svg')" aria-hidden="true" />
             {{ t('dock.copy') }}
           </button>
 
@@ -1341,9 +1343,7 @@ onBeforeUnmount(() => {
             "
             @click="selectedInstance && (showDeleteModal = true)"
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M3 6h18M8 6V4h8v2M6 6l1 14a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-14" />
-            </svg>
+            <span class="pf-ui-icon" style="-webkit-mask-image: url('/icons/ui/delete.svg'); mask-image: url('/icons/ui/delete.svg')" aria-hidden="true" />
             {{ t('dock.delete') }}
           </button>
 
@@ -1353,9 +1353,7 @@ onBeforeUnmount(() => {
             class="flex w-full items-center gap-2.5 rounded-[8px] border border-[#24242F] bg-[#16161D] px-[10px] py-[6px] text-left text-[12px] text-[#E4E4E7] transition hover:border-[#3A3A4E] hover:bg-[#1E1E28] disabled:cursor-not-allowed disabled:border-[#1E1E28] disabled:bg-[#121218] disabled:text-[#52525B]"
             @click="handleCreateShortcut"
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3" />
-            </svg>
+            <span class="pf-ui-icon" style="-webkit-mask-image: url('/icons/ui/shortcut.svg'); mask-image: url('/icons/ui/shortcut.svg')" aria-hidden="true" />
             {{ t('dock.createShortcut') }}
           </button>
         </div>

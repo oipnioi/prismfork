@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import { INSTANCE_ICON_KEYS, resolveInstanceIcon } from '../icons'
 
 export interface InstanceRecord {
   id: string
@@ -103,6 +104,8 @@ const editMemoryMb = ref(4096)
 const editJavaPath = ref('')
 const editGroup = ref('')
 const editNotes = ref('')
+const editIconKey = ref('grass')
+const showEditIconPicker = ref(false)
 
 watch(
   () => props.instance,
@@ -115,6 +118,7 @@ watch(
     editJavaPath.value = inst.javaPath ?? ''
     editGroup.value = inst.groupName ?? ''
     editNotes.value = inst.notes ?? ''
+    editIconKey.value = inst.iconKey || 'grass'
   },
   { immediate: true },
 )
@@ -129,7 +133,7 @@ async function refreshMcVersionOptions() {
   if (!props.isTauri) return
   loadingMcVersions.value = true
   try {
-    const list = await invoke<{ id: string }[]>('fetch_mojang_versions', { includeSnapshots: true })
+    const list = await invoke<{ id: string }[]>('fetch_mojang_versions', { includeSnapshots: true, forceRefresh: true })
     mcVersionOptions.value = list.map((r) => r.id)
   } catch (e) {
     errorMsg.value = String(e)
@@ -664,6 +668,7 @@ async function saveChanges() {
         memoryMb: Number(editMemoryMb.value) || 4096,
         groupName: editGroup.value,
         notes: editNotes.value,
+        iconKey: editIconKey.value,
       },
     })
     emit('updated', updated)
@@ -1236,6 +1241,17 @@ function formatSize(bytes: number): string {
         <!-- Instance Settings Tab -->
         <div v-else-if="activeTab === 'settings'" class="max-w-xl space-y-4">
           <div class="grid grid-cols-[120px_1fr] items-center gap-3">
+            <label class="text-[#A1A1AA]">Icon</label>
+            <div class="flex items-center gap-3">
+              <button
+                type="button"
+                class="flex h-12 w-12 items-center justify-center rounded-[10px] border border-[#262632] bg-[#14141A] p-1.5 hover:border-[#10B981]"
+                @click="showEditIconPicker = !showEditIconPicker"
+              >
+                <img :src="resolveInstanceIcon(editIconKey)" alt="" class="h-full w-full object-contain" />
+              </button>
+              <span class="text-[11px] text-[#71717A]">Click to change icon ({{ editIconKey }})</span>
+            </div>
             <label class="text-[#A1A1AA]">Name</label>
             <input
               v-model="editName"
@@ -1281,6 +1297,19 @@ function formatSize(bytes: number): string {
                 Open
               </button>
             </div>
+          </div>
+          <div v-if="showEditIconPicker" class="grid max-h-48 grid-cols-8 gap-1.5 overflow-y-auto rounded-[10px] border border-[#24242E] bg-[#0B0B0F] p-2">
+            <button
+              v-for="key in INSTANCE_ICON_KEYS"
+              :key="key"
+              type="button"
+              :title="key"
+              class="flex items-center justify-center rounded-lg border p-1.5 transition"
+              :class="editIconKey === key ? 'border-[#10B981] bg-[#10B981]/15' : 'border-[#24242F] bg-[#14141A] hover:border-[#3A3A4E]'"
+              @click="editIconKey = key; showEditIconPicker = false"
+            >
+              <img :src="resolveInstanceIcon(key)" :alt="key" class="h-7 w-7 object-contain" />
+            </button>
           </div>
         </div>
 
