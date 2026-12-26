@@ -48,12 +48,28 @@ interface PlaytimeStats {
   mostPlayedName: string | null
 }
 
+interface DiscoveredWorld {
+  folderName: string
+  path: string
+  lastModifiedSecs: number | null
+}
+
+interface ModrinthProjectHit {
+  project_id: string
+  slug: string
+  title: string
+  description: string
+  project_type: string
+  downloads: number
+}
+
 const { t, locale } = useI18n()
 
 const activeNav = ref<NavKey>('instances')
 const editionFilter = ref<EditionFilter>('all')
 const searchQuery = ref('')
 const sortMode = ref<'name' | 'lastPlayed' | 'playtime'>('name')
+const ungroupedOpen = ref(true)
 const launcherInfo = ref<LauncherInfo | null>(null)
 const isTauri = ref(true)
 
@@ -64,12 +80,25 @@ const javaList = ref<DiscoveredJava[]>([])
 const playtimeStats = ref<PlaytimeStats | null>(null)
 const statusMessage = ref<string | null>(null)
 
+// Modals
+const showStatsModal = ref(false)
+const showCoopModal = ref(false)
+const showHelpModal = ref(false)
+
+// Co-op modal state
+const coopLogPath = ref('')
+const coopFoundLink = ref<string | null>(null)
+const coopSearched = ref(false)
+const scanningCoop = ref(false)
+
 // Create Instance form
 const newName = ref('')
 const newEdition = ref<'java' | 'bedrock'>('java')
 const newVersion = ref('1.21.4')
 const newLoader = ref('fabric')
 const newMemoryMb = ref(4096)
+const mojangVersions = ref<string[]>([])
+const loadingVersions = ref(false)
 
 // Add Offline Account form
 const newUsername = ref('')
@@ -78,42 +107,16 @@ const newUsername = ref('')
 const serverPropsRaw = ref('# Minecraft server properties\nmotd=A PrismFork Server\nserver-port=25565\nonline-mode=true\n')
 const serverPropKey = ref('motd')
 const serverPropVal = ref('Welcome to PrismFork-RS')
-const mojangVersions = ref<string[]>([])
-const loadingVersions = ref(false)
 
 // Play Hub — async world scanner
-interface DiscoveredWorld {
-  folderName: string
-  path: string
-  lastModifiedSecs: number | null
-}
 const savesDirInput = ref('')
 const discoveredWorlds = ref<DiscoveredWorld[]>([])
 const scanningWorlds = ref(false)
 
 // Modrinth search
-interface ModrinthProjectHit {
-  project_id: string
-  slug: string
-  title: string
-  description: string
-  project_type: string
-  downloads: number
-}
 const modrinthQuery = ref('')
 const modrinthResults = ref<ModrinthProjectHit[]>([])
 const searchingModrinth = ref(false)
-
-const navItems: { key: NavKey; labelKey: string; badge: string }[] = [
-  { key: 'instances', labelKey: 'nav.instances', badge: 'IN' },
-  { key: 'playHub', labelKey: 'nav.playHub', badge: 'PH' },
-  { key: 'servers', labelKey: 'nav.servers', badge: 'SV' },
-  { key: 'create', labelKey: 'nav.create', badge: '+' },
-  { key: 'settings', labelKey: 'nav.settings', badge: 'ST' },
-  { key: 'accounts', labelKey: 'nav.accounts', badge: 'AC' },
-]
-
-const activeNavLabel = computed(() => t(`nav.${activeNav.value}`))
 
 const filteredInstances = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
@@ -132,6 +135,23 @@ const filteredInstances = computed(() => {
 const selectedInstance = computed(
   () => instances.value.find((i) => i.id === selectedId.value) ?? filteredInstances.value[0] ?? null,
 )
+
+const activeAccount = computed(
+  () => accounts.value.find((a) => a.isDefault) ?? accounts.value[0] ?? null,
+)
+
+function formatDuration(secs: number): string {
+  if (!secs || secs <= 0) return '0s'
+  const mins = Math.floor(secs / 60)
+  const rem = secs % 60
+  if (mins >= 60) {
+    const hrs = Math.floor(mins / 60)
+    const rmins = mins % 60
+    return `${hrs}h ${rmins}min`
+  }
+  if (mins > 0) return `${mins}min ${rem}s`
+  return `${rem}s`
+}
 
 function toggleLocale() {
   locale.value = locale.value === 'en' ? 'vi' : 'en'
@@ -169,6 +189,7 @@ async function handleCreateInstance() {
     instances.value.unshift(created)
     selectedId.value = created.id
     newName.value = ''
+    playtimeStats.value = await invoke<PlaytimeStats>('get_playtime_stats')
     activeNav.value = 'instances'
   } catch (e) {
     statusMessage.value = String(e)
@@ -181,6 +202,7 @@ async function handleDeleteInstance(id: string) {
   if (selectedId.value === id) {
     selectedId.value = instances.value[0]?.id ?? null
   }
+  playtimeStats.value = await invoke<PlaytimeStats>('get_playtime_stats')
 }
 
 async function handleAddOfflineAccount() {
@@ -257,6 +279,20 @@ async function handleSearchModrinth() {
   }
 }
 
+async function handleScanCoop() {
+  if (!isTauri.value || !coopLogPath.value.trim()) return
+  scanningCoop.value = true
+  coopSearched.value = false
+  try {
+    coopFoundLink.value = await invoke<string | null>('scan_coop_link', {
+      logPath: coopLogPath.value.trim(),
+    })
+    coopSearched.value = true
+  } finally {
+    scanningCoop.value = false
+  }
+}
+
 onMounted(async () => {
   try {
     launcherInfo.value = await invoke<LauncherInfo>('get_launcher_info')
@@ -275,492 +311,868 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="flex h-screen w-screen overflow-hidden bg-obsidian text-slate-100">
-    <!-- Slim Left Navigation Rail -->
-    <aside class="flex w-52 shrink-0 flex-col border-r border-borderline bg-[#0e1118] px-3 py-4">
-      <div class="mb-6 flex items-center gap-2.5 px-2">
-        <svg class="h-7 w-7 shrink-0" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-          <path d="M16 3L29 27H3L16 3Z" fill="#10b981" fill-opacity="0.18" stroke="#34d399" stroke-width="2" />
-          <path d="M16 10L23 23H9L16 10Z" fill="#10b981" fill-opacity="0.55" />
-        </svg>
-        <div class="min-w-0">
-          <div class="truncate text-sm font-semibold tracking-tight text-slate-100">
-            {{ t('brand.name') }}
-          </div>
-          <div class="truncate text-[11px] text-emeraldAccent/90">
-            {{ t('brand.edition') }}
-          </div>
+  <div class="flex h-screen w-screen flex-col overflow-hidden bg-[#0b0d12] text-slate-100">
+    <!-- 1. Full-Width Top Header Bar (~48px) -->
+    <header class="flex h-12 shrink-0 items-center justify-between border-b border-[#252b3d] bg-[#0e1116] px-3">
+      <div class="flex items-center gap-3">
+        <div class="flex items-center gap-2">
+          <svg class="h-6 w-6 shrink-0" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <path d="M16 3L29 27H3L16 3Z" fill="#10b981" fill-opacity="0.18" stroke="#34d399" stroke-width="2.2" />
+            <path d="M16 11L22.5 23H9.5L16 11Z" fill="#34d399" fill-opacity="0.7" />
+          </svg>
+          <span class="text-sm font-bold tracking-tight text-slate-50">{{ t('brand.name') }}</span>
         </div>
+        <span
+          class="rounded-md border border-[#10b981]/50 bg-[#10b981]/10 px-2.5 py-0.5 text-[10px] font-semibold tracking-wider text-[#34d399]"
+        >
+          {{ t('brand.edition') }}
+        </span>
       </div>
 
-      <nav class="flex flex-1 flex-col gap-1">
+      <div class="flex items-center gap-2">
         <button
-          v-for="item in navItems"
-          :key="item.key"
           type="button"
-          class="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition"
-          :class="
-            activeNav === item.key
-              ? 'bg-emeraldCore/15 font-medium text-emeraldAccent ring-1 ring-emeraldCore/40'
-              : 'text-slate-300 hover:bg-surface hover:text-slate-100'
-          "
-          @click="activeNav = item.key"
+          class="rounded-full border border-[#252b3d] bg-[#131620] px-3.5 py-1 text-xs font-medium text-slate-100 transition hover:border-[#10b981]/60 hover:text-[#34d399]"
+          @click="activeNav = 'create'"
+        >
+          {{ t('brand.createBtn') }}
+        </button>
+
+        <button
+          type="button"
+          class="flex items-center gap-2 rounded-full border border-[#252b3d] bg-[#131620] py-1 pl-1.5 pr-3 text-xs text-slate-200 transition hover:border-slate-500"
+          @click="activeNav = 'accounts'"
         >
           <span
-            class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[10px] font-bold"
-            :class="activeNav === item.key ? 'bg-emeraldCore text-obsidian' : 'bg-surface text-slate-400'"
+            class="flex h-5 w-5 items-center justify-center rounded-sm bg-rose-500/80 text-[10px] font-bold text-white"
           >
-            {{ item.badge }}
+            {{ activeAccount ? activeAccount.username[0].toUpperCase() : '?' }}
           </span>
-          <span class="truncate">{{ t(item.labelKey) }}</span>
+          <span class="max-w-[110px] truncate">{{ activeAccount ? activeAccount.username : t('brand.noAccount') }}</span>
         </button>
-      </nav>
 
-      <div class="mt-4 flex items-center justify-between border-t border-borderline pt-3">
-        <span class="rounded bg-surface px-2 py-0.5 text-[10px] font-medium text-slate-400">
-          Phase 1 Core
-        </span>
         <button
           type="button"
-          class="rounded border border-borderline bg-surface px-2 py-0.5 text-[11px] font-medium text-slate-200 transition hover:border-emeraldCore/60 hover:text-emeraldAccent"
+          class="rounded-md border border-[#252b3d] bg-[#131620] px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-[#10b981]/60 hover:text-[#34d399]"
           @click="toggleLocale"
         >
           {{ locale === 'en' ? 'VI' : 'EN' }}
         </button>
       </div>
-    </aside>
+    </header>
 
-    <!-- Main Content -->
-    <main class="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
-      <div
-        v-if="statusMessage"
-        class="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
-      >
-        {{ statusMessage }}
-      </div>
+    <!-- Body: 56px Left Rail + Main Content + Right Instance Actions Dock -->
+    <div class="flex min-h-0 flex-1 overflow-hidden">
+      <!-- 2. 56px Icon-Only Left Navigation Rail -->
+      <aside class="flex w-14 shrink-0 flex-col items-center justify-between border-r border-[#252b3d] bg-[#0e1116] py-3">
+        <nav class="flex flex-col items-center gap-2">
+          <!-- Instances -->
+          <button
+            type="button"
+            :title="t('nav.instances')"
+            class="flex h-9 w-9 items-center justify-center rounded-xl transition"
+            :class="
+              activeNav === 'instances'
+                ? 'border border-[#10b981]/70 bg-[#10b981]/15 text-[#34d399]'
+                : 'text-slate-400 hover:bg-[#131620] hover:text-slate-100'
+            "
+            @click="activeNav = 'instances'"
+          >
+            <svg class="h-4.5 w-4.5" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="7" height="7" rx="1.5" />
+              <rect x="14" y="3" width="7" height="7" rx="1.5" />
+              <rect x="3" y="14" width="7" height="7" rx="1.5" />
+              <rect x="14" y="14" width="7" height="7" rx="1.5" />
+            </svg>
+          </button>
 
-      <!-- Instances View -->
-      <template v-if="activeNav === 'instances'">
-        <section
-          class="relative overflow-hidden rounded-2xl border border-borderline bg-gradient-to-br from-[#131d24] via-surface to-surface p-5"
+          <!-- Play Hub -->
+          <button
+            type="button"
+            :title="t('nav.playHub')"
+            class="flex h-9 w-9 items-center justify-center rounded-xl transition"
+            :class="
+              activeNav === 'playHub'
+                ? 'border border-[#10b981]/70 bg-[#10b981]/15 text-[#34d399]'
+                : 'text-slate-400 hover:bg-[#131620] hover:text-slate-100'
+            "
+            @click="activeNav = 'playHub'"
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M8 5v14l11-7z" />
+            </svg>
+          </button>
+
+          <!-- Servers Hub -->
+          <button
+            type="button"
+            :title="t('nav.servers')"
+            class="flex h-9 w-9 items-center justify-center rounded-xl transition"
+            :class="
+              activeNav === 'servers'
+                ? 'border border-[#10b981]/70 bg-[#10b981]/15 text-[#34d399]'
+                : 'text-slate-400 hover:bg-[#131620] hover:text-slate-100'
+            "
+            @click="activeNav = 'servers'"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            </svg>
+          </button>
+
+          <!-- Create / Download -->
+          <button
+            type="button"
+            :title="t('nav.create')"
+            class="flex h-9 w-9 items-center justify-center rounded-xl transition"
+            :class="
+              activeNav === 'create'
+                ? 'border border-[#10b981]/70 bg-[#10b981]/15 text-[#34d399]'
+                : 'text-slate-400 hover:bg-[#131620] hover:text-slate-100'
+            "
+            @click="activeNav = 'create'"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+
+          <!-- Settings -->
+          <button
+            type="button"
+            :title="t('nav.settings')"
+            class="flex h-9 w-9 items-center justify-center rounded-xl transition"
+            :class="
+              activeNav === 'settings'
+                ? 'border border-[#10b981]/70 bg-[#10b981]/15 text-[#34d399]'
+                : 'text-slate-400 hover:bg-[#131620] hover:text-slate-100'
+            "
+            @click="activeNav = 'settings'"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="3" />
+              <circle cx="12" cy="12" r="9" />
+            </svg>
+          </button>
+        </nav>
+
+        <div class="flex flex-col items-center gap-2">
+          <!-- Help / Info -->
+          <button
+            type="button"
+            :title="t('nav.help')"
+            class="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 transition hover:bg-[#131620] hover:text-slate-100"
+            @click="showHelpModal = true"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.7" />
+              <circle cx="12" cy="17" r="0.8" fill="currentColor" />
+            </svg>
+          </button>
+
+          <!-- Accounts -->
+          <button
+            type="button"
+            :title="t('nav.accounts')"
+            class="flex h-9 w-9 items-center justify-center rounded-xl transition"
+            :class="
+              activeNav === 'accounts'
+                ? 'border border-[#10b981]/70 bg-[#10b981]/15 text-[#34d399]'
+                : 'text-slate-400 hover:bg-[#131620] hover:text-slate-100'
+            "
+            @click="activeNav = 'accounts'"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="8" r="4" />
+              <path d="M5 20a7 7 0 0 1 14 0" />
+            </svg>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Main Workspace -->
+      <main class="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
+        <div
+          v-if="statusMessage"
+          class="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
         >
-          <div class="pointer-events-none absolute -right-12 -top-12 h-48 w-48 rounded-full bg-emeraldCore/10 blur-3xl" />
-          <div class="relative flex flex-wrap items-start justify-between gap-4">
-            <div class="min-w-0 max-w-2xl">
-              <div class="mb-2 flex items-center gap-2">
-                <span class="rounded bg-emeraldCore/15 px-2 py-0.5 text-[10px] font-semibold tracking-wider text-emeraldAccent ring-1 ring-emeraldCore/35">
-                  {{ selectedInstance ? selectedInstance.edition.toUpperCase() : 'JAVA' }}
-                </span>
-                <span class="rounded bg-slate-800/80 px-2 py-0.5 text-[10px] font-semibold tracking-wider text-slate-300 ring-1 ring-borderline">
-                  {{ t('hero.statusReady') }}
-                </span>
+          {{ statusMessage }}
+        </div>
+
+        <!-- Instances View -->
+        <template v-if="activeNav === 'instances'">
+          <!-- 3. Compact Horizontal Hero Spotlight Card -->
+          <section class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#252b3d] bg-[#131620] px-5 py-4">
+            <div class="flex min-w-0 flex-1 items-center gap-4">
+              <!-- Edition Icon Tile -->
+              <div
+                class="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border text-lg font-bold"
+                :class="
+                  selectedInstance?.edition === 'bedrock'
+                    ? 'border-[#10b981]/40 bg-[#10b981]/15 text-[#34d399]'
+                    : 'border-sky-500/40 bg-sky-500/15 text-sky-300'
+                "
+              >
+                {{ selectedInstance ? selectedInstance.name.slice(0, 2).toUpperCase() : 'PF' }}
               </div>
-              <h1 class="text-xl font-semibold tracking-tight text-slate-50">
-                {{ selectedInstance ? selectedInstance.name : t('hero.emptyTitle') }}
-              </h1>
-              <p class="mt-1 text-sm text-slate-400">
-                {{
-                  selectedInstance
-                    ? `${selectedInstance.gameVersion} · ${selectedInstance.loader} · ${selectedInstance.memoryMb} MB RAM`
-                    : t('hero.emptyMeta')
-                }}
-              </p>
-              <div v-if="playtimeStats" class="mt-3 flex flex-wrap gap-2 text-[11px] text-slate-300">
-                <span class="rounded-md border border-borderline bg-obsidian/60 px-2 py-0.5">
-                  Total: {{ Math.round(playtimeStats.totalSecs / 60) }}m
-                </span>
-                <span class="rounded-md border border-borderline bg-obsidian/60 px-2 py-0.5">
-                  Java: {{ Math.round(playtimeStats.javaSecs / 60) }}m
-                </span>
-                <span class="rounded-md border border-borderline bg-obsidian/60 px-2 py-0.5">
-                  Bedrock: {{ Math.round(playtimeStats.bedrockSecs / 60) }}m
-                </span>
+
+              <div class="min-w-0 flex-1">
+                <div class="mb-1 flex flex-wrap items-center gap-2">
+                  <span
+                    class="rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-wider"
+                    :class="
+                      selectedInstance?.edition === 'bedrock'
+                        ? 'border border-[#10b981]/40 bg-[#10b981]/15 text-[#34d399]'
+                        : 'border border-sky-500/40 bg-sky-500/15 text-sky-300'
+                    "
+                  >
+                    {{ selectedInstance?.edition === 'bedrock' ? t('hero.bedrockEdition') : t('hero.javaEdition') }}
+                  </span>
+                  <span
+                    class="rounded-full border border-[#10b981]/50 bg-[#10b981]/10 px-2.5 py-0.5 text-[10px] font-medium text-[#34d399]"
+                  >
+                    {{ t('hero.statusReady') }}
+                  </span>
+                  <button
+                    type="button"
+                    class="text-[11px] font-medium text-slate-300 transition hover:text-[#34d399]"
+                    @click="showStatsModal = true"
+                  >
+                    {{ t('hero.stats') }}
+                  </button>
+                </div>
+
+                <h1 class="truncate text-lg font-bold tracking-tight text-slate-50">
+                  {{ selectedInstance ? selectedInstance.name : t('hero.emptyTitle') }}
+                </h1>
+                <p class="truncate text-xs text-slate-400">
+                  {{
+                    selectedInstance
+                      ? `Minecraft ${selectedInstance.gameVersion}, ${selectedInstance.loader}, total played ${formatDuration(selectedInstance.totalPlaytimeSecs)}`
+                      : t('hero.emptyMeta')
+                  }}
+                </p>
               </div>
             </div>
 
-            <div class="flex shrink-0 items-center gap-2">
+            <!-- Hero Launch / Dropdown / Co-op Controls -->
+            <div class="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
-                class="rounded-lg bg-emeraldCore px-4 py-2 text-xs font-semibold text-obsidian transition hover:bg-emeraldAccent"
-                @click="activeNav = 'create'"
+                disabled
+                :title="t('hero.comingInPartB')"
+                class="flex cursor-not-allowed items-center gap-1.5 rounded-lg bg-[#10b981] px-4 py-2 text-xs font-semibold text-[#0b0d12] opacity-85"
               >
-                + {{ t('nav.create') }}
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M8 5v14l11-7z" />
+                </svg>
+                {{ t('hero.launch') }}
+              </button>
+              <button
+                type="button"
+                disabled
+                :title="t('hero.comingInPartB')"
+                class="flex h-[32px] w-7 cursor-not-allowed items-center justify-center rounded-lg bg-[#10b981] text-[#0b0d12] opacity-85"
+              >
+                ▾
+              </button>
+              <button
+                type="button"
+                class="rounded-lg border border-[#252b3d] bg-[#0e1116] px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-[#10b981]/60 hover:text-[#34d399]"
+                @click="showCoopModal = true"
+              >
+                {{ t('hero.coop') }}
+              </button>
+            </div>
+          </section>
+
+          <!-- 4. Clean Single-Row Filter Pills / Sort / Search -->
+          <section class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                v-for="filter in (['all', 'java', 'bedrock'] as EditionFilter[])"
+                :key="filter"
+                type="button"
+                class="rounded-full border px-3.5 py-1 text-xs font-medium transition"
+                :class="
+                  editionFilter === filter
+                    ? 'border-[#34d399] bg-[#10b981]/15 text-[#34d399]'
+                    : 'border-[#252b3d] bg-[#131620] text-slate-300 hover:border-slate-500 hover:text-slate-100'
+                "
+                @click="editionFilter = filter"
+              >
+                {{ t(`filters.${filter}`) }}
+              </button>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <select
+                v-model="sortMode"
+                class="rounded-lg border border-[#252b3d] bg-[#131620] px-2.5 py-1.5 text-xs text-slate-200 focus:border-[#34d399] focus:outline-none"
+              >
+                <option value="name">{{ t('filters.sortName') }}</option>
+                <option value="lastPlayed">{{ t('filters.sortLastPlayed') }}</option>
+                <option value="playtime">{{ t('filters.sortPlaytime') }}</option>
+              </select>
+
+              <input
+                v-model="searchQuery"
+                type="search"
+                :placeholder="t('filters.searchPlaceholder')"
+                class="w-48 rounded-lg border border-[#252b3d] bg-[#131620] px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-[#34d399] focus:outline-none sm:w-56"
+              />
+            </div>
+          </section>
+
+          <!-- 5. Collapsible Ungrouped Header + Compact Horizontal Tiles -->
+          <section class="flex flex-col gap-3">
+            <button
+              type="button"
+              class="flex items-center gap-2 text-left text-xs font-medium text-slate-300 hover:text-slate-100"
+              @click="ungroupedOpen = !ungroupedOpen"
+            >
+              <span>{{ ungroupedOpen ? '⌄' : '›' }}</span>
+              <span>{{ t('filters.ungrouped') }}</span>
+              <span class="h-px flex-1 bg-[#252b3d]" />
+            </button>
+
+            <template v-if="ungroupedOpen">
+              <div v-if="filteredInstances.length > 0" class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                <button
+                  v-for="inst in filteredInstances"
+                  :key="inst.id"
+                  type="button"
+                  class="flex items-center gap-3 rounded-xl border bg-[#131620] px-3.5 py-3 text-left transition"
+                  :class="
+                    selectedInstance?.id === inst.id
+                      ? 'border-[#34d399]'
+                      : 'border-[#252b3d] hover:border-slate-500'
+                  "
+                  @click="selectedId = inst.id"
+                >
+                  <div
+                    class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-xs font-bold"
+                    :class="
+                      inst.edition === 'bedrock'
+                        ? 'bg-[#10b981]/15 text-[#34d399]'
+                        : 'bg-sky-500/15 text-sky-300'
+                    "
+                  >
+                    {{ inst.name.slice(0, 2).toUpperCase() }}
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="truncate text-sm font-semibold text-slate-100">{{ inst.name }}</div>
+                    <div class="mt-0.5 flex items-center gap-1.5 text-[10px]">
+                      <span
+                        class="rounded px-1.5 py-0.5 font-bold"
+                        :class="
+                          inst.edition === 'bedrock'
+                            ? 'bg-[#10b981]/20 text-[#34d399]'
+                            : 'bg-sky-500/20 text-sky-300'
+                        "
+                      >
+                        {{ inst.edition === 'bedrock' ? 'BE' : 'JE' }}
+                      </span>
+                      <span class="text-slate-400">
+                        {{ inst.edition === 'bedrock' ? 'Bedrock' : 'Java' }}
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              </div>
+
+              <div
+                v-else
+                class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#252b3d] bg-[#131620]/50 p-10 text-center"
+              >
+                <div class="text-sm font-medium text-slate-200">{{ t('empty.title') }}</div>
+                <p class="mt-1 text-xs text-slate-400">{{ t('empty.subtitle') }}</p>
+              </div>
+            </template>
+          </section>
+        </template>
+
+        <!-- Create / Download View -->
+        <section v-else-if="activeNav === 'create'" class="max-w-lg rounded-2xl border border-[#252b3d] bg-[#131620] p-6">
+          <h2 class="mb-4 text-lg font-semibold text-slate-100">{{ t('nav.create') }}</h2>
+          <form class="space-y-3" @submit.prevent="handleCreateInstance">
+            <div>
+              <label class="mb-1 block text-xs text-slate-400">Name</label>
+              <input
+                v-model="newName"
+                required
+                placeholder="Fabric 1.21.4"
+                class="w-full rounded-lg border border-[#252b3d] bg-[#0b0d12] px-3 py-2 text-sm text-slate-100 focus:border-[#34d399] focus:outline-none"
+              />
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="mb-1 block text-xs text-slate-400">Edition</label>
+                <select
+                  v-model="newEdition"
+                  class="w-full rounded-lg border border-[#252b3d] bg-[#0b0d12] px-3 py-2 text-sm text-slate-100"
+                >
+                  <option value="java">Java Edition</option>
+                  <option value="bedrock">Bedrock Edition</option>
+                </select>
+              </div>
+              <div>
+                <label class="mb-1 block text-xs text-slate-400">Version</label>
+                <div class="flex gap-1.5">
+                  <input
+                    v-model="newVersion"
+                    required
+                    list="mojang-versions-list"
+                    class="min-w-0 flex-1 rounded-lg border border-[#252b3d] bg-[#0b0d12] px-3 py-2 text-sm text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    :disabled="!isTauri || loadingVersions"
+                    class="shrink-0 rounded-lg border border-[#252b3d] bg-[#0b0d12] px-2.5 text-[11px] text-slate-300 hover:border-[#10b981]/60 disabled:opacity-40"
+                    @click="handleLoadMojangVersions"
+                  >
+                    {{ loadingVersions ? '...' : 'Fetch' }}
+                  </button>
+                </div>
+                <datalist id="mojang-versions-list">
+                  <option v-for="v in mojangVersions" :key="v" :value="v" />
+                </datalist>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="mb-1 block text-xs text-slate-400">Loader</label>
+                <select
+                  v-model="newLoader"
+                  class="w-full rounded-lg border border-[#252b3d] bg-[#0b0d12] px-3 py-2 text-sm text-slate-100"
+                >
+                  <option value="vanilla">Vanilla</option>
+                  <option value="fabric">Fabric</option>
+                  <option value="quilt">Quilt</option>
+                  <option value="forge">Forge</option>
+                  <option value="neoforge">NeoForge</option>
+                </select>
+              </div>
+              <div>
+                <label class="mb-1 block text-xs text-slate-400">RAM (MB)</label>
+                <input
+                  v-model.number="newMemoryMb"
+                  type="number"
+                  min="512"
+                  max="65536"
+                  step="512"
+                  class="w-full rounded-lg border border-[#252b3d] bg-[#0b0d12] px-3 py-2 text-sm text-slate-100"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              :disabled="!isTauri"
+              class="w-full rounded-lg bg-[#10b981] py-2 text-sm font-semibold text-[#0b0d12] transition hover:bg-[#34d399] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Create Instance
+            </button>
+          </form>
+
+          <div class="mt-6 border-t border-[#252b3d] pt-5">
+            <h3 class="mb-2 text-sm font-semibold text-slate-100">Modrinth Mod Search</h3>
+            <form class="flex gap-2" @submit.prevent="handleSearchModrinth">
+              <input
+                v-model="modrinthQuery"
+                placeholder="Search mods (e.g. sodium, lithium)..."
+                class="flex-1 rounded-lg border border-[#252b3d] bg-[#0b0d12] px-3 py-1.5 text-xs text-slate-100 focus:border-[#34d399] focus:outline-none"
+              />
+              <button
+                type="submit"
+                :disabled="!isTauri || searchingModrinth"
+                class="rounded-lg bg-[#10b981] px-4 py-1.5 text-xs font-semibold text-[#0b0d12] disabled:opacity-40"
+              >
+                {{ searchingModrinth ? '...' : 'Search' }}
+              </button>
+            </form>
+            <div class="mt-3 space-y-2">
+              <div
+                v-for="hit in modrinthResults"
+                :key="hit.project_id"
+                class="rounded-lg border border-[#252b3d] bg-[#0b0d12] px-3 py-2 text-xs"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-semibold text-[#34d399]">{{ hit.title }}</span>
+                  <span class="text-[10px] text-slate-400">{{ hit.downloads.toLocaleString() }} dl</span>
+                </div>
+                <div class="mt-0.5 line-clamp-2 text-slate-400">{{ hit.description }}</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Play Hub -->
+        <section v-else-if="activeNav === 'playHub'" class="max-w-2xl space-y-4 rounded-2xl border border-[#252b3d] bg-[#131620] p-6">
+          <div>
+            <h2 class="text-base font-semibold text-slate-100">{{ t('nav.playHub') }}</h2>
+            <p class="mt-0.5 text-xs text-slate-400">
+              Scan a Minecraft <code>saves/</code> folder asynchronously for worlds with <code>level.dat</code>.
+            </p>
+          </div>
+          <form class="flex gap-2" @submit.prevent="handleScanWorlds">
+            <input
+              v-model="savesDirInput"
+              placeholder="Path to instance saves/ directory"
+              class="flex-1 rounded-lg border border-[#252b3d] bg-[#0b0d12] px-3 py-1.5 text-xs text-slate-100 focus:border-[#34d399] focus:outline-none"
+            />
+            <button
+              type="submit"
+              :disabled="!isTauri || scanningWorlds"
+              class="rounded-lg bg-[#10b981] px-4 py-1.5 text-xs font-semibold text-[#0b0d12] disabled:opacity-40"
+            >
+              {{ scanningWorlds ? 'Scanning...' : 'Scan' }}
+            </button>
+          </form>
+          <div v-if="discoveredWorlds.length === 0" class="text-xs text-slate-400">No worlds found yet.</div>
+          <div
+            v-for="w in discoveredWorlds"
+            :key="w.path"
+            class="rounded-xl border border-[#252b3d] bg-[#0b0d12] px-4 py-2.5 text-xs"
+          >
+            <div class="font-semibold text-[#34d399]">{{ w.folderName }}</div>
+            <div class="truncate font-mono text-slate-400">{{ w.path }}</div>
+          </div>
+        </section>
+
+        <!-- Servers Hub -->
+        <section v-else-if="activeNav === 'servers'" class="max-w-2xl space-y-4 rounded-2xl border border-[#252b3d] bg-[#131620] p-6">
+          <div>
+            <h2 class="text-base font-semibold text-slate-100">{{ t('nav.servers') }}</h2>
+            <p class="mt-0.5 text-xs text-slate-400">
+              Safe <code>server.properties</code> merger preserving comments and unknown keys.
+            </p>
+          </div>
+          <form class="flex flex-wrap gap-2" @submit.prevent="handleMergeServerProp">
+            <input
+              v-model="serverPropKey"
+              placeholder="Key (e.g. motd)"
+              class="w-40 rounded-lg border border-[#252b3d] bg-[#0b0d12] px-3 py-1.5 text-xs text-slate-100 focus:border-[#34d399] focus:outline-none"
+            />
+            <input
+              v-model="serverPropVal"
+              placeholder="Value"
+              class="min-w-[180px] flex-1 rounded-lg border border-[#252b3d] bg-[#0b0d12] px-3 py-1.5 text-xs text-slate-100 focus:border-[#34d399] focus:outline-none"
+            />
+            <button
+              type="submit"
+              :disabled="!isTauri"
+              class="rounded-lg bg-[#10b981] px-4 py-1.5 text-xs font-semibold text-[#0b0d12] disabled:opacity-40"
+            >
+              Apply
+            </button>
+          </form>
+          <textarea
+            v-model="serverPropsRaw"
+            rows="8"
+            class="w-full rounded-xl border border-[#252b3d] bg-[#0b0d12] p-3 font-mono text-xs text-slate-200 focus:border-[#34d399] focus:outline-none"
+          />
+        </section>
+
+        <!-- Accounts View -->
+        <section v-else-if="activeNav === 'accounts'" class="max-w-lg space-y-4">
+          <div class="rounded-2xl border border-[#252b3d] bg-[#131620] p-5">
+            <h2 class="mb-3 text-base font-semibold text-slate-100">{{ t('nav.accounts') }}</h2>
+            <form class="flex gap-2" @submit.prevent="handleAddOfflineAccount">
+              <input
+                v-model="newUsername"
+                required
+                maxlength="16"
+                placeholder="Offline username (A-Z, 0-9, _)"
+                class="flex-1 rounded-lg border border-[#252b3d] bg-[#0b0d12] px-3 py-1.5 text-sm text-slate-100 focus:border-[#34d399] focus:outline-none"
+              />
+              <button
+                type="submit"
+                :disabled="!isTauri"
+                class="rounded-lg bg-[#10b981] px-4 py-1.5 text-xs font-semibold text-[#0b0d12] disabled:opacity-40"
+              >
+                Add
+              </button>
+            </form>
+          </div>
+          <div class="space-y-2">
+            <div
+              v-for="acc in accounts"
+              :key="acc.id"
+              class="flex items-center justify-between rounded-xl border border-[#252b3d] bg-[#131620] px-4 py-3 text-sm"
+            >
+              <div>
+                <div class="font-medium text-slate-100">{{ acc.username }}</div>
+                <div class="text-[11px] uppercase text-slate-400">{{ acc.accountType }}</div>
+              </div>
+              <button
+                type="button"
+                class="text-xs text-rose-400 hover:text-rose-300"
+                @click="handleDeleteAccount(acc.id)"
+              >
+                Remove
               </button>
             </div>
           </div>
         </section>
 
-        <!-- Edition Filter Pills, Sort, Search -->
-        <section class="flex flex-wrap items-center gap-2">
-          <div class="flex items-center gap-1 rounded-xl border border-borderline bg-surface p-1">
+        <!-- Settings / Java Discovery View -->
+        <section v-else-if="activeNav === 'settings'" class="max-w-2xl space-y-4 rounded-2xl border border-[#252b3d] bg-[#131620] p-6">
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-semibold text-slate-100">Java Runtimes</h2>
             <button
-              v-for="filter in (['all', 'java', 'bedrock'] as EditionFilter[])"
-              :key="filter"
               type="button"
-              class="rounded-lg px-3 py-1.5 text-xs font-medium transition"
-              :class="
-                editionFilter === filter
-                  ? 'bg-emeraldCore text-obsidian'
-                  : 'text-slate-300 hover:bg-obsidian/60 hover:text-slate-100'
-              "
-              @click="editionFilter = filter"
-            >
-              {{ t(`filters.${filter}`) }}
-            </button>
-          </div>
-
-          <select
-            v-model="sortMode"
-            class="rounded-lg border border-borderline bg-surface px-2.5 py-1.5 text-xs text-slate-200 focus:border-emeraldAccent focus:outline-none"
-          >
-            <option value="name">{{ t('filters.sortName') }}</option>
-            <option value="lastPlayed">{{ t('filters.sortLastPlayed') }}</option>
-            <option value="playtime">{{ t('filters.sortPlaytime') }}</option>
-          </select>
-
-          <input
-            v-model="searchQuery"
-            type="search"
-            :placeholder="t('filters.searchPlaceholder')"
-            class="min-w-[180px] flex-1 rounded-lg border border-borderline bg-surface px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-emeraldAccent focus:outline-none"
-          />
-        </section>
-
-        <!-- Instance Grid -->
-        <section v-if="filteredInstances.length > 0" class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          <button
-            v-for="inst in filteredInstances"
-            :key="inst.id"
-            type="button"
-            class="flex flex-col rounded-xl border p-4 text-left transition"
-            :class="
-              selectedInstance?.id === inst.id
-                ? 'border-emeraldCore/60 bg-surface ring-1 ring-emeraldCore/30'
-                : 'border-borderline bg-surface/70 hover:border-slate-600'
-            "
-            @click="selectedId = inst.id"
-          >
-            <div class="mb-2 flex items-center justify-between">
-              <span class="rounded bg-emeraldCore/15 px-2 py-0.5 text-[10px] font-semibold text-emeraldAccent">
-                {{ inst.edition.toUpperCase() }}
-              </span>
-              <span class="text-[11px] text-slate-400">{{ inst.loader }}</span>
-            </div>
-            <div class="truncate text-sm font-semibold text-slate-100">{{ inst.name }}</div>
-            <div class="mt-1 text-xs text-slate-400">{{ inst.gameVersion }} · {{ inst.memoryMb }} MB</div>
-          </button>
-        </section>
-
-        <section
-          v-else
-          class="flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-borderline bg-surface/40 p-10 text-center"
-        >
-          <h2 class="text-base font-medium text-slate-100">{{ t('empty.title') }}</h2>
-          <p class="mt-1 max-w-md text-xs text-slate-400">{{ t('empty.subtitle') }}</p>
-        </section>
-      </template>
-
-      <!-- Create Instance View -->
-      <section v-else-if="activeNav === 'create'" class="max-w-lg rounded-2xl border border-borderline bg-surface p-6">
-        <h2 class="mb-4 text-lg font-semibold text-slate-100">{{ t('nav.create') }}</h2>
-        <form class="space-y-3" @submit.prevent="handleCreateInstance">
-          <div>
-            <label class="mb-1 block text-xs text-slate-400">Name</label>
-            <input
-              v-model="newName"
-              required
-              placeholder="Fabric 1.21.4"
-              class="w-full rounded-lg border border-borderline bg-obsidian px-3 py-2 text-sm text-slate-100 focus:border-emeraldAccent focus:outline-none"
-            />
-          </div>
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="mb-1 block text-xs text-slate-400">Edition</label>
-              <select
-                v-model="newEdition"
-                class="w-full rounded-lg border border-borderline bg-obsidian px-3 py-2 text-sm text-slate-100"
-              >
-                <option value="java">Java Edition</option>
-                <option value="bedrock">Bedrock Edition</option>
-              </select>
-            </div>
-            <div>
-              <label class="mb-1 block text-xs text-slate-400">Version</label>
-              <div class="flex gap-1.5">
-                <input
-                  v-model="newVersion"
-                  required
-                  list="mojang-versions-list"
-                  class="min-w-0 flex-1 rounded-lg border border-borderline bg-obsidian px-3 py-2 text-sm text-slate-100"
-                />
-                <button
-                  type="button"
-                  :disabled="!isTauri || loadingVersions"
-                  class="shrink-0 rounded-lg border border-borderline bg-obsidian px-2.5 text-[11px] text-slate-300 hover:border-emeraldCore/60 disabled:opacity-40"
-                  @click="handleLoadMojangVersions"
-                >
-                  {{ loadingVersions ? '...' : 'Fetch' }}
-                </button>
-              </div>
-              <datalist id="mojang-versions-list">
-                <option v-for="v in mojangVersions" :key="v" :value="v" />
-              </datalist>
-            </div>
-          </div>
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="mb-1 block text-xs text-slate-400">Loader</label>
-              <select
-                v-model="newLoader"
-                class="w-full rounded-lg border border-borderline bg-obsidian px-3 py-2 text-sm text-slate-100"
-              >
-                <option value="vanilla">Vanilla</option>
-                <option value="fabric">Fabric</option>
-                <option value="quilt">Quilt</option>
-                <option value="forge">Forge</option>
-                <option value="neoforge">NeoForge</option>
-              </select>
-            </div>
-            <div>
-              <label class="mb-1 block text-xs text-slate-400">RAM (MB)</label>
-              <input
-                v-model.number="newMemoryMb"
-                type="number"
-                min="512"
-                max="65536"
-                step="512"
-                class="w-full rounded-lg border border-borderline bg-obsidian px-3 py-2 text-sm text-slate-100"
-              />
-            </div>
-          </div>
-          <button
-            type="submit"
-            :disabled="!isTauri"
-            class="w-full rounded-lg bg-emeraldCore py-2 text-sm font-semibold text-obsidian transition hover:bg-emeraldAccent disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Create Instance
-          </button>
-        </form>
-
-        <div class="mt-6 border-t border-borderline pt-5">
-          <h3 class="mb-2 text-sm font-semibold text-slate-100">Modrinth Mod Search</h3>
-          <form class="flex gap-2" @submit.prevent="handleSearchModrinth">
-            <input
-              v-model="modrinthQuery"
-              placeholder="Search mods (e.g. sodium, lithium)..."
-              class="flex-1 rounded-lg border border-borderline bg-obsidian px-3 py-1.5 text-xs text-slate-100 focus:border-emeraldAccent focus:outline-none"
-            />
-            <button
-              type="submit"
-              :disabled="!isTauri || searchingModrinth"
-              class="rounded-lg bg-emeraldCore px-4 py-1.5 text-xs font-semibold text-obsidian disabled:opacity-40"
-            >
-              {{ searchingModrinth ? '...' : 'Search' }}
-            </button>
-          </form>
-          <div class="mt-3 space-y-2">
-            <div
-              v-for="hit in modrinthResults"
-              :key="hit.project_id"
-              class="rounded-lg border border-borderline bg-obsidian px-3 py-2 text-xs"
-            >
-              <div class="flex items-center justify-between gap-2">
-                <span class="font-semibold text-emeraldAccent">{{ hit.title }}</span>
-                <span class="text-[10px] text-slate-400">{{ hit.downloads.toLocaleString() }} dl</span>
-              </div>
-              <div class="mt-0.5 line-clamp-2 text-slate-400">{{ hit.description }}</div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Accounts View -->
-      <section v-else-if="activeNav === 'accounts'" class="max-w-lg space-y-4">
-        <div class="rounded-2xl border border-borderline bg-surface p-5">
-          <h2 class="mb-3 text-base font-semibold text-slate-100">{{ t('nav.accounts') }}</h2>
-          <form class="flex gap-2" @submit.prevent="handleAddOfflineAccount">
-            <input
-              v-model="newUsername"
-              required
-              maxlength="16"
-              placeholder="Offline username (A-Z, 0-9, _)"
-              class="flex-1 rounded-lg border border-borderline bg-obsidian px-3 py-1.5 text-sm text-slate-100 focus:border-emeraldAccent focus:outline-none"
-            />
-            <button
-              type="submit"
               :disabled="!isTauri"
-              class="rounded-lg bg-emeraldCore px-4 py-1.5 text-xs font-semibold text-obsidian disabled:opacity-40"
+              class="rounded-lg border border-[#252b3d] bg-[#0b0d12] px-3 py-1.5 text-xs text-slate-200 hover:border-[#10b981]/60 disabled:opacity-40"
+              @click="runDiscoverJava"
             >
-              Add
-            </button>
-          </form>
-        </div>
-
-        <div class="space-y-2">
-          <div
-            v-for="acc in accounts"
-            :key="acc.id"
-            class="flex items-center justify-between rounded-xl border border-borderline bg-surface px-4 py-3 text-sm"
-          >
-            <div>
-              <div class="font-medium text-slate-100">{{ acc.username }}</div>
-              <div class="text-[11px] uppercase text-slate-400">{{ acc.accountType }}</div>
-            </div>
-            <button
-              type="button"
-              class="text-xs text-rose-400 hover:text-rose-300"
-              @click="handleDeleteAccount(acc.id)"
-            >
-              Remove
+              Scan
             </button>
           </div>
-        </div>
-      </section>
+          <div v-if="javaList.length === 0" class="text-xs text-slate-400">No Java runtimes discovered yet.</div>
+          <div
+            v-for="j in javaList"
+            :key="j.path"
+            class="rounded-lg border border-[#252b3d] bg-[#0b0d12] px-3 py-2 text-xs"
+          >
+            <div class="font-semibold text-[#34d399]">Java {{ j.version }} ({{ j.arch }})</div>
+            <div class="truncate font-mono text-slate-400">{{ j.path }}</div>
+          </div>
+        </section>
+      </main>
 
-      <!-- Settings / Java Discovery View -->
-      <section v-else-if="activeNav === 'settings'" class="max-w-2xl space-y-4 rounded-2xl border border-borderline bg-surface p-6">
-        <div class="flex items-center justify-between">
-          <h2 class="text-base font-semibold text-slate-100">Java Runtimes</h2>
+      <!-- 6. Right-Side INSTANCE ACTIONS Dock (~230px) -->
+      <aside class="hidden w-[232px] shrink-0 flex-col border-l border-[#252b3d] bg-[#0e1116] px-3 py-3 lg:flex">
+        <!-- Selected Instance Header -->
+        <div
+          v-if="selectedInstance"
+          class="mb-3 flex items-center gap-2.5 rounded-xl border border-[#252b3d] bg-[#131620] p-2.5"
+        >
+          <div
+            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold"
+            :class="
+              selectedInstance.edition === 'bedrock'
+                ? 'bg-[#10b981]/15 text-[#34d399]'
+                : 'bg-sky-500/15 text-sky-300'
+            "
+          >
+            {{ selectedInstance.name.slice(0, 2).toUpperCase() }}
+          </div>
+          <div class="min-w-0">
+            <div class="truncate text-xs font-semibold text-slate-100">{{ selectedInstance.name }}</div>
+            <div
+              class="text-[10px] font-semibold"
+              :class="selectedInstance.edition === 'bedrock' ? 'text-[#34d399]' : 'text-sky-300'"
+            >
+              {{ selectedInstance.edition.toUpperCase() }}
+            </div>
+          </div>
+        </div>
+        <div v-else class="mb-3 rounded-xl border border-[#252b3d] bg-[#131620] p-3 text-xs text-slate-400">
+          {{ t('dock.noneSelected') }}
+        </div>
+
+        <div class="mb-2 px-1 text-[10px] font-semibold tracking-wider text-slate-400">
+          {{ t('dock.heading') }}
+        </div>
+
+        <div class="flex flex-col gap-1.5">
           <button
             type="button"
-            :disabled="!isTauri"
-            class="rounded-lg border border-borderline bg-obsidian px-3 py-1.5 text-xs text-slate-200 hover:border-emeraldCore/60 disabled:opacity-40"
-            @click="runDiscoverJava"
+            disabled
+            :title="t('hero.comingInPartB')"
+            class="flex w-full cursor-not-allowed items-center gap-2.5 rounded-lg border border-[#252b3d] bg-[#131620] px-3 py-2 text-xs text-slate-300 opacity-55"
           >
-            Scan
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />
+            </svg>
+            {{ t('dock.edit') }}
           </button>
-        </div>
-        <div v-if="javaList.length === 0" class="text-xs text-slate-400">
-          No Java runtimes discovered yet.
-        </div>
-        <div v-for="j in javaList" :key="j.path" class="rounded-lg border border-borderline bg-obsidian px-3 py-2 text-xs">
-          <div class="font-semibold text-emeraldAccent">Java {{ j.version }} ({{ j.arch }})</div>
-          <div class="truncate font-mono text-slate-400">{{ j.path }}</div>
-        </div>
-      </section>
 
-      <!-- Play Hub (async world scanner) -->
-      <section v-else-if="activeNav === 'playHub'" class="max-w-2xl space-y-4 rounded-2xl border border-borderline bg-surface p-6">
-        <div>
-          <h2 class="text-base font-semibold text-slate-100">{{ t('nav.playHub') }}</h2>
-          <p class="mt-0.5 text-xs text-slate-400">
-            Scan a Minecraft <code>saves/</code> folder asynchronously for worlds with <code>level.dat</code>.
-          </p>
-        </div>
-        <form class="flex gap-2" @submit.prevent="handleScanWorlds">
-          <input
-            v-model="savesDirInput"
-            placeholder="Path to instance saves/ directory"
-            class="flex-1 rounded-lg border border-borderline bg-obsidian px-3 py-1.5 text-xs text-slate-100 focus:border-emeraldAccent focus:outline-none"
-          />
           <button
-            type="submit"
-            :disabled="!isTauri || scanningWorlds"
-            class="rounded-lg bg-emeraldCore px-4 py-1.5 text-xs font-semibold text-obsidian disabled:opacity-40"
+            type="button"
+            disabled
+            :title="t('hero.comingInPartB')"
+            class="flex w-full cursor-not-allowed items-center gap-2.5 rounded-lg border border-[#252b3d] bg-[#131620] px-3 py-2 text-xs text-slate-300 opacity-55"
           >
-            {{ scanningWorlds ? 'Scanning...' : 'Scan' }}
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 2l9 10-9 10-9-10z" />
+            </svg>
+            {{ t('dock.changeGroup') }}
           </button>
-        </form>
-        <div v-if="discoveredWorlds.length === 0" class="text-xs text-slate-400">
-          No worlds found yet.
-        </div>
-        <div
-          v-for="w in discoveredWorlds"
-          :key="w.path"
-          class="rounded-xl border border-borderline bg-obsidian px-4 py-2.5 text-xs"
-        >
-          <div class="font-semibold text-emeraldAccent">{{ w.folderName }}</div>
-          <div class="truncate font-mono text-slate-400">{{ w.path }}</div>
-        </div>
-      </section>
 
-      <!-- Servers Hub (safe server.properties merger) -->
-      <section v-else-if="activeNav === 'servers'" class="max-w-2xl space-y-4 rounded-2xl border border-borderline bg-surface p-6">
-        <div>
-          <h2 class="text-base font-semibold text-slate-100">{{ t('nav.servers') }}</h2>
-          <p class="mt-0.5 text-xs text-slate-400">
-            Safe <code>server.properties</code> merger preserving comments and unknown keys.
-          </p>
-        </div>
-        <form class="flex flex-wrap gap-2" @submit.prevent="handleMergeServerProp">
-          <input
-            v-model="serverPropKey"
-            placeholder="Key (e.g. motd)"
-            class="w-40 rounded-lg border border-borderline bg-obsidian px-3 py-1.5 text-xs text-slate-100 focus:border-emeraldAccent focus:outline-none"
-          />
-          <input
-            v-model="serverPropVal"
-            placeholder="Value"
-            class="min-w-[180px] flex-1 rounded-lg border border-borderline bg-obsidian px-3 py-1.5 text-xs text-slate-100 focus:border-emeraldAccent focus:outline-none"
-          />
           <button
-            type="submit"
-            :disabled="!isTauri"
-            class="rounded-lg bg-emeraldCore px-4 py-1.5 text-xs font-semibold text-obsidian disabled:opacity-40"
+            type="button"
+            disabled
+            :title="t('hero.comingInPartB')"
+            class="flex w-full cursor-not-allowed items-center gap-2.5 rounded-lg border border-[#252b3d] bg-[#131620] px-3 py-2 text-xs text-slate-300 opacity-55"
           >
-            Apply
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            </svg>
+            {{ t('dock.folder') }}
           </button>
-        </form>
-        <textarea
-          v-model="serverPropsRaw"
-          rows="8"
-          class="w-full rounded-xl border border-borderline bg-obsidian p-3 font-mono text-xs text-slate-200 focus:border-emeraldAccent focus:outline-none"
-        />
-      </section>
 
-      <!-- Planned Tabs -->
-      <section
-        v-else
-        class="flex flex-1 flex-col items-center justify-center rounded-2xl border border-borderline bg-surface/50 p-10 text-center"
-      >
-        <h2 class="text-lg font-semibold text-slate-100">
-          {{ t('placeholder.title', { section: activeNavLabel }) }}
-        </h2>
-        <p class="mt-2 max-w-md text-sm text-slate-400">
-          {{ t('placeholder.subtitle') }}
-        </p>
-      </section>
-    </main>
+          <button
+            type="button"
+            disabled
+            :title="t('hero.comingInPartB')"
+            class="flex w-full cursor-not-allowed items-center gap-2.5 rounded-lg border border-[#252b3d] bg-[#131620] px-3 py-2 text-xs text-slate-300 opacity-55"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 3v12M7 8l5-5 5 5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+            </svg>
+            {{ t('dock.export') }}
+          </button>
 
-    <!-- Right-side Instance Actions Dock -->
-    <aside class="hidden w-60 shrink-0 flex-col border-l border-borderline bg-[#0e1118] p-4 lg:flex">
-      <div class="mb-3 text-[11px] font-semibold tracking-wider text-slate-400">
-        {{ t('dock.heading') }}
-      </div>
+          <button
+            type="button"
+            disabled
+            :title="t('hero.comingInPartB')"
+            class="flex w-full cursor-not-allowed items-center gap-2.5 rounded-lg border border-[#252b3d] bg-[#131620] px-3 py-2 text-xs text-slate-300 opacity-55"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="9" y="9" width="11" height="11" rx="2" />
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+            </svg>
+            {{ t('dock.copy') }}
+          </button>
 
-      <div v-if="selectedInstance" class="space-y-3 rounded-xl border border-borderline bg-surface p-3 text-xs">
-        <div>
-          <div class="truncate font-semibold text-slate-100">{{ selectedInstance.name }}</div>
-          <div class="text-slate-400">{{ selectedInstance.gameVersion }} · {{ selectedInstance.loader }}</div>
+          <button
+            type="button"
+            :disabled="!selectedInstance"
+            class="flex w-full items-center gap-2.5 rounded-lg border border-[#252b3d] bg-[#131620] px-3 py-2 text-xs text-rose-400 transition hover:border-rose-500/50 hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-40"
+            @click="selectedInstance && handleDeleteInstance(selectedInstance.id)"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 6h18M8 6V4h8v2M6 6l1 14a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-14" />
+            </svg>
+            {{ t('dock.delete') }}
+          </button>
+
+          <button
+            type="button"
+            disabled
+            :title="t('hero.comingInPartB')"
+            class="flex w-full cursor-not-allowed items-center gap-2.5 rounded-lg border border-[#252b3d] bg-[#131620] px-3 py-2 text-xs text-slate-300 opacity-55"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3" />
+            </svg>
+            {{ t('dock.createShortcut') }}
+          </button>
+        </div>
+
+        <!-- Bottom Playtime Footer -->
+        <div class="mt-auto flex items-center justify-between border-t border-[#252b3d] pt-3 text-xs">
+          <span class="text-slate-400">{{ t('dock.playtime') }}</span>
+          <span class="font-medium text-slate-100">
+            {{ selectedInstance ? formatDuration(selectedInstance.totalPlaytimeSecs) : '0s' }}
+          </span>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Stats Modal -->
+    <div
+      v-if="showStatsModal"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+      @click.self="showStatsModal = false"
+    >
+      <div class="w-full max-w-sm rounded-2xl border border-[#252b3d] bg-[#131620] p-5">
+        <h3 class="mb-3 text-base font-semibold text-slate-100">{{ t('stats.title') }}</h3>
+        <div class="space-y-2 text-xs">
+          <div class="flex justify-between">
+            <span class="text-slate-400">{{ t('stats.total') }}</span>
+            <span class="font-semibold text-[#34d399]">{{ formatDuration(playtimeStats?.totalSecs ?? 0) }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-400">{{ t('stats.java') }}</span>
+            <span class="text-slate-200">{{ formatDuration(playtimeStats?.javaSecs ?? 0) }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-400">{{ t('stats.bedrock') }}</span>
+            <span class="text-slate-200">{{ formatDuration(playtimeStats?.bedrockSecs ?? 0) }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-400">{{ t('stats.instances') }}</span>
+            <span class="text-slate-200">{{ playtimeStats?.instanceCount ?? instances.length }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-400">{{ t('stats.mostPlayed') }}</span>
+            <span class="truncate pl-4 text-slate-200">{{ playtimeStats?.mostPlayedName ?? t('stats.none') }}</span>
+          </div>
         </div>
         <button
           type="button"
-          class="w-full rounded-lg border border-rose-500/40 bg-rose-500/10 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
-          @click="handleDeleteInstance(selectedInstance.id)"
+          class="mt-4 w-full rounded-lg border border-[#252b3d] bg-[#0e1116] py-1.5 text-xs text-slate-200 hover:border-[#10b981]/60"
+          @click="showStatsModal = false"
         >
-          Delete Instance
+          {{ t('stats.close') }}
         </button>
       </div>
-      <div v-else class="rounded-xl border border-borderline bg-surface p-3 text-xs text-slate-400">
-        {{ t('dock.noneSelected') }}
-      </div>
+    </div>
 
-      <div class="mt-auto space-y-2 border-t border-borderline pt-4 text-xs">
-        <div class="flex items-center justify-between text-slate-400">
-          <span>{{ t('dock.engine') }}</span>
-          <span class="font-mono text-emeraldAccent">Rust + Tauri v2</span>
+    <!-- Co-op Modal -->
+    <div
+      v-if="showCoopModal"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+      @click.self="showCoopModal = false"
+    >
+      <div class="w-full max-w-md rounded-2xl border border-[#252b3d] bg-[#131620] p-5">
+        <h3 class="text-base font-semibold text-slate-100">{{ t('coop.title') }}</h3>
+        <p class="mt-1 text-xs text-slate-400">{{ t('coop.subtitle') }}</p>
+        <form class="mt-3 flex gap-2" @submit.prevent="handleScanCoop">
+          <input
+            v-model="coopLogPath"
+            :placeholder="t('coop.placeholder')"
+            class="flex-1 rounded-lg border border-[#252b3d] bg-[#0b0d12] px-3 py-1.5 text-xs text-slate-100 focus:border-[#34d399] focus:outline-none"
+          />
+          <button
+            type="submit"
+            :disabled="!isTauri || scanningCoop"
+            class="rounded-lg bg-[#10b981] px-3 py-1.5 text-xs font-semibold text-[#0b0d12] disabled:opacity-40"
+          >
+            {{ scanningCoop ? '...' : t('coop.scan') }}
+          </button>
+        </form>
+        <div v-if="coopSearched" class="mt-3 rounded-lg border border-[#252b3d] bg-[#0b0d12] px-3 py-2 text-xs">
+          <template v-if="coopFoundLink">
+            <div class="text-slate-400">{{ t('coop.found') }}</div>
+            <div class="font-mono font-semibold text-[#34d399]">{{ coopFoundLink }}</div>
+          </template>
+          <div v-else class="text-slate-400">{{ t('coop.notFound') }}</div>
         </div>
-        <div class="flex items-center justify-between text-slate-400">
-          <span>{{ t('dock.platform') }}</span>
-          <span class="font-mono text-slate-200">
-            {{ launcherInfo ? `${launcherInfo.os}/${launcherInfo.arch}` : '—' }}
-          </span>
-        </div>
-        <div class="flex items-center justify-between text-slate-400">
-          <span>{{ t('dock.version') }}</span>
-          <span class="font-mono text-slate-200">{{ launcherInfo?.version ?? '0.1.0' }}</span>
-        </div>
+        <button
+          type="button"
+          class="mt-4 w-full rounded-lg border border-[#252b3d] bg-[#0e1116] py-1.5 text-xs text-slate-200 hover:border-[#10b981]/60"
+          @click="showCoopModal = false"
+        >
+          {{ t('stats.close') }}
+        </button>
       </div>
-    </aside>
+    </div>
+
+    <!-- Help / Info Modal -->
+    <div
+      v-if="showHelpModal"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+      @click.self="showHelpModal = false"
+    >
+      <div class="w-full max-w-sm rounded-2xl border border-[#252b3d] bg-[#131620] p-5">
+        <h3 class="text-base font-semibold text-slate-100">{{ t('help.title') }}</h3>
+        <p class="mt-2 text-xs text-slate-400">{{ t('help.body') }}</p>
+        <div v-if="launcherInfo" class="mt-3 rounded-lg border border-[#252b3d] bg-[#0b0d12] px-3 py-2 font-mono text-[11px] text-slate-300">
+          v{{ launcherInfo.version }} · {{ launcherInfo.os }}/{{ launcherInfo.arch }}
+        </div>
+        <button
+          type="button"
+          class="mt-4 w-full rounded-lg border border-[#252b3d] bg-[#0e1116] py-1.5 text-xs text-slate-200 hover:border-[#10b981]/60"
+          @click="showHelpModal = false"
+        >
+          {{ t('stats.close') }}
+        </button>
+      </div>
+    </div>
   </div>
 </template>
