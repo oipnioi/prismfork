@@ -1717,9 +1717,19 @@ async fn upload_account_skin(
 }
 
 #[tauri::command]
-fn open_data_folder(state: State<'_, AppState>) -> Result<(), String> {
-    let _ = std::fs::create_dir_all(&state.data_dir);
-    instance_ops::open_folder_native(&state.data_dir)
+fn open_data_folder(state: State<'_, AppState>, subfolder: Option<String>) -> Result<(), String> {
+    let target = match subfolder.as_deref() {
+        None | Some("") => state.data_dir.clone(),
+        Some("instances") => state.instances_root.clone(),
+        Some("java") => state.java_root.clone(),
+        Some("servers") => state.servers_root.clone(),
+        Some(sub) if matches!(sub, "mods" | "icons" | "skins" | "exports" | "logs" | "templates") => {
+            state.data_dir.join(sub)
+        }
+        Some(other) => return Err(format!("Unsupported launcher folder: {other}")),
+    };
+    let _ = std::fs::create_dir_all(&target);
+    instance_ops::open_folder_native(&target)
 }
 
 #[tauri::command]

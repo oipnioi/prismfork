@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onErrorCaptured, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
@@ -94,7 +94,36 @@ const showLaunchMenu = ref(false)
 const showGroupModal = ref(false)
 const showCopyModal = ref(false)
 const showDeleteModal = ref(false)
+const showFoldersMenu = ref(false)
 const groupInput = ref('')
+
+const launcherFolders = [
+  { key: 'root', label: 'Launcher Root Folder', subfolder: null },
+  { key: 'instances', label: 'Instances Folder', subfolder: 'instances' },
+  { key: 'mods', label: 'Central Mods Folder', subfolder: 'mods' },
+  { key: 'icons', label: 'Icons Folder', subfolder: 'icons' },
+  { key: 'skins', label: 'Skins Folder', subfolder: 'skins' },
+  { key: 'java', label: 'Java Runtimes Folder', subfolder: 'java' },
+  { key: 'servers', label: 'Servers Folder', subfolder: 'servers' },
+  { key: 'exports', label: 'Exports Folder', subfolder: 'exports' },
+  { key: 'logs', label: 'Logs Folder', subfolder: 'logs' },
+] as const
+
+async function openLauncherFolder(subfolder: string | null) {
+  showFoldersMenu.value = false
+  if (!isTauri.value) return
+  statusMessage.value = null
+  try {
+    await invoke('open_data_folder', { subfolder })
+  } catch (e) {
+    statusMessage.value = String(e)
+  }
+}
+
+onErrorCaptured((err) => {
+  statusMessage.value = `UI error: ${err instanceof Error ? err.message : String(err)}`
+  return false
+})
 const copyNameInput = ref('')
 const actionNotice = ref<string | null>(null)
 
@@ -827,18 +856,57 @@ onBeforeUnmount(() => {
             </svg>
           </button>
 
-          <!-- 5. Folders (honest disabled matching preview-v2.png) -->
-          <button
-            type="button"
-            disabled
-            :title="t('hero.comingInPartB')"
-            class="relative flex h-10 w-10 cursor-not-allowed items-center justify-center rounded-[12px] border border-transparent text-[#71717A]"
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-            </svg>
-            <span class="absolute bottom-2 right-1.5 text-[8px] leading-none text-[#71717A]">▾</span>
-          </button>
+          <!-- 5. Folders Quick-Open Menu (matching PrismFork MainWindow foldersMenu) -->
+          <div class="relative">
+            <button
+              type="button"
+              title="Open Launcher Folders"
+              class="relative flex h-10 w-10 items-center justify-center rounded-[12px] border transition"
+              :class="
+                showFoldersMenu
+                  ? 'border-[#10B981]/35 bg-[#10B981]/[0.14] text-[#34D399]'
+                  : 'border-transparent text-[#9CA3AF] hover:bg-[#181822] hover:text-[#FAFAFA]'
+              "
+              @click="showFoldersMenu = !showFoldersMenu"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+              </svg>
+              <span class="absolute bottom-2 right-1.5 text-[8px] leading-none">▾</span>
+            </button>
+
+            <div
+              v-if="showFoldersMenu"
+              class="fixed inset-0 z-30"
+              @click="showFoldersMenu = false"
+            />
+            <div
+              v-if="showFoldersMenu"
+              class="absolute left-[50px] top-0 z-40 w-52 rounded-[10px] border border-[#2A2A38] bg-[#16161D] p-1 text-[12px] shadow-xl"
+            >
+              <button
+                v-if="selectedInstance"
+                type="button"
+                class="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[#34D399] hover:bg-[#22222E]"
+                @click="showFoldersMenu = false; handleOpenFolder()"
+              >
+                <span class="pf-ui-icon" style="-webkit-mask-image: url('/icons/ui/viewfolder.svg'); mask-image: url('/icons/ui/viewfolder.svg')" aria-hidden="true" />
+                <span class="truncate">Selected: {{ selectedInstance.name }}</span>
+              </button>
+              <div v-if="selectedInstance" class="my-1 h-px bg-[#24242F]" />
+              <button
+                v-for="item in launcherFolders"
+                :key="item.key"
+                type="button"
+                :disabled="!isTauri"
+                class="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[#E4E4E7] hover:bg-[#22222E] disabled:opacity-40"
+                @click="openLauncherFolder(item.subfolder)"
+              >
+                <span class="pf-ui-icon text-[#9CA3AF]" style="-webkit-mask-image: url('/icons/ui/viewfolder.svg'); mask-image: url('/icons/ui/viewfolder.svg')" aria-hidden="true" />
+                <span>{{ item.label }}</span>
+              </button>
+            </div>
+          </div>
 
           <!-- 6. Settings (proper gear/cog SVG icon) -->
           <button

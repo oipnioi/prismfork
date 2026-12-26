@@ -30,7 +30,7 @@ pub struct MojangLatest {
 #[serde(rename_all = "camelCase")]
 pub struct MojangVersionSummary {
     pub id: String,
-    #[serde(rename = "type")]
+    #[serde(alias = "type")]
     pub version_type: String,
     pub url: String,
     pub release_time: String,
@@ -174,5 +174,14 @@ mod tests {
         let expected = hex::encode(h.finalize());
         assert!(verify_sha256_hex(b"prismfork", &expected));
         assert!(!verify_sha256_hex(b"prismfork", "0000"));
+    }
+
+    #[test]
+    fn deserializes_mojang_type_and_serializes_version_type() {
+        let raw = r#"{"id":"26.4.1","type":"release","url":"https://example.com/26.4.1.json","releaseTime":"2026-12-17T14:36:40+00:00","sha1":null}"#;
+        let parsed: MojangVersionSummary = serde_json::from_str(raw).unwrap();
+        assert_eq!(parsed.version_type, "release");
+        let out = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(out.get("versionType").and_then(|v| v.as_str()), Some("release"));
     }
 }

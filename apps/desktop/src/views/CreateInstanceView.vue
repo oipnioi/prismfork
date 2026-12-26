@@ -6,8 +6,13 @@ import { INSTANCE_ICON_KEYS, resolveInstanceIcon } from '../icons'
 
 export interface MojangVersionRow {
   id: string
-  versionType: string
-  releaseTime: string
+  versionType?: string
+  type?: string
+  releaseTime?: string
+}
+
+function rowVersionType(row: MojangVersionRow): string {
+  return (row.versionType ?? row.type ?? '').toLowerCase()
 }
 
 interface ModrinthProjectHit {
@@ -366,7 +371,7 @@ async function searchCurseForge() {
 const filteredVersions = computed(() => {
   const q = versionSearch.value.trim().toLowerCase()
   return mojangRows.value.filter((row) => {
-    const type = row.versionType.toLowerCase()
+    const type = rowVersionType(row)
     const isRelease = type === 'release'
     const isSnapshot = type === 'snapshot'
     const isBeta = type === 'old_beta'
@@ -389,7 +394,7 @@ const suggestedName = computed(() => {
 })
 
 const latestReleaseId = computed(
-  () => mojangRows.value.find((r) => r.versionType.toLowerCase() === 'release')?.id ?? null,
+  () => mojangRows.value.find((r) => rowVersionType(r) === 'release')?.id ?? null,
 )
 
 onMounted(async () => {
@@ -434,7 +439,7 @@ async function refreshMojangVersions(forceAll?: boolean, forceRefresh?: boolean)
     mojangRows.value = list
     if (includeSnapshots) hasAllVersionsLoaded.value = true
     if (list.length > 0 && !list.some((r) => r.id === selectedVersion.value)) {
-      selectedVersion.value = list.find((r) => r.versionType === 'release')?.id ?? list[0].id
+      selectedVersion.value = list.find((r) => rowVersionType(r) === 'release')?.id ?? list[0].id
     }
   } catch (e) {
     versionError.value = String(e)
@@ -549,9 +554,6 @@ function handleOk() {
           placeholder="No group"
           class="rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
         />
-        <datalist id="pf-existing-groups">
-          <option v-for="g in (existingGroups ?? [])" :key="g" :value="g" />
-        </datalist>
 
         <label class="text-right text-[#A1A1AA]">Location:</label>
         <select
@@ -561,6 +563,9 @@ function handleOk() {
           <option>Default (instances)</option>
         </select>
       </div>
+      <datalist id="pf-existing-groups">
+        <option v-for="g in (existingGroups ?? [])" :key="g" :value="g" />
+      </datalist>
     </div>
 
     <!-- Middle 2-Column Split -->
@@ -627,8 +632,8 @@ function handleOk() {
                       <td class="px-3 py-1.5 font-medium">
                         <span v-if="latestReleaseId === row.id" class="mr-1 text-[#34D399]">★</span>{{ row.id }}
                       </td>
-                      <td class="px-3 py-1.5 text-[#A1A1AA]">{{ row.releaseTime.slice(0, 10) }}</td>
-                      <td class="px-3 py-1.5 text-[#A1A1AA]">{{ row.versionType }}</td>
+                      <td class="px-3 py-1.5 text-[#A1A1AA]">{{ (row.releaseTime ?? '').slice(0, 10) }}</td>
+                      <td class="px-3 py-1.5 text-[#A1A1AA]">{{ rowVersionType(row) }}</td>
                     </tr>
                   </tbody>
                 </table>
