@@ -7,6 +7,7 @@ mod builtin_icons;
 mod icons;
 mod n2_views;
 mod theme;
+mod ui_icons;
 mod views;
 
 use app_state::{
@@ -231,6 +232,7 @@ fn init_app(core: Arc<AppCore>) -> (App, Task<Message>) {
         skin_capes: Vec::new(),
         skin_loading: false,
         cf_identifying: false,
+        collapsed_groups: HashSet::new(),
     };
 
     let init_task = Task::perform(
@@ -705,6 +707,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             Task::none()
         }
         Message::NavTo(tab) => {
+            app.modal = ActiveModal::None;
             app.editing_instance_id = None;
             app.active_nav = tab;
             match tab {
@@ -732,18 +735,22 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             )
         }
         Message::OpenDataFolder => {
+            app.modal = ActiveModal::None;
             let _ = instance_ops::open_folder_native(&app.core.data_dir);
             Task::none()
         }
         Message::OpenInstancesFolder => {
+            app.modal = ActiveModal::None;
             let _ = instance_ops::open_folder_native(&app.core.instances_root);
             Task::none()
         }
         Message::OpenServersFolder => {
+            app.modal = ActiveModal::None;
             let _ = instance_ops::open_folder_native(&app.core.servers_root);
             Task::none()
         }
         Message::OpenIconsFolder => {
+            app.modal = ActiveModal::None;
             let _ = instance_ops::open_folder_native(&app.core.icons_dir);
             Task::none()
         }
@@ -3358,6 +3365,30 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 }
                 Err(e) => app.set_status(e, true),
             }
+            Task::none()
+        }
+        Message::ToggleGroup(name) => {
+            if !app.collapsed_groups.remove(&name) {
+                app.collapsed_groups.insert(name);
+            }
+            Task::none()
+        }
+        Message::OpenFoldersMenu => {
+            app.modal = ActiveModal::FoldersMenu;
+            Task::none()
+        }
+        Message::OpenCoopModal => {
+            app.modal = ActiveModal::CoopInfo;
+            Task::none()
+        }
+        Message::OpenMetaFolder => {
+            app.modal = ActiveModal::None;
+            let _ = instance_ops::open_folder_native(&app.core.meta_root);
+            Task::none()
+        }
+        Message::OpenJavaFolder => {
+            app.modal = ActiveModal::None;
+            let _ = instance_ops::open_folder_native(&app.core.java_root);
             Task::none()
         }
     }

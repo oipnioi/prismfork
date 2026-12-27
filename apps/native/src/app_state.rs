@@ -336,6 +336,8 @@ pub enum ActiveModal {
         account_id: String,
         username: String,
     },
+    FoldersMenu,
+    CoopInfo,
 }
 
 #[derive(Debug, Clone)]
@@ -642,6 +644,13 @@ pub enum Message {
     SkinFilePicked(Result<Option<String>, String>),
     ApplyCape(String),
     SkinOpFinished(Result<String, String>),
+
+    // Web-parity shell helpers
+    ToggleGroup(String),
+    OpenFoldersMenu,
+    OpenCoopModal,
+    OpenMetaFolder,
+    OpenJavaFolder,
 }
 
 pub struct App {
@@ -793,6 +802,7 @@ pub struct App {
     pub skin_capes: Vec<CapeEntry>,
     pub skin_loading: bool,
     pub cf_identifying: bool,
+    pub collapsed_groups: HashSet<String>,
 }
 
 impl App {
@@ -866,6 +876,25 @@ impl App {
             }
         }
         list
+    }
+
+    pub fn grouped_instances(&self) -> Vec<(String, Vec<&InstanceRecord>)> {
+        let filtered = self.filtered_instances();
+        let mut map: BTreeMap<String, Vec<&InstanceRecord>> = BTreeMap::new();
+        for inst in filtered {
+            let g = inst.group_name.trim();
+            let key = if g.is_empty() {
+                if self.lang_vi {
+                    "Chưa phân nhóm".to_string()
+                } else {
+                    "Ungrouped".to_string()
+                }
+            } else {
+                g.to_string()
+            };
+            map.entry(key).or_default().push(inst);
+        }
+        map.into_iter().collect()
     }
 }
 

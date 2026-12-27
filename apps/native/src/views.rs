@@ -10,6 +10,7 @@ use crate::builtin_icons::BUILTIN_INSTANCE_KEYS;
 use crate::icons::builtin_icon_category;
 use crate::n2_views;
 use crate::theme::{self, Palette, UiMode, PRESET_ACCENTS};
+use crate::ui_icons::{self, ui_icon};
 use iced::widget::{
     button, checkbox, column, container, image, mouse_area, pick_list, row, scrollable, stack,
     text, text_editor, text_input, Space,
@@ -112,82 +113,173 @@ pub fn view_root(app: &App) -> Element<'_, Message> {
 }
 
 fn view_top_bar(app: &App, p: Palette) -> Element<'_, Message> {
-    let brand_badge = container(text("UNIFIED EDITION").size(11).color(p.accent_text))
-        .padding([4, 9])
+    let brand_badge = container(text("UNIFIED EDITION").size(10).color(p.accent_text))
+        .padding([3, 8])
         .style(theme::badge_style(p.accent_soft, p.accent_border, p.accent_text));
 
-    let acc_label = app
-        .default_account()
-        .map(|a| a.username.clone())
+    let acc = app.default_account();
+    let acc_label = acc
+        .map(|a| truncate(&a.username, 16))
         .unwrap_or_else(|| app.tr("No Account", "Chưa đăng nhập").to_string());
+    let avatar_bg = match acc {
+        Some(a) if a.account_type == "msa" => Color::from_rgb8(0x10, 0xB9, 0x81),
+        Some(_) => Color::from_rgb8(0xE1, 0x1D, 0x48),
+        None => p.surface_hover,
+    };
+    let avatar_char = acc
+        .and_then(|a| a.username.chars().next())
+        .map(|c| c.to_ascii_uppercase().to_string())
+        .unwrap_or_else(|| "?".to_string());
+    let avatar = container(
+        text(avatar_char)
+            .size(11)
+            .color(if acc.is_some() { Color::WHITE } else { p.text_muted }),
+    )
+    .width(20)
+    .height(20)
+    .center_x(20)
+    .center_y(20)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(avatar_bg)),
+        border: Border {
+            radius: 4.0.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
 
     let bar = row![
-        app.icons.render_icon("prismlauncher", 26.0),
-        text("PrismFork").size(16).color(p.text),
+        ui_icons::brand_logo(22.0),
+        text("PrismFork").size(14).color(p.text),
         brand_badge,
         Space::with_width(Length::Fill),
+        button(text(app.tr("+ Create / Download", "+ Tạo / Tải về")).size(12))
+            .on_press(Message::NavTo(NavTab::Create))
+            .padding([6, 12])
+            .style(theme::dock_action_btn(p)),
         button(
-            text(app.tr("+ Create / Download", "+ Tạo / Tải về"))
-                .size(13)
-                .color(Color::WHITE),
+            row![
+                avatar,
+                text(acc_label).size(12),
+                text("▾").size(10).color(p.text_muted),
+            ]
+            .spacing(7)
+            .align_y(Alignment::Center),
         )
-        .on_press(Message::NavTo(NavTab::Create))
-        .padding([7, 14])
-        .style(theme::primary_btn(p)),
-        button(text(acc_label).size(13))
-            .on_press(Message::SettingsTabChanged(SettingsTab::Accounts))
-            .padding([7, 12])
-            .style(theme::ghost_btn(p, false)),
-        button(text(if app.lang_vi { "VI" } else { "EN" }).size(13))
+        .on_press(Message::SettingsTabChanged(SettingsTab::Accounts))
+        .padding([4, 10])
+        .style(theme::dock_action_btn(p)),
+        button(text(if app.lang_vi { "EN" } else { "VI" }).size(11))
             .on_press(Message::ToggleLanguage)
-            .padding([7, 10])
-            .style(theme::ghost_btn(p, false)),
+            .padding([6, 9])
+            .style(theme::dock_action_btn(p)),
     ]
-    .spacing(10)
+    .spacing(8)
     .align_y(Alignment::Center);
 
     container(bar)
-        .padding([10, 16])
+        .padding([0, 14])
+        .height(48)
         .width(Length::Fill)
-        .style(theme::rail_style(p))
+        .center_y(48)
+        .style(theme::header_style(p))
         .into()
 }
 
-fn view_left_rail(app: &App, p: Palette) -> Element<'_, Message> {
-    let is_instances = app.editing_instance_id.is_none() && app.active_nav == NavTab::Instances;
-    let is_play = app.editing_instance_id.is_none() && app.active_nav == NavTab::PlayHub;
-    let is_servers = app.editing_instance_id.is_none() && app.active_nav == NavTab::Servers;
-    let is_create = app.editing_instance_id.is_none() && app.active_nav == NavTab::Create;
-    let is_settings = app.editing_instance_id.is_none() && app.active_nav == NavTab::Settings;
+fn rail_btn<'a>(
+    p: Palette,
+    icon_bytes: &'static [u8],
+    icon_size: f32,
+    active: bool,
+    msg: Message,
+) -> Element<'a, Message> {
+    let icon_color = if active { p.accent_text } else { p.text_muted };
+    let btn = button(
+        container(ui_icon(icon_bytes, icon_size, icon_color))
+            .width(40)
+            .height(40)
+            .center_x(40)
+            .center_y(40),
+    )
+    .on_press(msg)
+    .width(40)
+    .height(40)
+    .padding(0)
+    .style(theme::rail_icon_btn(p, active));
 
-    let nav_item = |label: &'static str, active: bool, msg: Message| {
-        button(text(label).size(13).align_x(Alignment::Center))
-            .on_press(msg)
-            .width(Length::Fill)
-            .padding([10, 6])
-            .style(theme::nav_btn(p, active))
-    };
+    if active {
+        let bar = container(Space::new(3, 20)).style(move |_| container::Style {
+            background: Some(Background::Color(p.accent_text)),
+            border: Border {
+                radius: 2.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        stack![
+            btn,
+            container(bar)
+                .width(40)
+                .height(40)
+                .center_y(40)
+                .align_x(iced::alignment::Horizontal::Left)
+        ]
+        .into()
+    } else {
+        btn.into()
+    }
+}
+
+fn view_left_rail(app: &App, p: Palette) -> Element<'_, Message> {
+    let on_edit = app.editing_instance_id.is_some();
+    let is_instances = !on_edit && app.active_nav == NavTab::Instances;
+    let is_play = !on_edit && app.active_nav == NavTab::PlayHub;
+    let is_servers = !on_edit && app.active_nav == NavTab::Servers;
+    let is_create = !on_edit && app.active_nav == NavTab::Create;
+    let is_settings = !on_edit
+        && app.active_nav == NavTab::Settings
+        && app.settings_tab != SettingsTab::Accounts;
+    let is_accounts = !on_edit
+        && app.active_nav == NavTab::Settings
+        && app.settings_tab == SettingsTab::Accounts;
 
     let rail = column![
-        nav_item(app.tr("Instances", "Bản chơi"), is_instances, Message::NavTo(NavTab::Instances)),
-        nav_item(app.tr("Play Hub", "Chơi nhanh"), is_play, Message::NavTo(NavTab::PlayHub)),
-        nav_item(app.tr("Servers", "Máy chủ"), is_servers, Message::NavTo(NavTab::Servers)),
-        nav_item(app.tr("Create", "Tạo mới"), is_create, Message::NavTo(NavTab::Create)),
-        nav_item(app.tr("Folders", "Thư mục"), false, Message::OpenDataFolder),
+        rail_btn(p, ui_icons::NAV_GRID, 18.0, is_instances, Message::NavTo(NavTab::Instances)),
+        rail_btn(p, ui_icons::NAV_PLAY, 16.0, is_play, Message::NavTo(NavTab::PlayHub)),
+        rail_btn(p, ui_icons::NAV_FOLDER, 18.0, is_servers, Message::NavTo(NavTab::Servers)),
+        rail_btn(p, ui_icons::NAV_PLUS, 18.0, is_create, Message::NavTo(NavTab::Create)),
+        rail_btn(
+            p,
+            ui_icons::UI_FOLDER,
+            17.0,
+            matches!(app.modal, ActiveModal::FoldersMenu),
+            Message::OpenFoldersMenu,
+        ),
+        rail_btn(p, ui_icons::NAV_GEAR, 18.0, is_settings, Message::NavTo(NavTab::Settings)),
         Space::with_height(Length::Fill),
-        nav_item(app.tr("Settings", "Cài đặt"), is_settings, Message::NavTo(NavTab::Settings)),
-        nav_item(
-            app.tr("Accounts", "Tài khoản"),
+        rail_btn(
+            p,
+            ui_icons::NAV_HELP,
+            18.0,
             false,
+            Message::SettingsTabChanged(SettingsTab::About),
+        ),
+        rail_btn(
+            p,
+            ui_icons::NAV_ACCOUNT,
+            18.0,
+            is_accounts,
             Message::SettingsTabChanged(SettingsTab::Accounts),
         ),
     ]
     .spacing(6)
-    .padding(8)
+    .padding([12, 8])
+    .align_x(Alignment::Center)
     .height(Length::Fill)
-    .width(96);
+    .width(56);
 
     container(rail)
+        .width(56)
         .height(Length::Fill)
         .style(theme::rail_style(p))
         .into()
@@ -202,111 +294,166 @@ fn view_instances(app: &App, p: Palette) -> Element<'_, Message> {
         } else {
             "JAVA EDITION"
         };
-        let ed_badge = container(text(ed_label).size(11).color(if is_bedrock {
-            p.info
+        let (ed_bg, ed_br, ed_fg) = if is_bedrock {
+            (p.accent_soft, p.accent_border, p.accent_text)
         } else {
-            p.accent_text
-        }))
-        .padding([3, 9])
-        .style(theme::badge_style(
-            if is_bedrock { p.info_soft } else { p.accent_soft },
-            if is_bedrock { p.info } else { p.accent_border },
-            if is_bedrock { p.info } else { p.accent_text },
-        ));
+            (p.info_soft, p.info_border, p.info)
+        };
+        let ed_badge = container(text(ed_label).size(10).color(ed_fg))
+            .padding([3, 9])
+            .style(theme::badge_style(ed_bg, ed_br, ed_fg));
         let status_label = if is_running {
             app.tr("Running", "Đang chạy")
         } else {
             app.tr("Ready", "Sẵn sàng")
         };
-        let status_badge = container(text(status_label).size(11).color(p.accent_text))
+        let (st_bg, st_br, st_fg) = if is_running {
+            (p.info_soft, p.info_border, p.info)
+        } else {
+            (p.accent_soft, p.accent_border, p.accent_text)
+        };
+        let status_badge = container(text(status_label).size(10).color(st_fg))
             .padding([3, 9])
-            .style(theme::badge_style(p.accent_soft, p.accent_border, p.accent_text));
+            .style(theme::badge_style(st_bg, st_br, st_fg));
 
         let subtitle = format!(
-            "Minecraft {} · {} · {} {}",
+            "Minecraft {}, {}, {} {}",
             inst.game_version,
             inst.loader,
-            app.tr("Played", "Đã chơi"),
+            app.tr("total played for", "đã chơi"),
             fmt_playtime(inst.total_playtime_secs)
         );
 
+        let icon_box = container(app.icons.render_icon(&inst.icon_key, 42.0))
+            .width(56)
+            .height(56)
+            .center_x(56)
+            .center_y(56)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(ed_bg)),
+                border: Border {
+                    color: ed_br,
+                    width: 1.0,
+                    radius: 12.0.into(),
+                },
+                ..Default::default()
+            });
+
         let launch_btn: Element<'_, Message> = if is_running {
-            button(text(app.tr("Kill", "Dừng")).size(15))
+            button(text(app.tr("Kill", "Dừng")).size(14))
                 .on_press(Message::KillInstance(inst.id.clone()))
-                .padding([11, 24])
+                .height(42)
+                .padding([0, 22])
                 .style(theme::danger_btn(p))
                 .into()
         } else {
             button(
-                text(app.tr("▶ Launch", "▶ Chơi ngay"))
-                    .size(15)
-                    .color(Color::WHITE),
+                row![
+                    ui_icon(ui_icons::NAV_PLAY, 12.0, Color::WHITE),
+                    text(app.tr("Launch", "Chơi ngay"))
+                        .size(14)
+                        .color(Color::WHITE),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
             )
             .on_press(Message::LaunchInstance {
                 id: inst.id.clone(),
                 quick_play_world: None,
                 quick_play_server: None,
             })
-            .padding([11, 24])
+            .height(42)
+            .padding([0, 22])
             .style(theme::primary_btn(p))
             .into()
         };
 
         container(
             row![
-                app.icons.render_icon(&inst.icon_key, 64.0),
+                icon_box,
                 column![
-                    row![ed_badge, status_badge].spacing(8).align_y(Alignment::Center),
-                    text(inst.name.clone()).size(22).color(p.text),
-                    text(subtitle).size(13).color(p.text_muted),
+                    row![
+                        ed_badge,
+                        status_badge,
+                        button(text(app.tr("Stats", "Thống kê")).size(11).color(p.text_soft))
+                            .on_press(Message::SettingsTabChanged(SettingsTab::Tools))
+                            .padding([2, 6])
+                            .style(theme::rail_icon_btn(p, false)),
+                    ]
+                    .spacing(7)
+                    .align_y(Alignment::Center),
+                    text(inst.name.clone()).size(21).color(p.text),
+                    text(subtitle).size(12).color(p.text_muted),
                 ]
-                .spacing(6)
+                .spacing(5)
                 .width(Length::Fill),
                 row![
                     launch_btn,
-                    button(text(app.tr("Edit", "Chỉnh sửa")).size(13))
-                        .on_press(Message::OpenEditInstance(inst.id.clone()))
-                        .padding([10, 14])
-                        .style(theme::ghost_btn(p, false)),
+                    button(text("▾").size(12).color(Color::WHITE))
+                        .on_press(Message::OpenContextMenu(inst.id.clone()))
+                        .width(34)
+                        .height(42)
+                        .style(theme::split_accent_btn(p)),
+                    button(text(app.tr("Co-op", "Co-op")).size(12))
+                        .on_press(Message::OpenCoopModal)
+                        .height(42)
+                        .padding([0, 14])
+                        .style(theme::dock_action_btn(p)),
                 ]
-                .spacing(8)
+                .spacing(6)
                 .align_y(Alignment::Center),
             ]
             .spacing(16)
             .align_y(Alignment::Center),
         )
-        .padding(20)
+        .padding([18, 20])
         .width(Length::Fill)
         .style(theme::hero_style(p))
         .into()
     } else {
         container(
             row![
+                container(app.icons.render_icon("grass", 40.0))
+                    .width(56)
+                    .height(56)
+                    .center_x(56)
+                    .center_y(56)
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(p.info_soft)),
+                        border: Border {
+                            color: p.info_border,
+                            width: 1.0,
+                            radius: 12.0.into(),
+                        },
+                        ..Default::default()
+                    }),
                 column![
-                    text(app.tr("Welcome to PrismFork Native", "Chào mừng đến PrismFork Native"))
+                    text(app.tr("Select or Create an Instance", "Chọn hoặc tạo bản chơi"))
                         .size(20)
                         .color(p.text),
                     text(app.tr(
                         "Pure Rust single-process launcher. Zero WebView2 overhead.",
                         "Launcher thuần Rust 1 tiến trình. Siêu nhẹ, không WebView2."
                     ))
-                    .size(14)
+                    .size(13)
                     .color(p.text_muted),
                 ]
                 .spacing(4)
                 .width(Length::Fill),
                 button(
                     text(app.tr("+ Create Instance", "+ Tạo bản chơi"))
-                        .size(14)
+                        .size(13)
                         .color(Color::WHITE),
                 )
                 .on_press(Message::NavTo(NavTab::Create))
-                .padding([10, 18])
+                .height(42)
+                .padding([0, 18])
                 .style(theme::primary_btn(p)),
             ]
+            .spacing(16)
             .align_y(Alignment::Center),
         )
-        .padding(20)
+        .padding([18, 20])
         .width(Length::Fill)
         .style(theme::hero_style(p))
         .into()
@@ -343,16 +490,16 @@ fn view_instances(app: &App, p: Palette) -> Element<'_, Message> {
     .spacing(8)
     .align_y(Alignment::Center);
 
-    let list = app.filtered_instances();
-    let grid: Element<'_, Message> = if list.is_empty() {
+    let groups = app.grouped_instances();
+    let grid: Element<'_, Message> = if groups.is_empty() {
         container(
             column![
                 text(app.tr("No instances found.", "Chưa có bản chơi nào."))
-                    .size(16)
+                    .size(15)
                     .color(p.text_muted),
                 button(
                     text(app.tr("+ Create First Instance", "+ Tạo bản chơi đầu tiên"))
-                        .size(14)
+                        .size(13)
                         .color(Color::WHITE),
                 )
                 .on_press(Message::NavTo(NavTab::Create))
@@ -367,33 +514,56 @@ fn view_instances(app: &App, p: Palette) -> Element<'_, Message> {
         .center_x(Length::Fill)
         .into()
     } else {
-        let mut grid_col = column![].spacing(12);
-        for chunk in list.chunks(3) {
-            let mut r = row![].spacing(12).width(Length::Fill);
-            for inst in chunk {
-                r = r.push(view_instance_card(app, inst, p));
+        let mut all_groups = column![].spacing(14);
+        for (group_name, group_list) in groups {
+            let is_collapsed = app.collapsed_groups.contains(&group_name);
+            let arrow = if is_collapsed { "›" } else { "⌄" };
+            let divider = container(Space::new(Length::Fill, 1)).style(move |_| container::Style {
+                background: Some(Background::Color(p.rail_border)),
+                ..Default::default()
+            });
+            let header = button(
+                row![
+                    text(arrow).size(13).color(p.text_muted),
+                    text(group_name.clone()).size(13).color(p.text_soft),
+                    text(format!("({})", group_list.len()))
+                        .size(11)
+                        .color(p.text_muted),
+                    divider,
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .on_press(Message::ToggleGroup(group_name))
+            .width(Length::Fill)
+            .padding([2, 0])
+            .style(theme::rail_icon_btn(p, false));
+            all_groups = all_groups.push(header);
+
+            if !is_collapsed {
+                let mut grid_col = column![].spacing(12);
+                for chunk in group_list.chunks(4) {
+                    let mut r = row![].spacing(12).width(Length::Fill);
+                    for inst in chunk {
+                        r = r.push(view_instance_card(app, inst, p));
+                    }
+                    for _ in chunk.len()..4 {
+                        r = r.push(Space::with_width(Length::Fill));
+                    }
+                    grid_col = grid_col.push(r);
+                }
+                all_groups = all_groups.push(grid_col);
             }
-            for _ in chunk.len()..3 {
-                r = r.push(Space::with_width(Length::Fill));
-            }
-            grid_col = grid_col.push(r);
         }
-        scrollable(grid_col).height(Length::Fill).into()
+        scrollable(all_groups).height(Length::Fill).into()
     };
 
-    let hint = text(app.tr(
-        "Tip: Right-click any instance card for the native menu.",
-        "Mẹo: Chuột phải vào thẻ bản chơi để mở menu native.",
-    ))
-    .size(12)
-    .color(p.text_muted);
-
     container(
-        column![hero, filters, hint, grid]
-            .spacing(14)
+        column![hero, filters, grid]
+            .spacing(16)
             .height(Length::Fill),
     )
-    .padding(18)
+    .padding(20)
     .width(Length::Fill)
     .height(Length::Fill)
     .into()
@@ -408,40 +578,53 @@ fn view_instance_card<'a>(
     let running = app.running_ids.contains(&inst.id);
     let is_bedrock = inst.edition == "bedrock";
     let tag_txt = if is_bedrock { "BE" } else { "JE" };
-    let tag_col = if is_bedrock { p.info } else { p.accent_text };
-    let tag_bg = if is_bedrock { p.info_soft } else { p.accent_soft };
-    let tag_br = if is_bedrock { p.info } else { p.accent_border };
+    let ed_name = if is_bedrock { "Bedrock" } else { "Java" };
+    let (tag_bg, tag_col) = if is_bedrock {
+        (p.accent_soft, p.accent_text)
+    } else {
+        (p.info_soft, p.info)
+    };
+
+    let icon_box = container(app.icons.render_icon(&inst.icon_key, 30.0))
+        .width(40)
+        .height(40)
+        .center_x(40)
+        .center_y(40)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(tag_bg)),
+            border: Border {
+                radius: 8.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
 
     let card = container(
         row![
-            app.icons.render_icon(&inst.icon_key, 44.0),
+            icon_box,
             column![
-                text(truncate(&inst.name, 26)).size(15).color(p.text),
+                text(truncate(&inst.name, 22)).size(13).color(p.text),
                 row![
-                    container(text(tag_txt).size(11).color(tag_col))
-                        .padding([2, 6])
-                        .style(theme::badge_style(tag_bg, tag_br, tag_col)),
+                    container(text(tag_txt).size(10).color(tag_col))
+                        .padding([1, 6])
+                        .style(move |_| container::Style {
+                            background: Some(Background::Color(tag_bg)),
+                            border: Border {
+                                radius: 4.0.into(),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        }),
                     text(if running {
-                        app.tr("Running", "Đang chạy").to_string()
+                        app.tr("Running", "Đang chạy")
                     } else {
-                        inst.game_version.clone()
+                        ed_name
                     })
-                    .size(13)
+                    .size(11)
                     .color(if running { p.accent_text } else { p.text_muted }),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
-                text(format!(
-                    "{}{}",
-                    inst.loader,
-                    if inst.group_name.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" · {}", inst.group_name)
-                    }
-                ))
-                .size(12)
-                .color(p.text_muted),
             ]
             .spacing(4)
             .width(Length::Fill),
@@ -449,7 +632,7 @@ fn view_instance_card<'a>(
         .spacing(12)
         .align_y(Alignment::Center),
     )
-    .padding(14)
+    .padding([12, 14])
     .width(Length::Fill)
     .style(theme::card_style(p, selected));
 
@@ -460,101 +643,155 @@ fn view_instance_card<'a>(
 }
 
 fn view_right_dock(app: &App, p: Palette) -> Element<'_, Message> {
+    let grip = container(text("⋮⋮⋮").size(10).color(p.text_muted))
+        .width(Length::Fill)
+        .center_x(Length::Fill);
+
     let content: Element<'_, Message> = if let Some(inst) = app.selected_instance() {
-        let action_btn = |label: &'static str, msg: Message| {
-            button(text(label).size(13))
-                .on_press(msg)
-                .width(Length::Fill)
-                .padding([8, 12])
-                .style(theme::ghost_btn(p, false))
+        let dock_btn = |icon_bytes: &'static [u8], label: &'static str, msg: Message| {
+            button(
+                row![
+                    ui_icon(icon_bytes, 14.0, p.text_soft),
+                    text(label).size(12).color(p.text_soft),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .on_press(msg)
+            .width(Length::Fill)
+            .padding([7, 10])
+            .style(theme::dock_action_btn(p))
         };
 
-        column![
+        let mini_icon = container(app.icons.render_icon(&inst.icon_key, 22.0))
+            .width(32)
+            .height(32)
+            .center_x(32)
+            .center_y(32)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(p.surface_hover)),
+                border: Border {
+                    color: p.border,
+                    width: 1.0,
+                    radius: 8.0.into(),
+                },
+                ..Default::default()
+            });
+
+        let mini_card = container(
             row![
-                app.icons.render_icon(&inst.icon_key, 34.0),
+                mini_icon,
                 column![
-                    text(truncate(&inst.name, 18)).size(14).color(p.text),
+                    text(truncate(&inst.name, 18)).size(12).color(p.text),
                     text(if inst.edition == "bedrock" {
                         "BEDROCK"
                     } else {
                         "JAVA"
                     })
-                    .size(11)
+                    .size(10)
                     .color(p.accent_text),
                 ]
-                .spacing(2),
+                .spacing(1),
             ]
             .spacing(10)
             .align_y(Alignment::Center),
+        )
+        .padding(8)
+        .width(Length::Fill)
+        .style(theme::card_style(p, false));
+
+        column![
+            grip,
+            mini_card,
             text(app.tr("INSTANCE ACTIONS", "THAO TÁC BẢN CHƠI"))
-                .size(11)
+                .size(10)
                 .color(p.text_muted),
-            action_btn(
+            dock_btn(
+                ui_icons::UI_EDIT,
                 app.tr("Edit", "Chỉnh sửa"),
                 Message::OpenEditInstance(inst.id.clone()),
             ),
-            action_btn(
+            dock_btn(
+                ui_icons::UI_TAG,
                 app.tr("Change Group", "Đổi nhóm"),
                 Message::PromptChangeGroup(inst.id.clone()),
             ),
-            action_btn(
-                app.tr("Open Folder", "Mở thư mục"),
+            dock_btn(
+                ui_icons::UI_FOLDER,
+                app.tr("Folder", "Thư mục"),
                 Message::OpenInstanceFolder(inst.id.clone()),
             ),
-            action_btn(
-                app.tr("Export ZIP", "Xuất ZIP"),
+            dock_btn(
+                ui_icons::UI_EXPORT,
+                app.tr("Export", "Xuất ZIP"),
                 Message::ExportInstance(inst.id.clone()),
             ),
-            action_btn(
+            dock_btn(
+                ui_icons::UI_COPY,
                 app.tr("Copy", "Sao chép"),
                 Message::CopyInstance(inst.id.clone()),
             ),
-            action_btn(
+            button(
+                row![
+                    ui_icon(ui_icons::UI_DELETE, 14.0, p.danger),
+                    text(app.tr("Delete", "Xoá")).size(12),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .on_press(Message::PromptDeleteInstance(inst.id.clone()))
+            .width(Length::Fill)
+            .padding([7, 10])
+            .style(theme::danger_btn(p)),
+            dock_btn(
+                ui_icons::UI_SHORTCUT,
                 app.tr("Create Shortcut", "Tạo lối tắt"),
                 Message::CreateShortcut(inst.id.clone()),
             ),
-            button(text(app.tr("Delete", "Xoá")).size(13))
-                .on_press(Message::PromptDeleteInstance(inst.id.clone()))
-                .width(Length::Fill)
-                .padding([8, 12])
-                .style(theme::danger_btn(p)),
             Space::with_height(Length::Fill),
             row![
                 text(app.tr("Playtime", "Thời gian chơi"))
-                    .size(12)
+                    .size(11)
                     .color(p.text_muted)
                     .width(Length::Fill),
                 text(fmt_playtime(inst.total_playtime_secs))
-                    .size(12)
+                    .size(11)
                     .color(p.text),
             ],
         ]
-        .spacing(10)
+        .spacing(6)
         .height(Length::Fill)
         .into()
     } else {
         column![
-            text(app.tr("Select an instance", "Chọn 1 bản chơi"))
-                .size(13)
-                .color(p.text_muted),
+            grip,
+            container(
+                text(app.tr("Select an instance", "Chọn 1 bản chơi"))
+                    .size(12)
+                    .color(p.text_muted),
+            )
+            .padding(12)
+            .width(Length::Fill)
+            .style(theme::card_style(p, false)),
             Space::with_height(Length::Fill),
             text(format!(
                 "{}: {}",
                 app.tr("Total", "Tổng"),
                 fmt_playtime(app.stats.total_secs)
             ))
-            .size(12)
+            .size(11)
             .color(p.text_muted),
         ]
+        .spacing(8)
         .height(Length::Fill)
         .into()
     };
 
     container(content)
-        .padding(14)
-        .width(230)
+        .padding(10)
+        .width(228)
         .height(Length::Fill)
-        .style(theme::rail_style(p))
+        .style(theme::dock_style(p))
         .into()
 }
 
@@ -1128,27 +1365,36 @@ fn view_edit_instance(app: &App, p: Palette) -> Element<'_, Message> {
     .style(theme::panel_style(p));
 
     let tabs = [
-        EditTab::Version,
-        EditTab::Mods,
-        EditTab::ResourcePacks,
-        EditTab::ShaderPacks,
-        EditTab::DataPacks,
-        EditTab::Worlds,
-        EditTab::Servers,
-        EditTab::Screenshots,
-        EditTab::Notes,
-        EditTab::Settings,
-        EditTab::Logs,
-        EditTab::OtherLogs,
+        (EditTab::Logs, ui_icons::UI_LOG),
+        (EditTab::Version, ui_icons::UI_EDIT),
+        (EditTab::Mods, ui_icons::UI_MODS),
+        (EditTab::ResourcePacks, ui_icons::UI_RESOURCEPACKS),
+        (EditTab::ShaderPacks, ui_icons::UI_SHADERPACKS),
+        (EditTab::DataPacks, ui_icons::UI_DATAPACKS),
+        (EditTab::Notes, ui_icons::UI_NOTES),
+        (EditTab::Worlds, ui_icons::UI_WORLDS),
+        (EditTab::Servers, ui_icons::UI_SERVER),
+        (EditTab::Screenshots, ui_icons::UI_SCREENSHOTS),
+        (EditTab::Settings, ui_icons::UI_EDIT),
+        (EditTab::OtherLogs, ui_icons::UI_LOG),
     ];
-    let mut tab_col = column![].spacing(6).width(170);
-    for t in tabs {
+    let mut tab_col = column![].spacing(4).width(185);
+    for (t, icon_bytes) in tabs {
+        let active = app.edit_tab == t;
+        let icon_col = if active { p.accent_text } else { p.text_muted };
         tab_col = tab_col.push(
-            button(text(t.label(app.lang_vi)).size(13))
-                .on_press(Message::EditTabChanged(t))
-                .width(Length::Fill)
-                .padding([9, 12])
-                .style(theme::nav_btn(p, app.edit_tab == t)),
+            button(
+                row![
+                    ui_icon(icon_bytes, 14.0, icon_col),
+                    text(t.label(app.lang_vi)).size(13),
+                ]
+                .spacing(9)
+                .align_y(Alignment::Center),
+            )
+            .on_press(Message::EditTabChanged(t))
+            .width(Length::Fill)
+            .padding([8, 12])
+            .style(theme::nav_btn(p, active)),
         );
     }
 
@@ -1826,8 +2072,8 @@ fn view_settings(app: &App, p: Palette) -> Element<'_, Message> {
         pills = pills.push(
             button(text(lbl).size(13))
                 .on_press(Message::SettingsTabChanged(t))
-                .padding([8, 14])
-                .style(theme::ghost_btn(p, app.settings_tab == t)),
+                .padding([8, 18])
+                .style(theme::pill_tab_btn(p, app.settings_tab == t)),
         );
     }
 
@@ -1914,9 +2160,9 @@ fn view_settings(app: &App, p: Palette) -> Element<'_, Message> {
             container(scrollable(pills).direction(scrollable::Direction::Horizontal(
                 scrollable::Scrollbar::default(),
             )))
-            .padding(6)
+            .padding(5)
             .width(Length::Fill)
-            .style(theme::panel_style(p)),
+            .style(theme::pill_track_style(p)),
             container(scrollable(body).height(Length::Fill))
                 .padding(20)
                 .width(Length::Fill)
@@ -2375,6 +2621,8 @@ fn view_modal_overlay(app: &App, p: Palette) -> Element<'_, Message> {
         ActiveModal::SkinsCapes { username, .. } => {
             n2_views::view_skins_capes_modal(app, p, username)
         }
+        ActiveModal::FoldersMenu => view_folders_menu_modal(app, p),
+        ActiveModal::CoopInfo => view_coop_modal(app, p),
     };
 
     let backdrop = mouse_area(
@@ -2909,6 +3157,108 @@ fn view_download_mods_modal(app: &App, p: Palette) -> Element<'_, Message> {
     .padding(18)
     .width(960)
     .height(600)
+    .style(theme::panel_style(p))
+    .into()
+}
+
+fn view_folders_menu_modal(app: &App, p: Palette) -> Element<'_, Message> {
+    let fbtn = |label: &'static str, msg: Message| {
+        button(
+            row![
+                ui_icon(ui_icons::UI_FOLDER, 14.0, p.text_soft),
+                text(label).size(13).color(p.text_soft),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        )
+        .on_press(msg)
+        .width(Length::Fill)
+        .padding([8, 12])
+        .style(theme::dock_action_btn(p))
+    };
+
+    let mut col = column![
+        text(app.tr("Launcher Folders", "Thư mục Launcher"))
+            .size(16)
+            .color(p.text),
+    ]
+    .spacing(6);
+
+    if let Some(inst) = app.selected_instance() {
+        col = col.push(
+            button(
+                row![
+                    ui_icon(ui_icons::UI_FOLDER, 14.0, p.accent_text),
+                    text(format!("Selected: {}", truncate(&inst.name, 24)))
+                        .size(13)
+                        .color(p.accent_text),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .on_press(Message::OpenInstanceFolder(inst.id.clone()))
+            .width(Length::Fill)
+            .padding([8, 12])
+            .style(theme::ghost_btn(p, true)),
+        );
+    }
+
+    col = col
+        .push(fbtn(app.tr("Data Root", "Thư mục gốc dữ liệu"), Message::OpenDataFolder))
+        .push(fbtn(app.tr("Instances", "Bản chơi (Instances)"), Message::OpenInstancesFolder))
+        .push(fbtn(app.tr("Servers", "Máy chủ cục bộ"), Message::OpenServersFolder))
+        .push(fbtn(app.tr("Custom Icons", "Biểu tượng tuỳ chỉnh"), Message::OpenIconsFolder))
+        .push(fbtn(app.tr("Metadata Cache", "Bộ nhớ tạm Meta"), Message::OpenMetaFolder))
+        .push(fbtn(app.tr("Java Runtimes", "Java đã cài"), Message::OpenJavaFolder));
+
+    container(col)
+        .padding(16)
+        .width(290)
+        .style(theme::panel_style(p))
+        .into()
+}
+
+fn view_coop_modal(app: &App, p: Palette) -> Element<'_, Message> {
+    let lan_ip = prismfork_core::servers::local_lan_ip();
+    container(
+        column![
+            row![
+                text(app.tr("Co-op & LAN Multiplayer", "Chơi Co-op & LAN"))
+                    .size(18)
+                    .color(p.text)
+                    .width(Length::Fill),
+                button(text(app.tr("Close", "Đóng")).size(13))
+                    .on_press(Message::CloseModal)
+                    .padding([6, 12])
+                    .style(theme::ghost_btn(p, false)),
+            ]
+            .align_y(Alignment::Center),
+            text(app.tr(
+                "Host a local server or share your LAN address with friends on the same network:",
+                "Tạo máy chủ cục bộ hoặc chia sẻ IP LAN cho bạn bè cùng mạng:"
+            ))
+            .size(13)
+            .color(p.text_soft),
+            container(
+                text(format!("LAN IP: {lan_ip}"))
+                    .size(14)
+                    .color(p.accent_text),
+            )
+            .padding([8, 12])
+            .width(Length::Fill)
+            .style(theme::badge_style(p.accent_soft, p.accent_border, p.accent_text)),
+            row![
+                Space::with_width(Length::Fill),
+                button(text(app.tr("Open Servers Hub", "Mở quản lý Server")).size(13).color(Color::WHITE))
+                    .on_press(Message::NavTo(NavTab::Servers))
+                    .padding([8, 16])
+                    .style(theme::primary_btn(p)),
+            ],
+        ]
+        .spacing(12),
+    )
+    .padding(20)
+    .width(460)
     .style(theme::panel_style(p))
     .into()
 }
