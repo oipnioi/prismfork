@@ -473,10 +473,12 @@ pub enum Message {
     InstallMrModpack {
         project_id: String,
         title: String,
+        icon_url: Option<String>,
     },
     InstallCfModpack {
         mod_id: u64,
         title: String,
+        icon_url: Option<String>,
     },
 
     // Import modpack
@@ -743,6 +745,7 @@ pub struct App {
 
     pub active_nav: NavTab,
     pub status_banner: Option<(String, bool)>, // (message, is_error)
+    pub status_banner_at: Option<std::time::Instant>,
     pub modal: ActiveModal,
 
     // Core data
@@ -915,6 +918,7 @@ impl App {
 
     pub fn set_status(&mut self, msg: impl Into<String>, is_err: bool) {
         self.status_banner = Some((msg.into(), is_err));
+        self.status_banner_at = Some(std::time::Instant::now());
     }
 
     pub fn selected_instance(&self) -> Option<&InstanceRecord> {

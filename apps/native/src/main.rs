@@ -115,6 +115,7 @@ fn init_app(core: Arc<AppCore>) -> (App, Task<Message>) {
         lang_vi: false,
         active_nav: NavTab::Instances,
         status_banner: None,
+        status_banner_at: None,
         modal: ActiveModal::None,
         instances: Vec::new(),
         accounts: Vec::new(),
@@ -297,7 +298,11 @@ fn theme_of(app: &App) -> Theme {
 }
 
 fn subscription(app: &App) -> Subscription<Message> {
-    if !app.running_ids.is_empty() || !app.running_server_ids.is_empty() || app.msa_polling {
+    if !app.running_ids.is_empty()
+        || !app.running_server_ids.is_empty()
+        || app.msa_polling
+        || app.status_banner.is_some()
+    {
         iced::time::every(Duration::from_millis(400)).map(|_| Message::Tick)
     } else {
         Subscription::none()
@@ -507,6 +512,9 @@ fn queue_remote_icons(app: &mut App, urls: Vec<Option<String>>) -> Task<Message>
 }
 
 async fn fetch_remote_icon_bytes(url: &str) -> Option<Vec<u8>> {
+    if !url.trim().starts_with("https://") {
+        return None;
+    }
     let client = meta::http_client().ok()?;
     let resp = client
         .get(url)
@@ -525,6 +533,53 @@ async fn fetch_remote_icon_bytes(url: &str) -> Option<Vec<u8>> {
         return None;
     }
     Some(bytes.to_vec())
+}
+
+fn detect_icon_ext(bytes: &[u8], url: &str) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("gif")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
+        Some("ico")
+    } else {
+        let head = bytes
+            .iter()
+            .copied()
+            .skip_while(|b| b.is_ascii_whitespace())
+            .take(5)
+            .collect::<Vec<_>>();
+        let url_path = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
+        if head.starts_with(b"<svg")
+            || head.starts_with(b"<?xml")
+            || (url_path.ends_with(".svg") && head.starts_with(b"<"))
+        {
+            Some("svg")
+        } else {
+            None
+        }
+    }
+}
+
+async fn save_modpack_icon(
+    icons_dir: &std::path::Path,
+    prefix: &str,
+    id_seed: &str,
+    icon_url: Option<&str>,
+) -> Option<String> {
+    let url = icon_url?.trim();
+    let bytes = fetch_remote_icon_bytes(url).await?;
+    let ext = detect_icon_ext(&bytes, url)?;
+    let safe = db::safe_instance_slug(id_seed).to_ascii_lowercase();
+    let stem = format!("{prefix}_{safe}");
+    tokio::fs::create_dir_all(icons_dir).await.ok()?;
+    let target = icons_dir.join(format!("{stem}.{ext}"));
+    tokio::fs::write(&target, &bytes).await.ok()?;
+    Some(stem)
 }
 
 fn start_pack_search(app: &mut App, append: bool) -> Task<Message> {
@@ -816,10 +871,18 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                     ));
                 }
             }
+            if app
+                .status_banner_at
+                .is_some_and(|t| t.elapsed() >= Duration::from_secs(3))
+            {
+                app.status_banner = None;
+                app.status_banner_at = None;
+            }
             Task::batch(tasks)
         }
         Message::DismissBanner => {
             app.status_banner = None;
+            app.status_banner_at = None;
             Task::none()
         }
         Message::NavTo(tab) => {
@@ -1379,6 +1442,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             app.creating = false;
             match res {
                 Ok(inst) => {
+                    app.icons.load_custom_dir(&app.core.icons_dir);
                     app.selected_instance_id = Some(inst.id.clone());
                     app.active_nav = NavTab::Instances;
                     app.create_name.clear();
@@ -1482,6 +1546,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             app.creating = false;
             match res {
                 Ok(inst) => {
+                    app.icons.load_custom_dir(&app.core.icons_dir);
                     app.selected_instance_id = Some(inst.id.clone());
                     app.active_nav = NavTab::Instances;
                     app.set_status(format!("Created '{}'.", inst.name), false);
@@ -1566,7 +1631,11 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 }
             }
         }
-        Message::InstallMrModpack { project_id, title } => {
+        Message::InstallMrModpack {
+            project_id,
+            title,
+            icon_url,
+        } => {
             app.creating = true;
             app.set_status(format!("Installing Modrinth modpack '{title}'..."), false);
             let core = app.core.clone();
@@ -1594,6 +1663,14 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                     .await
                     .map_err(|e| e.to_string())?;
                     let summary = modpacks::inspect_mrpack(&tmp_path).map_err(|e| e.to_string())?;
+                    let icon_key = save_modpack_icon(
+                        &core.icons_dir,
+                        "modrinth",
+                        &project_id,
+                        icon_url.as_deref(),
+                    )
+                    .await
+                    .unwrap_or_else(|| "modrinth".to_string());
                     let inst = db::create_instance_with_dir(
                         &core.pool,
                         &core.instances_root,
@@ -1605,7 +1682,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                             loader_version: summary.loader_version.as_deref(),
                             memory_mb: 4096,
                             group_name: "",
-                            icon_key: Some("modrinth"),
+                            icon_key: Some(&icon_key),
                         },
                     )
                     .await?;
@@ -1618,7 +1695,11 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 Message::CreateInstanceFinished,
             )
         }
-        Message::InstallCfModpack { mod_id, title } => {
+        Message::InstallCfModpack {
+            mod_id,
+            title,
+            icon_url,
+        } => {
             app.creating = true;
             app.set_status(format!("Fetching CurseForge modpack '{title}'..."), false);
             let core = app.core.clone();
@@ -1639,6 +1720,14 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                         .find(|g| g.chars().next().is_some_and(|c| c.is_ascii_digit()))
                         .cloned()
                         .unwrap_or_else(|| "1.20.1".to_string());
+                    let icon_key = save_modpack_icon(
+                        &core.icons_dir,
+                        "curseforge",
+                        &mod_id.to_string(),
+                        icon_url.as_deref(),
+                    )
+                    .await
+                    .unwrap_or_else(|| "flame".to_string());
                     let inst = db::create_instance_with_dir(
                         &core.pool,
                         &core.instances_root,
@@ -1650,7 +1739,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                             loader_version: None,
                             memory_mb: 4096,
                             group_name: "",
-                            icon_key: Some("flame"),
+                            icon_key: Some(&icon_key),
                         },
                     )
                     .await?;

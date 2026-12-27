@@ -47,9 +47,9 @@ pub fn view_root(app: &App) -> Element<'_, Message> {
         let banner = container(
             row![
                 text(msg.clone()).size(13).color(fg).width(Length::Fill),
-                button(text("×").size(16))
+                button(ui_icon(ui_icons::UI_CLOSE, 12.0, p.text_soft))
                     .on_press(Message::DismissBanner)
-                    .padding([2, 8])
+                    .padding([4, 6])
                     .style(theme::ghost_btn(p, false)),
             ]
             .spacing(10)
@@ -161,7 +161,7 @@ fn view_top_bar(app: &App, p: Palette) -> Element<'_, Message> {
             row![
                 avatar,
                 text(acc_label).size(12),
-                text("▾").size(10).color(p.text_muted),
+                ui_icon(ui_icons::UI_CHEVRON_DOWN, 11.0, p.text_muted),
             ]
             .spacing(7)
             .align_y(Alignment::Center),
@@ -340,22 +340,30 @@ fn view_instances(app: &App, p: Palette) -> Element<'_, Message> {
             });
 
         let launch_btn: Element<'_, Message> = if is_running {
-            button(text(app.tr("Kill", "Dừng")).size(14))
-                .on_press(Message::KillInstance(inst.id.clone()))
-                .height(42)
-                .padding([0, 22])
-                .style(theme::danger_btn(p))
-                .into()
+            button(
+                container(text(app.tr("Kill", "Dừng")).size(14))
+                    .height(Length::Fill)
+                    .center_y(Length::Fill),
+            )
+            .on_press(Message::KillInstance(inst.id.clone()))
+            .height(42)
+            .padding([0, 22])
+            .style(theme::danger_btn(p))
+            .into()
         } else {
             button(
-                row![
-                    ui_icon(ui_icons::NAV_PLAY, 12.0, Color::WHITE),
-                    text(app.tr("Launch", "Chơi ngay"))
-                        .size(14)
-                        .color(Color::WHITE),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
+                container(
+                    row![
+                        ui_icon(ui_icons::NAV_PLAY, 12.0, Color::WHITE),
+                        text(app.tr("Launch", "Chơi ngay"))
+                            .size(14)
+                            .color(Color::WHITE),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .height(Length::Fill)
+                .center_y(Length::Fill),
             )
             .on_press(Message::LaunchInstance {
                 id: inst.id.clone(),
@@ -389,16 +397,27 @@ fn view_instances(app: &App, p: Palette) -> Element<'_, Message> {
                 .width(Length::Fill),
                 row![
                     launch_btn,
-                    button(text("▾").size(12).color(Color::WHITE))
-                        .on_press(Message::OpenContextMenu(inst.id.clone()))
-                        .width(34)
-                        .height(42)
-                        .style(theme::split_accent_btn(p)),
-                    button(text(app.tr("Co-op", "Co-op")).size(12))
-                        .on_press(Message::OpenCoopModal)
-                        .height(42)
-                        .padding([0, 14])
-                        .style(theme::dock_action_btn(p)),
+                    button(
+                        container(ui_icon(ui_icons::UI_CHEVRON_DOWN, 12.0, Color::WHITE))
+                            .width(Length::Fill)
+                            .height(Length::Fill)
+                            .center_x(Length::Fill)
+                            .center_y(Length::Fill),
+                    )
+                    .on_press(Message::OpenContextMenu(inst.id.clone()))
+                    .width(34)
+                    .height(42)
+                    .padding(0)
+                    .style(theme::split_accent_btn(p)),
+                    button(
+                        container(text(app.tr("Co-op", "Co-op")).size(12))
+                            .height(Length::Fill)
+                            .center_y(Length::Fill),
+                    )
+                    .on_press(Message::OpenCoopModal)
+                    .height(42)
+                    .padding([0, 14])
+                    .style(theme::dock_action_btn(p)),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -441,9 +460,13 @@ fn view_instances(app: &App, p: Palette) -> Element<'_, Message> {
                 .spacing(4)
                 .width(Length::Fill),
                 button(
-                    text(app.tr("+ Create Instance", "+ Tạo bản chơi"))
-                        .size(13)
-                        .color(Color::WHITE),
+                    container(
+                        text(app.tr("+ Create Instance", "+ Tạo bản chơi"))
+                            .size(13)
+                            .color(Color::WHITE),
+                    )
+                    .height(Length::Fill)
+                    .center_y(Length::Fill),
                 )
                 .on_press(Message::NavTo(NavTab::Create))
                 .height(42)
@@ -517,14 +540,22 @@ fn view_instances(app: &App, p: Palette) -> Element<'_, Message> {
         let mut all_groups = column![].spacing(14);
         for (group_name, group_list) in groups {
             let is_collapsed = app.collapsed_groups.contains(&group_name);
-            let arrow = if is_collapsed { "›" } else { "⌄" };
+            let arrow = ui_icon(
+                if is_collapsed {
+                    ui_icons::UI_CHEVRON_RIGHT
+                } else {
+                    ui_icons::UI_CHEVRON_DOWN
+                },
+                12.0,
+                p.text_muted,
+            );
             let divider = container(Space::new(Length::Fill, 1)).style(move |_| container::Style {
                 background: Some(Background::Color(p.rail_border)),
                 ..Default::default()
             });
             let header = button(
                 row![
-                    text(arrow).size(13).color(p.text_muted),
+                    arrow,
                     text(group_name.clone()).size(13).color(p.text_soft),
                     text(format!("({})", group_list.len()))
                         .size(11)
@@ -578,7 +609,15 @@ fn view_instance_card<'a>(
     let running = app.running_ids.contains(&inst.id);
     let is_bedrock = inst.edition == "bedrock";
     let tag_txt = if is_bedrock { "BE" } else { "JE" };
-    let ed_name = if is_bedrock { "Bedrock" } else { "Java" };
+    let version_label = if running {
+        format!(
+            "{} · {}",
+            truncate(&inst.game_version, 12),
+            app.tr("Running", "Đang chạy")
+        )
+    } else {
+        truncate(&inst.game_version, 18)
+    };
     let (tag_bg, tag_col) = if is_bedrock {
         (p.accent_soft, p.accent_text)
     } else {
@@ -615,13 +654,9 @@ fn view_instance_card<'a>(
                             },
                             ..Default::default()
                         }),
-                    text(if running {
-                        app.tr("Running", "Đang chạy")
-                    } else {
-                        ed_name
-                    })
-                    .size(11)
-                    .color(if running { p.accent_text } else { p.text_muted }),
+                    text(version_label)
+                        .size(11)
+                        .color(if running { p.accent_text } else { p.text_muted }),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -643,7 +678,7 @@ fn view_instance_card<'a>(
 }
 
 fn view_right_dock(app: &App, p: Palette) -> Element<'_, Message> {
-    let grip = container(text("⋮⋮⋮").size(10).color(p.text_muted))
+    let grip = container(ui_icon(ui_icons::UI_GRIP, 16.0, p.text_muted))
         .width(Length::Fill)
         .center_x(Length::Fill);
 
@@ -683,11 +718,15 @@ fn view_right_dock(app: &App, p: Palette) -> Element<'_, Message> {
                 mini_icon,
                 column![
                     text(truncate(&inst.name, 18)).size(12).color(p.text),
-                    text(if inst.edition == "bedrock" {
-                        "BEDROCK"
-                    } else {
-                        "JAVA"
-                    })
+                    text(format!(
+                        "{} · {}",
+                        if inst.edition == "bedrock" {
+                            "BEDROCK"
+                        } else {
+                            "JAVA"
+                        },
+                        truncate(&inst.game_version, 14)
+                    ))
                     .size(10)
                     .color(p.accent_text),
                 ]
@@ -1001,15 +1040,22 @@ fn view_create_custom(app: &App, p: Palette) -> Element<'_, Message> {
         }
         let selected = app.create_version == v.id;
         let date_short = v.release_time.split('T').next().unwrap_or(&v.release_time);
-        let label = if latest_release == Some(v.id.as_str()) {
-            format!("★ {}", v.id)
+        let label: Element<'_, Message> = if latest_release == Some(v.id.as_str()) {
+            row![
+                ui_icon(ui_icons::UI_STAR, 11.0, p.accent_text),
+                text(v.id.clone()).size(12),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center)
+            .width(Length::Fill)
+            .into()
         } else {
-            v.id.clone()
+            text(v.id.clone()).size(12).width(Length::Fill).into()
         };
         ver_rows = ver_rows.push(
             button(
                 row![
-                    text(label).size(12).width(Length::Fill),
+                    label,
                     text(date_short.to_string()).size(12).width(120).color(p.text_muted),
                     text(v.version_type.clone()).size(12).width(86).color(p.text_muted),
                 ]
@@ -1468,6 +1514,7 @@ fn view_create_modpacks(app: &App, p: Palette) -> Element<'_, Message> {
                             .on_press_maybe((!app.creating).then_some(Message::InstallMrModpack {
                                 project_id: hit.project_id.clone(),
                                 title: hit.title.clone(),
+                                icon_url: hit.icon_url.clone(),
                             }))
                             .padding([8, 16])
                             .style(theme::primary_btn(p)),
@@ -1521,6 +1568,7 @@ fn view_create_modpacks(app: &App, p: Palette) -> Element<'_, Message> {
                             .on_press_maybe((!app.creating).then_some(Message::InstallCfModpack {
                                 mod_id: hit.id,
                                 title: hit.name.clone(),
+                                icon_url: hit.logo_url.clone(),
                             }))
                             .padding([8, 16])
                             .style(theme::primary_btn(p)),
@@ -1697,7 +1745,7 @@ fn view_edit_instance(app: &App, p: Palette) -> Element<'_, Message> {
                     list = list.push(
                         container(
                             row![
-                                text(format!("↑ {} → {}", cand.file_name, cand.version_number))
+                                text(format!("{} -> {}", cand.file_name, cand.version_number))
                                     .size(12)
                                     .color(p.accent_text)
                                     .width(Length::Fill),
@@ -2590,15 +2638,20 @@ fn view_settings_accounts(app: &App, p: Palette) -> Element<'_, Message> {
     }
 
     for acc in &app.accounts {
+        let name_el: Element<'_, Message> = if acc.is_default {
+            row![
+                text(acc.username.clone()).size(15).color(p.text),
+                ui_icon(ui_icons::UI_STAR, 12.0, p.accent_text),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            text(acc.username.clone()).size(15).color(p.text).into()
+        };
         let mut r = row![
             column![
-                text(format!(
-                    "{}{}",
-                    acc.username,
-                    if acc.is_default { " ★" } else { "" }
-                ))
-                .size(15)
-                .color(p.text),
+                name_el,
                 text(acc.account_type.to_ascii_uppercase())
                     .size(12)
                     .color(p.text_muted),
@@ -2786,12 +2839,23 @@ fn view_context_menu<'a>(app: &'a App, p: Palette, instance_id: &str) -> Element
             .into()
     };
 
-    let item = |icon_bytes: &'static [u8], label: &'static str, hint: &'static str, msg: Message, color: Color| -> Element<'a, Message> {
+    let item = |icon_bytes: &'static [u8],
+                label: &'static str,
+                hint: &'static str,
+                has_sub: bool,
+                msg: Message,
+                color: Color|
+     -> Element<'a, Message> {
+        let trailing: Element<'a, Message> = if has_sub {
+            ui_icon(ui_icons::UI_CHEVRON_RIGHT, 11.0, p.text_muted)
+        } else {
+            text(hint).size(11).color(p.text_muted).into()
+        };
         button(
             row![
                 ui_icon(icon_bytes, 14.0, color),
                 text(label).size(13).color(color).width(Length::Fill),
-                text(hint).size(11).color(p.text_muted),
+                trailing,
             ]
             .spacing(10)
             .align_y(Alignment::Center),
@@ -2811,6 +2875,7 @@ fn view_context_menu<'a>(app: &'a App, p: Palette, instance_id: &str) -> Element
                 ui_icons::UI_EDIT,
                 app.tr("Rename", "Đổi tên"),
                 "",
+                false,
                 Message::PromptRenameInstance(id.clone()),
                 p.text_soft,
             ),
@@ -2830,7 +2895,8 @@ fn view_context_menu<'a>(app: &'a App, p: Palette, instance_id: &str) -> Element
             item(
                 ui_icons::NAV_PLAY,
                 app.tr("Launch", "Chơi ngay"),
-                "▸",
+                "",
+                true,
                 Message::LaunchInstance {
                     id: id.clone(),
                     quick_play_world: None,
@@ -2840,7 +2906,11 @@ fn view_context_menu<'a>(app: &'a App, p: Palette, instance_id: &str) -> Element
             ),
             button(
                 row![
-                    text("⊗").size(13).color(if running { p.danger } else { p.text_muted }),
+                    ui_icon(
+                        ui_icons::UI_STOP_CIRCLE,
+                        14.0,
+                        if running { p.danger } else { p.text_muted }
+                    ),
                     text(app.tr("Kill", "Dừng"))
                         .size(13)
                         .color(if running { p.danger } else { p.text_muted })
@@ -2859,6 +2929,7 @@ fn view_context_menu<'a>(app: &'a App, p: Palette, instance_id: &str) -> Element
                 ui_icons::UI_EDIT,
                 app.tr("Edit...", "Chỉnh sửa..."),
                 "Ctrl+I",
+                false,
                 Message::OpenEditInstance(id.clone()),
                 p.text_soft,
             ),
@@ -2866,6 +2937,7 @@ fn view_context_menu<'a>(app: &'a App, p: Palette, instance_id: &str) -> Element
                 ui_icons::UI_TAG,
                 app.tr("Change Group...", "Đổi nhóm..."),
                 "Ctrl+G",
+                false,
                 Message::PromptChangeGroup(id.clone()),
                 p.text_soft,
             ),
@@ -2873,13 +2945,15 @@ fn view_context_menu<'a>(app: &'a App, p: Palette, instance_id: &str) -> Element
                 ui_icons::UI_FOLDER,
                 app.tr("Folder", "Thư mục"),
                 "",
+                false,
                 Message::OpenInstanceFolder(id.clone()),
                 p.text_soft,
             ),
             item(
                 ui_icons::UI_EXPORT,
                 app.tr("Export...", "Xuất ZIP..."),
-                "▸",
+                "",
+                true,
                 Message::ExportInstance(id.clone()),
                 p.text_soft,
             ),
@@ -2887,6 +2961,7 @@ fn view_context_menu<'a>(app: &'a App, p: Palette, instance_id: &str) -> Element
                 ui_icons::UI_COPY,
                 app.tr("Copy...", "Sao chép..."),
                 "Ctrl+D",
+                false,
                 Message::CopyInstance(id.clone()),
                 p.text_soft,
             ),
@@ -2894,6 +2969,7 @@ fn view_context_menu<'a>(app: &'a App, p: Palette, instance_id: &str) -> Element
                 ui_icons::UI_DELETE,
                 app.tr("Delete", "Xoá"),
                 "Backspace",
+                false,
                 Message::PromptDeleteInstance(id.clone()),
                 p.danger,
             ),
@@ -2901,6 +2977,7 @@ fn view_context_menu<'a>(app: &'a App, p: Palette, instance_id: &str) -> Element
                 ui_icons::UI_SHORTCUT,
                 app.tr("Create Shortcut", "Tạo lối tắt"),
                 "",
+                false,
                 Message::CreateShortcut(id),
                 p.text_soft,
             ),

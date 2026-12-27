@@ -8,7 +8,7 @@ use iced::widget::{
     button, checkbox, column, container, mouse_area, pick_list, row, scrollable, text,
     text_editor, text_input, Space,
 };
-use iced::{Alignment, Color, Element, Length};
+use iced::{Alignment, Background, Border, Color, Element, Length};
 use prismfork_core::mod_bisect::BisectOutcome;
 use prismfork_core::servers;
 
@@ -290,11 +290,28 @@ pub fn view_servers_hub(app: &App, p: Palette) -> Element<'_, Message> {
         for s in &app.servers {
             let selected = app.selected_server_id.as_deref() == Some(s.id.as_str());
             let running = app.running_server_ids.contains(&s.id);
+            let name_el: Element<'_, Message> = if running {
+                let dot = container(Space::new(7, 7)).style(move |_| container::Style {
+                    background: Some(Background::Color(p.accent_text)),
+                    border: Border {
+                        radius: 4.0.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                });
+                row![
+                    text(truncate(&s.name, 22)).size(13).color(p.accent_text),
+                    dot,
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .into()
+            } else {
+                text(truncate(&s.name, 22)).size(13).color(p.text).into()
+            };
             let card = container(
                 column![
-                    text(format!("{}{}", truncate(&s.name, 22), if running { " ●" } else { "" }))
-                        .size(13)
-                        .color(if running { p.accent_text } else { p.text }),
+                    name_el,
                     text(format!("{} · {} · :{}", s.server_type, s.mc_version, s.port))
                         .size(11)
                         .color(p.text_muted),
