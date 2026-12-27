@@ -1,0 +1,791 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Shared application state, enums, messages, and formatting helpers for `prismfork-native`.
+
+use crate::icons::IconCache;
+use crate::theme::{Palette, UiMode};
+use iced::widget::scrollable;
+use prismfork_core::auth_msa::DeviceCodeResponse;
+use prismfork_core::bedrock_runtime::BedrockCatalogEntry;
+use prismfork_core::curseforge::{CurseForgeCategory, CurseForgeFileEntry, CurseForgeModHit};
+use prismfork_core::db::{AccountRecord, InstanceRecord, JavaInstallRecord, PlaytimeStats};
+use prismfork_core::instance_ops::ContentItem;
+use prismfork_core::loaders::LoaderVersionEntry;
+use prismfork_core::meta::MojangVersionSummary;
+use prismfork_core::modrinth::{ModrinthCategoryTag, ModrinthProjectHit, ModrinthVersion};
+use prismfork_core::play_hub::PlayHubSnapshot;
+use prismfork_core::servers::LocalServerRecord;
+use sqlx::SqlitePool;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use tokio::sync::oneshot;
+
+pub struct AppCore {
+    pub pool: SqlitePool,
+    pub data_dir: PathBuf,
+    pub instances_root: PathBuf,
+    pub servers_root: PathBuf,
+    pub meta_root: PathBuf,
+    pub java_root: PathBuf,
+    pub icons_dir: PathBuf,
+    pub running_games: Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>,
+    pub game_logs: Arc<Mutex<HashMap<String, Vec<String>>>>,
+    pub game_exits: Arc<Mutex<Vec<(String, String)>>>, // (instance_id, message)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavTab {
+    Instances,
+    PlayHub,
+    Servers,
+    Create,
+    Settings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditionFilter {
+    All,
+    Java,
+    Bedrock,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortMode {
+    NameAsc,
+    LastPlayed,
+    Playtime,
+    CreatedDesc,
+}
+
+impl SortMode {
+    pub const ALL: &'static [SortMode] = &[
+        SortMode::NameAsc,
+        SortMode::LastPlayed,
+        SortMode::Playtime,
+        SortMode::CreatedDesc,
+    ];
+}
+
+impl std::fmt::Display for SortMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SortMode::NameAsc => write!(f, "Name (A–Z)"),
+            SortMode::LastPlayed => write!(f, "Last Played"),
+            SortMode::Playtime => write!(f, "Most Played"),
+            SortMode::CreatedDesc => write!(f, "Newest"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CreateSource {
+    Custom,
+    Bedrock,
+    Modrinth,
+    CurseForge,
+    Import,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditTab {
+    Version,
+    Mods,
+    ResourcePacks,
+    ShaderPacks,
+    DataPacks,
+    Notes,
+    Settings,
+    Logs,
+}
+
+impl EditTab {
+    pub fn content_category(self) -> Option<&'static str> {
+        match self {
+            EditTab::Mods => Some("mods"),
+            EditTab::ResourcePacks => Some("resourcepacks"),
+            EditTab::ShaderPacks => Some("shaderpacks"),
+            EditTab::DataPacks => Some("datapacks"),
+            _ => None,
+        }
+    }
+
+    pub fn label(self, vi: bool) -> &'static str {
+        match (self, vi) {
+            (EditTab::Version, false) => "Version",
+            (EditTab::Version, true) => "Phiên bản",
+            (EditTab::Mods, _) => "Mods",
+            (EditTab::ResourcePacks, false) => "Resource Packs",
+            (EditTab::ResourcePacks, true) => "Gói tài nguyên",
+            (EditTab::ShaderPacks, false) => "Shader Packs",
+            (EditTab::ShaderPacks, true) => "Gói Shader",
+            (EditTab::DataPacks, false) => "Data Packs",
+            (EditTab::DataPacks, true) => "Gói dữ liệu",
+            (EditTab::Notes, false) => "Notes",
+            (EditTab::Notes, true) => "Ghi chú",
+            (EditTab::Settings, false) => "Settings",
+            (EditTab::Settings, true) => "Cài đặt",
+            (EditTab::Logs, false) => "Logs",
+            (EditTab::Logs, true) => "Nhật ký",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTab {
+    General,
+    Language,
+    Appearance,
+    Minecraft,
+    Java,
+    Accounts,
+    Services,
+    Tools,
+    Proxy,
+}
+
+impl SettingsTab {
+    pub const ALL: &'static [SettingsTab] = &[
+        SettingsTab::General,
+        SettingsTab::Language,
+        SettingsTab::Appearance,
+        SettingsTab::Minecraft,
+        SettingsTab::Java,
+        SettingsTab::Accounts,
+        SettingsTab::Services,
+        SettingsTab::Tools,
+        SettingsTab::Proxy,
+    ];
+
+    pub fn label(self, vi: bool) -> &'static str {
+        match (self, vi) {
+            (SettingsTab::General, false) => "General",
+            (SettingsTab::General, true) => "Chung",
+            (SettingsTab::Language, false) => "Language",
+            (SettingsTab::Language, true) => "Ngôn ngữ",
+            (SettingsTab::Appearance, false) => "Appearance",
+            (SettingsTab::Appearance, true) => "Giao diện",
+            (SettingsTab::Minecraft, _) => "Minecraft",
+            (SettingsTab::Java, _) => "Java",
+            (SettingsTab::Accounts, false) => "Accounts",
+            (SettingsTab::Accounts, true) => "Tài khoản",
+            (SettingsTab::Services, false) => "Services",
+            (SettingsTab::Services, true) => "Dịch vụ",
+            (SettingsTab::Tools, false) => "Tools",
+            (SettingsTab::Tools, true) => "Công cụ",
+            (SettingsTab::Proxy, _) => "Proxy",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModProvider {
+    Modrinth,
+    CurseForge,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IconCategory {
+    All,
+    Modern,
+    Legacy,
+    Modpacks,
+    Custom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModrinthSortOption {
+    Relevance,
+    Downloads,
+    Follows,
+    Newest,
+    Updated,
+}
+
+impl ModrinthSortOption {
+    pub const ALL: &'static [ModrinthSortOption] = &[
+        ModrinthSortOption::Relevance,
+        ModrinthSortOption::Downloads,
+        ModrinthSortOption::Follows,
+        ModrinthSortOption::Newest,
+        ModrinthSortOption::Updated,
+    ];
+
+    pub fn api_index(self) -> &'static str {
+        match self {
+            ModrinthSortOption::Relevance => "relevance",
+            ModrinthSortOption::Downloads => "downloads",
+            ModrinthSortOption::Follows => "follows",
+            ModrinthSortOption::Newest => "newest",
+            ModrinthSortOption::Updated => "updated",
+        }
+    }
+}
+
+impl std::fmt::Display for ModrinthSortOption {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ModrinthSortOption::Relevance => write!(f, "Relevance"),
+            ModrinthSortOption::Downloads => write!(f, "Downloads"),
+            ModrinthSortOption::Follows => write!(f, "Follows"),
+            ModrinthSortOption::Newest => write!(f, "Newest"),
+            ModrinthSortOption::Updated => write!(f, "Updated"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CurseForgeSortOption {
+    Popularity,
+    TotalDownloads,
+    LastUpdated,
+    Name,
+    Featured,
+    Rating,
+}
+
+impl CurseForgeSortOption {
+    pub const ALL: &'static [CurseForgeSortOption] = &[
+        CurseForgeSortOption::Popularity,
+        CurseForgeSortOption::TotalDownloads,
+        CurseForgeSortOption::LastUpdated,
+        CurseForgeSortOption::Name,
+        CurseForgeSortOption::Featured,
+        CurseForgeSortOption::Rating,
+    ];
+
+    pub fn field_id(self) -> u32 {
+        match self {
+            CurseForgeSortOption::Featured => 1,
+            CurseForgeSortOption::Popularity => 2,
+            CurseForgeSortOption::LastUpdated => 3,
+            CurseForgeSortOption::Name => 4,
+            CurseForgeSortOption::TotalDownloads => 6,
+            CurseForgeSortOption::Rating => 12,
+        }
+    }
+}
+
+impl std::fmt::Display for CurseForgeSortOption {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CurseForgeSortOption::Popularity => write!(f, "Popularity"),
+            CurseForgeSortOption::TotalDownloads => write!(f, "Downloads"),
+            CurseForgeSortOption::LastUpdated => write!(f, "Last Updated"),
+            CurseForgeSortOption::Name => write!(f, "Name"),
+            CurseForgeSortOption::Featured => write!(f, "Featured"),
+            CurseForgeSortOption::Rating => write!(f, "Rating"),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum ActiveModal {
+    None,
+    PickIcon {
+        target_create: bool,
+        selected_key: String,
+    },
+    DownloadMods,
+    ChangeGroup {
+        instance_id: String,
+        draft: String,
+    },
+    ConfirmDelete {
+        instance_id: String,
+        name: String,
+    },
+    ContextMenu {
+        instance_id: String,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Tick,
+    DismissBanner,
+    NavTo(NavTab),
+    ToggleLanguage,
+    OpenDataFolder,
+    OpenInstancesFolder,
+    OpenServersFolder,
+    OpenIconsFolder,
+
+    // Data refresh
+    InitialLoaded {
+        instances: Vec<InstanceRecord>,
+        accounts: Vec<AccountRecord>,
+        java_installs: Vec<JavaInstallRecord>,
+        settings: BTreeMap<String, String>,
+        stats: PlaytimeStats,
+        servers: Vec<LocalServerRecord>,
+        cf_key_configured: bool,
+    },
+    InstancesReloaded(Result<Vec<InstanceRecord>, String>),
+    AccountsReloaded(Result<Vec<AccountRecord>, String>),
+    JavaReloaded(Result<Vec<JavaInstallRecord>, String>),
+    PlayHubLoaded(PlayHubSnapshot),
+    ServersReloaded(Vec<LocalServerRecord>),
+    RefreshPlayHub,
+
+    // Instances view
+    SelectInstance(String),
+    EditionFilterChanged(EditionFilter),
+    SortModeChanged(SortMode),
+    SearchChanged(String),
+    OpenContextMenu(String),
+    CloseModal,
+    LaunchInstance {
+        id: String,
+        quick_play_world: Option<String>,
+        quick_play_server: Option<String>,
+    },
+    LaunchResult {
+        id: String,
+        result: Result<String, String>,
+    },
+    KillInstance(String),
+    OpenInstanceFolder(String),
+    CopyInstance(String),
+    CopyResult(Result<InstanceRecord, String>),
+    ExportInstance(String),
+    ExportResult(Result<String, String>),
+    PromptChangeGroup(String),
+    ChangeGroupDraft(String),
+    PickGroupChip(String),
+    ConfirmChangeGroup,
+    ChangeGroupResult(Result<(), String>),
+    PromptDeleteInstance(String),
+    ConfirmDeleteInstance,
+    DeleteResult(Result<String, String>),
+
+    // Create view
+    CreateSourceChanged(CreateSource),
+    CreateNameChanged(String),
+    CreateGroupChanged(String),
+    CreateMemoryChanged(String),
+    CreateLoaderChanged(String),
+    CreateVersionChanged(String),
+    CreateLoaderVersionChanged(String),
+    CreateSnapshotsToggled(bool),
+    MojangVersionsLoaded(Result<Vec<MojangVersionSummary>, String>),
+    LoaderVersionsLoaded(Result<Vec<LoaderVersionEntry>, String>),
+    CreateJavaInstance,
+    CreateInstanceFinished(Result<InstanceRecord, String>),
+
+    // Bedrock create
+    RefreshBedrockCatalog(bool),
+    BedrockCatalogLoaded(Vec<BedrockCatalogEntry>),
+    BedrockChannelChanged(String),
+    BedrockStatusChanged(String),
+    BedrockSearchChanged(String),
+    CreateBedrockInstance(usize),
+    BedrockCreateFinished(Result<InstanceRecord, String>),
+
+    // Modpack search (Modrinth + CurseForge) with infinite scroll
+    PackQueryChanged(String),
+    PackSortMrChanged(ModrinthSortOption),
+    PackSortCfChanged(CurseForgeSortOption),
+    PackSearchSubmit,
+    PackScrolled(scrollable::Viewport),
+    PackMrLoaded {
+        append: bool,
+        result: Result<Vec<ModrinthProjectHit>, String>,
+    },
+    PackCfLoaded {
+        append: bool,
+        result: Result<Vec<CurseForgeModHit>, String>,
+    },
+    InstallMrModpack {
+        project_id: String,
+        title: String,
+    },
+    InstallCfModpack {
+        mod_id: u64,
+        title: String,
+    },
+
+    // Import modpack
+    ImportPathChanged(String),
+    BrowseImportFile,
+    ImportFilePicked(Result<Option<String>, String>),
+    RunImportModpack,
+
+    // Edit instance
+    OpenEditInstance(String),
+    CloseEditInstance,
+    EditTabChanged(EditTab),
+    EditNameChanged(String),
+    EditGroupChanged(String),
+    EditMemoryChanged(String),
+    EditJavaPathChanged(String),
+    EditNotesChanged(String),
+    SaveEditInstance,
+    SaveEditFinished(Result<InstanceRecord, String>),
+    ContentLoaded {
+        category: String,
+        items: Result<Vec<ContentItem>, String>,
+    },
+    ToggleContentItem(String),
+    DeleteContentItem(String),
+    ContentOpFinished(Result<String, String>),
+    AddLocalContentFile,
+    LocalContentPicked(Result<Option<String>, String>),
+    OpenEditCategoryFolder,
+    LoadEditLog,
+    EditLogLoaded(Result<String, String>),
+
+    // Icon picker
+    OpenIconPicker {
+        target_create: bool,
+    },
+    IconFilterChanged(IconCategory),
+    IconSearchChanged(String),
+    SelectPickerIcon(String),
+    ApplyPickerIcon,
+    AddCustomIcon,
+    CustomIconPicked(Result<Option<String>, String>),
+    CustomIconInstalled(Result<String, String>),
+    DeleteSelectedCustomIcon,
+    CustomIconDeleted(Result<String, String>),
+
+    // Download mods modal
+    OpenDownloadMods,
+    DownloadProviderChanged(ModProvider),
+    DownloadQueryChanged(String),
+    DownloadMrSortChanged(ModrinthSortOption),
+    DownloadCfSortChanged(CurseForgeSortOption),
+    DownloadCategoryChanged(String),
+    DownloadSearchSubmit,
+    DownloadScrolled(scrollable::Viewport),
+    DownloadMrCatsLoaded(Vec<ModrinthCategoryTag>),
+    DownloadCfCatsLoaded(Vec<CurseForgeCategory>),
+    DownloadMrLoaded {
+        append: bool,
+        result: Result<Vec<ModrinthProjectHit>, String>,
+    },
+    DownloadCfLoaded {
+        append: bool,
+        result: Result<Vec<CurseForgeModHit>, String>,
+    },
+    SelectMrProject(String),
+    SelectCfProject(u64),
+    MrVersionsLoaded(Result<Vec<ModrinthVersion>, String>),
+    CfFilesLoaded(Result<Vec<CurseForgeFileEntry>, String>),
+    DownloadMrVersionPicked(String),
+    DownloadCfFilePicked(String),
+    InstallSelectedDownload,
+    DownloadInstallFinished(Result<String, String>),
+
+    // Play Hub
+    PlayHubShowServers(bool),
+    PlayHubSearchChanged(String),
+
+    // Servers Hub
+    ServerNameChanged(String),
+    ServerTypeChanged(String),
+    ServerVersionChanged(String),
+    ServerMemoryChanged(String),
+    ServerPortChanged(String),
+    ServerEulaToggled(bool),
+    CreateServer,
+    CreateServerFinished(Result<LocalServerRecord, String>),
+    OpenServerFolder(String),
+    DeleteServer(String),
+    DeleteServerFinished(Result<String, String>),
+
+    // Settings (LeviLauncher pill bar + Personalization)
+    SettingsTabChanged(SettingsTab),
+    SettingsSearchChanged(String),
+    SetUiMode(UiMode),
+    SetAccentHex(String),
+    AccentHexDraftChanged(String),
+    ApplyAccentHexDraft,
+    SetRadius(f32),
+    SettingDraftChanged(String, String),
+    SaveAllSettings,
+    SettingsSaved(Result<(), String>),
+    ResetAppearance,
+
+    // Java
+    ScanJava,
+    InstallTemurin(u32),
+    JavaActionFinished(Result<String, String>),
+
+    // Accounts
+    OfflineUsernameChanged(String),
+    AddOfflineAccount,
+    SetDefaultAccount(String),
+    DeleteAccount(String),
+    StartMsaLogin,
+    MsaDeviceCodeReady(Result<DeviceCodeResponse, String>),
+    MsaPollResult(Result<Option<AccountRecord>, String>),
+    CancelMsaLogin,
+    AccountActionFinished(Result<String, String>),
+
+    // Services
+    CfKeyDraftChanged(String),
+    SaveCfKey,
+    ClearCfKey,
+    CfKeyUpdated(Result<bool, String>),
+}
+
+pub struct App {
+    pub core: Arc<AppCore>,
+    pub icons: IconCache,
+    pub palette: Palette,
+    pub ui_mode: UiMode,
+    pub accent_hex: String,
+    pub accent_hex_draft: String,
+    pub radius: f32,
+    pub lang_vi: bool,
+
+    pub active_nav: NavTab,
+    pub status_banner: Option<(String, bool)>, // (message, is_error)
+    pub modal: ActiveModal,
+
+    // Core data
+    pub instances: Vec<InstanceRecord>,
+    pub accounts: Vec<AccountRecord>,
+    pub java_installs: Vec<JavaInstallRecord>,
+    pub settings: BTreeMap<String, String>,
+    pub stats: PlaytimeStats,
+    pub running_ids: HashSet<String>,
+    pub play_hub: PlayHubSnapshot,
+    pub servers: Vec<LocalServerRecord>,
+    pub cf_key_configured: bool,
+
+    // Instances filters
+    pub selected_instance_id: Option<String>,
+    pub edition_filter: EditionFilter,
+    pub sort_mode: SortMode,
+    pub search_query: String,
+
+    // Create view
+    pub create_source: CreateSource,
+    pub create_name: String,
+    pub create_group: String,
+    pub create_memory: String,
+    pub create_loader: String,
+    pub create_version: String,
+    pub create_loader_version: String,
+    pub create_icon_key: String,
+    pub create_snapshots: bool,
+    pub mojang_versions: Vec<MojangVersionSummary>,
+    pub loader_versions: Vec<LoaderVersionEntry>,
+    pub creating: bool,
+
+    // Bedrock catalog
+    pub bedrock_versions: Vec<BedrockCatalogEntry>,
+    pub bedrock_loading: bool,
+    pub bedrock_channel: String,
+    pub bedrock_status: String,
+    pub bedrock_search: String,
+
+    // Modpack search (Create view)
+    pub pack_query: String,
+    pub pack_mr_sort: ModrinthSortOption,
+    pub pack_cf_sort: CurseForgeSortOption,
+    pub pack_mr_hits: Vec<ModrinthProjectHit>,
+    pub pack_cf_hits: Vec<CurseForgeModHit>,
+    pub pack_loading: bool,
+    pub pack_has_more: bool,
+
+    // Import
+    pub import_path: String,
+
+    // Edit instance
+    pub editing_instance_id: Option<String>,
+    pub edit_tab: EditTab,
+    pub edit_name: String,
+    pub edit_group: String,
+    pub edit_memory: String,
+    pub edit_java_path: String,
+    pub edit_notes: String,
+    pub edit_icon_key: String,
+    pub edit_content: Vec<ContentItem>,
+    pub edit_selected_file: Option<String>,
+    pub edit_log_text: String,
+
+    // Icon picker
+    pub icon_filter: IconCategory,
+    pub icon_search: String,
+
+    // Download mods modal
+    pub dl_provider: ModProvider,
+    pub dl_query: String,
+    pub dl_mr_sort: ModrinthSortOption,
+    pub dl_cf_sort: CurseForgeSortOption,
+    pub dl_category: String,
+    pub dl_mr_cats: Vec<ModrinthCategoryTag>,
+    pub dl_cf_cats: Vec<CurseForgeCategory>,
+    pub dl_mr_hits: Vec<ModrinthProjectHit>,
+    pub dl_cf_hits: Vec<CurseForgeModHit>,
+    pub dl_loading: bool,
+    pub dl_has_more: bool,
+    pub dl_selected_mr: Option<String>,
+    pub dl_selected_cf: Option<u64>,
+    pub dl_mr_versions: Vec<ModrinthVersion>,
+    pub dl_cf_files: Vec<CurseForgeFileEntry>,
+    pub dl_selected_version: Option<String>,
+    pub dl_installing: bool,
+
+    // Play Hub
+    pub play_hub_servers: bool,
+    pub play_hub_search: String,
+
+    // Servers Hub
+    pub srv_name: String,
+    pub srv_type: String,
+    pub srv_version: String,
+    pub srv_memory: String,
+    pub srv_port: String,
+    pub srv_eula: bool,
+    pub srv_creating: bool,
+
+    // Settings
+    pub settings_tab: SettingsTab,
+    pub settings_search: String,
+    pub offline_username: String,
+    pub cf_key_draft: String,
+    pub msa_device: Option<DeviceCodeResponse>,
+    pub msa_polling: bool,
+    pub msa_ticks: u32,
+}
+
+impl App {
+    pub fn tr<'a>(&self, en: &'a str, vi: &'a str) -> &'a str {
+        if self.lang_vi { vi } else { en }
+    }
+
+    pub fn set_status(&mut self, msg: impl Into<String>, is_err: bool) {
+        self.status_banner = Some((msg.into(), is_err));
+    }
+
+    pub fn selected_instance(&self) -> Option<&InstanceRecord> {
+        let id = self.selected_instance_id.as_deref()?;
+        self.instances.iter().find(|i| i.id == id)
+    }
+
+    pub fn editing_instance(&self) -> Option<&InstanceRecord> {
+        let id = self.editing_instance_id.as_deref()?;
+        self.instances.iter().find(|i| i.id == id)
+    }
+
+    pub fn default_account(&self) -> Option<&AccountRecord> {
+        self.accounts
+            .iter()
+            .find(|a| a.is_default)
+            .or_else(|| self.accounts.first())
+    }
+
+    pub fn unique_groups(&self) -> Vec<String> {
+        let mut set: Vec<String> = Vec::new();
+        for inst in &self.instances {
+            let g = inst.group_name.trim();
+            if !g.is_empty() && !set.iter().any(|x| x == g) {
+                set.push(g.to_string());
+            }
+        }
+        set.sort();
+        set
+    }
+
+    pub fn filtered_instances(&self) -> Vec<&InstanceRecord> {
+        let q = self.search_query.trim().to_ascii_lowercase();
+        let mut list: Vec<&InstanceRecord> = self
+            .instances
+            .iter()
+            .filter(|inst| match self.edition_filter {
+                EditionFilter::All => true,
+                EditionFilter::Java => inst.edition == "java",
+                EditionFilter::Bedrock => inst.edition == "bedrock",
+            })
+            .filter(|inst| {
+                q.is_empty()
+                    || inst.name.to_ascii_lowercase().contains(&q)
+                    || inst.game_version.to_ascii_lowercase().contains(&q)
+                    || inst.loader.to_ascii_lowercase().contains(&q)
+                    || inst.group_name.to_ascii_lowercase().contains(&q)
+            })
+            .collect();
+        match self.sort_mode {
+            SortMode::NameAsc => {
+                list.sort_by_key(|i| i.name.to_ascii_lowercase());
+            }
+            SortMode::LastPlayed => {
+                list.sort_by(|a, b| b.last_played.unwrap_or(0).cmp(&a.last_played.unwrap_or(0)));
+            }
+            SortMode::Playtime => {
+                list.sort_by(|a, b| b.total_playtime_secs.cmp(&a.total_playtime_secs));
+            }
+            SortMode::CreatedDesc => {
+                list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+            }
+        }
+        list
+    }
+}
+
+pub fn fmt_playtime(secs: i64) -> String {
+    if secs <= 0 {
+        return "0s".to_string();
+    }
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    let s = secs % 60;
+    if h > 0 {
+        format!("{h}h {m}m")
+    } else if m > 0 {
+        format!("{m}m {s}s")
+    } else {
+        format!("{s}s")
+    }
+}
+
+pub fn fmt_bytes(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+pub fn fmt_downloads(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}K", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+pub fn modrinth_project_type_for_tab(tab: EditTab) -> &'static str {
+    match tab {
+        EditTab::ResourcePacks => "resourcepack",
+        EditTab::ShaderPacks => "shader",
+        EditTab::DataPacks => "datapack",
+        _ => "mod",
+    }
+}
+
+pub fn cf_class_id_for_tab(tab: EditTab) -> u32 {
+    match tab {
+        EditTab::ResourcePacks => 12,
+        EditTab::ShaderPacks => 6552,
+        EditTab::DataPacks => 6945,
+        _ => 6,
+    }
+}
+
+pub fn truncate(s: &str, max_chars: usize) -> String {
+    let mut chars = s.chars();
+    let out: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{out}...")
+    } else {
+        out
+    }
+}

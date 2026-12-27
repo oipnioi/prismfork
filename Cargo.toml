@@ -2,6 +2,7 @@
 members = [
     "crates/prismfork-core",
     "apps/desktop/src-tauri",
+    "apps/native",
 ]
 resolver = "2"
 

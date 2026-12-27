@@ -1,0 +1,2636 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//! PrismFork Native — pure-Rust single-process GUI built on `iced 0.13` + `prismfork-core`.
+
+mod app_state;
+mod builtin_icons;
+mod icons;
+mod theme;
+mod views;
+
+use app_state::{
+    cf_class_id_for_tab, modrinth_project_type_for_tab, ActiveModal, App, AppCore, CreateSource,
+    CurseForgeSortOption, EditTab, EditionFilter, IconCategory, Message, ModProvider,
+    ModrinthSortOption, NavTab, SettingsTab, SortMode,
+};
+use iced::window;
+use iced::{Element, Subscription, Task, Theme};
+use icons::IconCache;
+use prismfork_core::auth_msa::{self, DevicePollResult};
+use prismfork_core::bedrock_runtime::{self, BedrockInstanceMeta};
+use prismfork_core::curseforge;
+use prismfork_core::db::{self, InstanceUpdateParams, NewInstanceParams};
+use prismfork_core::instance_ops;
+use prismfork_core::java;
+use prismfork_core::launch::{self, QuickPlayTarget};
+use prismfork_core::loaders;
+use prismfork_core::mc_runtime::{self, LaunchAuthContext};
+use prismfork_core::meta;
+use prismfork_core::modpacks;
+use prismfork_core::modrinth::{self, ModrinthSearchFilters};
+use prismfork_core::play_hub;
+use prismfork_core::secrets;
+use prismfork_core::servers::{self, CreateServerParams};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use theme::{Palette, UiMode};
+use tokio::sync::oneshot;
+
+const CURSEFORGE_KEYRING_NAME: &str = "curseforge_api_key";
+const PAGE_LIMIT: u32 = 24;
+
+fn main() -> iced::Result {
+    let data_dir = dirs::data_local_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("PrismFork");
+    let instances_root = data_dir.join("instances");
+    let servers_root = data_dir.join("servers");
+    let meta_root = data_dir.join("meta");
+    let java_root = data_dir.join("java");
+    let icons_dir = data_dir.join("icons");
+    let db_path = data_dir.join("prismfork.db");
+
+    for dir in [&data_dir, &instances_root, &servers_root, &meta_root, &java_root, &icons_dir] {
+        let _ = std::fs::create_dir_all(dir);
+    }
+
+    let rt = tokio::runtime::Runtime::new().expect("failed to create tokio runtime");
+    let pool = rt
+        .block_on(db::init_pool(&db_path))
+        .expect("failed to initialize PrismFork SQLite database");
+
+    let core = Arc::new(AppCore {
+        pool,
+        data_dir,
+        instances_root,
+        servers_root,
+        meta_root,
+        java_root,
+        icons_dir,
+        running_games: Arc::new(Mutex::new(HashMap::new())),
+        game_logs: Arc::new(Mutex::new(HashMap::new())),
+        game_exits: Arc::new(Mutex::new(Vec::new())),
+    });
+
+    iced::application("PrismFork — Unified Edition", update, view)
+        .theme(theme_of)
+        .subscription(subscription)
+        .window(window::Settings {
+            size: iced::Size::new(1280.0, 800.0),
+            min_size: Some(iced::Size::new(980.0, 620.0)),
+            ..Default::default()
+        })
+        .run_with(move || init_app(core))
+}
+
+fn init_app(core: Arc<AppCore>) -> (App, Task<Message>) {
+    let mut icons = IconCache::new();
+    icons.load_custom_dir(&core.icons_dir);
+    let accent_hex = "#10B981".to_string();
+    let palette = Palette::build(UiMode::Dark, &accent_hex, 12.0);
+
+    let app = App {
+        core: core.clone(),
+        icons,
+        palette,
+        ui_mode: UiMode::Dark,
+        accent_hex: accent_hex.clone(),
+        accent_hex_draft: accent_hex,
+        radius: 12.0,
+        lang_vi: false,
+        active_nav: NavTab::Instances,
+        status_banner: None,
+        modal: ActiveModal::None,
+        instances: Vec::new(),
+        accounts: Vec::new(),
+        java_installs: Vec::new(),
+        settings: BTreeMap::new(),
+        stats: db::PlaytimeStats {
+            total_secs: 0,
+            java_secs: 0,
+            bedrock_secs: 0,
+            instance_count: 0,
+            most_played_name: None,
+        },
+        running_ids: HashSet::new(),
+        play_hub: play_hub::PlayHubSnapshot {
+            worlds: Vec::new(),
+            servers: Vec::new(),
+        },
+        servers: Vec::new(),
+        cf_key_configured: false,
+        selected_instance_id: None,
+        edition_filter: EditionFilter::All,
+        sort_mode: SortMode::NameAsc,
+        search_query: String::new(),
+        create_source: CreateSource::Custom,
+        create_name: String::new(),
+        create_group: String::new(),
+        create_memory: "2048".to_string(),
+        create_loader: "vanilla".to_string(),
+        create_version: String::new(),
+        create_loader_version: String::new(),
+        create_icon_key: "grass".to_string(),
+        create_snapshots: false,
+        mojang_versions: Vec::new(),
+        loader_versions: Vec::new(),
+        creating: false,
+        bedrock_versions: Vec::new(),
+        bedrock_loading: false,
+        bedrock_channel: "All".to_string(),
+        bedrock_status: "All".to_string(),
+        bedrock_search: String::new(),
+        pack_query: String::new(),
+        pack_mr_sort: ModrinthSortOption::Relevance,
+        pack_cf_sort: CurseForgeSortOption::Popularity,
+        pack_mr_hits: Vec::new(),
+        pack_cf_hits: Vec::new(),
+        pack_loading: false,
+        pack_has_more: true,
+        import_path: String::new(),
+        editing_instance_id: None,
+        edit_tab: EditTab::Mods,
+        edit_name: String::new(),
+        edit_group: String::new(),
+        edit_memory: "2048".to_string(),
+        edit_java_path: String::new(),
+        edit_notes: String::new(),
+        edit_icon_key: "grass".to_string(),
+        edit_content: Vec::new(),
+        edit_selected_file: None,
+        edit_log_text: String::new(),
+        icon_filter: IconCategory::All,
+        icon_search: String::new(),
+        dl_provider: ModProvider::Modrinth,
+        dl_query: String::new(),
+        dl_mr_sort: ModrinthSortOption::Relevance,
+        dl_cf_sort: CurseForgeSortOption::Popularity,
+        dl_category: String::new(),
+        dl_mr_cats: Vec::new(),
+        dl_cf_cats: Vec::new(),
+        dl_mr_hits: Vec::new(),
+        dl_cf_hits: Vec::new(),
+        dl_loading: false,
+        dl_has_more: true,
+        dl_selected_mr: None,
+        dl_selected_cf: None,
+        dl_mr_versions: Vec::new(),
+        dl_cf_files: Vec::new(),
+        dl_selected_version: None,
+        dl_installing: false,
+        play_hub_servers: false,
+        play_hub_search: String::new(),
+        srv_name: String::new(),
+        srv_type: "vanilla".to_string(),
+        srv_version: "1.21.4".to_string(),
+        srv_memory: "2048".to_string(),
+        srv_port: "25565".to_string(),
+        srv_eula: false,
+        srv_creating: false,
+        settings_tab: SettingsTab::General,
+        settings_search: String::new(),
+        offline_username: String::new(),
+        cf_key_draft: String::new(),
+        msa_device: None,
+        msa_polling: false,
+        msa_ticks: 0,
+    };
+
+    let init_task = Task::perform(
+        async move {
+            let instances = db::list_instances(&core.pool).await.unwrap_or_default();
+            let accounts = db::list_accounts(&core.pool).await.unwrap_or_default();
+            let java_installs = db::list_java_installs(&core.pool).await.unwrap_or_default();
+            let settings = db::get_all_settings(&core.pool).await.unwrap_or_default();
+            let stats = db::get_playtime_stats(&core.pool).await.unwrap_or(db::PlaytimeStats {
+                total_secs: 0,
+                java_secs: 0,
+                bedrock_secs: 0,
+                instance_count: 0,
+                most_played_name: None,
+            });
+            let servers = servers::list_servers(&core.servers_root);
+            let stored_cf = secrets::load_named_secret(CURSEFORGE_KEYRING_NAME)
+                .await
+                .ok()
+                .flatten();
+            let cf_key_configured = curseforge::resolve_api_key(stored_cf.as_deref()).is_some();
+            Message::InitialLoaded {
+                instances,
+                accounts,
+                java_installs,
+                settings,
+                stats,
+                servers,
+                cf_key_configured,
+            }
+        },
+        |m| m,
+    );
+
+    (app, init_task)
+}
+
+fn theme_of(app: &App) -> Theme {
+    app.palette.to_iced_theme()
+}
+
+fn subscription(app: &App) -> Subscription<Message> {
+    if !app.running_ids.is_empty() || app.msa_polling {
+        iced::time::every(Duration::from_millis(400)).map(|_| Message::Tick)
+    } else {
+        Subscription::none()
+    }
+}
+
+fn view(app: &App) -> Element<'_, Message> {
+    views::view_root(app)
+}
+
+fn rebuild_palette(app: &mut App) {
+    app.palette = Palette::build(app.ui_mode, &app.accent_hex, app.radius);
+}
+
+fn reload_instances_task(core: Arc<AppCore>) -> Task<Message> {
+    Task::perform(
+        async move {
+            db::list_instances(&core.pool)
+                .await
+                .map_err(|e| e.to_string())
+        },
+        Message::InstancesReloaded,
+    )
+}
+
+fn reload_accounts_task(core: Arc<AppCore>) -> Task<Message> {
+    Task::perform(
+        async move {
+            db::list_accounts(&core.pool)
+                .await
+                .map_err(|e| e.to_string())
+        },
+        Message::AccountsReloaded,
+    )
+}
+
+fn reload_java_task(core: Arc<AppCore>) -> Task<Message> {
+    Task::perform(
+        async move {
+            db::list_java_installs(&core.pool)
+                .await
+                .map_err(|e| e.to_string())
+        },
+        Message::JavaReloaded,
+    )
+}
+
+fn load_play_hub_task(instances: &[db::InstanceRecord]) -> Task<Message> {
+    let entries: Vec<(String, String, PathBuf)> = instances
+        .iter()
+        .filter(|i| i.edition == "java")
+        .filter_map(|i| {
+            i.instance_dir
+                .as_deref()
+                .map(|d| (i.id.clone(), i.name.clone(), PathBuf::from(d)))
+        })
+        .collect();
+    Task::perform(
+        async move { play_hub::scan_all_instances(&entries).await },
+        Message::PlayHubLoaded,
+    )
+}
+
+fn load_mojang_versions_task(core: Arc<AppCore>, include_snapshots: bool) -> Task<Message> {
+    Task::perform(
+        async move {
+            meta::fetch_mojang_versions_cached(&core.meta_root, include_snapshots, false).await
+        },
+        Message::MojangVersionsLoaded,
+    )
+}
+
+fn load_loader_versions_task(loader: String, mc_version: String) -> Task<Message> {
+    if loader == "vanilla" || mc_version.is_empty() {
+        return Task::none();
+    }
+    Task::perform(
+        async move {
+            loaders::fetch_loader_versions(&loader, &mc_version)
+                .await
+                .map_err(|e| e.to_string())
+        },
+        Message::LoaderVersionsLoaded,
+    )
+}
+
+fn load_edit_content_task(app: &App, tab: EditTab) -> Task<Message> {
+    let Some(cat) = tab.content_category() else {
+        return Task::none();
+    };
+    let Some(dir) = app.editing_instance().and_then(|i| i.instance_dir.clone()) else {
+        return Task::none();
+    };
+    let cat_str = cat.to_string();
+    let cat_clone = cat_str.clone();
+    Task::perform(
+        async move {
+            let items = tokio::task::spawn_blocking(move || {
+                instance_ops::list_content_items(&PathBuf::from(dir), &cat_clone)
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r);
+            (cat_str, items)
+        },
+        |(category, items)| Message::ContentLoaded { category, items },
+    )
+}
+
+fn fetch_curseforge_key_opt() -> impl std::future::Future<Output = Option<String>> {
+    async {
+        let stored = secrets::load_named_secret(CURSEFORGE_KEYRING_NAME)
+            .await
+            .ok()
+            .flatten();
+        curseforge::resolve_api_key(stored.as_deref())
+    }
+}
+
+fn start_pack_search(app: &mut App, append: bool) -> Task<Message> {
+    if app.pack_loading || (append && !app.pack_has_more) {
+        return Task::none();
+    }
+    app.pack_loading = true;
+    let query = app.pack_query.trim().to_string();
+    match app.create_source {
+        CreateSource::Modrinth => {
+            let offset = if append { app.pack_mr_hits.len() as u32 } else { 0 };
+            let index = app.pack_mr_sort.api_index().to_string();
+            Task::perform(
+                async move {
+                    let filters = ModrinthSearchFilters {
+                        query,
+                        project_type: Some("modpack".to_string()),
+                        index,
+                        limit: PAGE_LIMIT,
+                        offset,
+                        ..Default::default()
+                    };
+                    let res = modrinth::search_projects_with_filters(&filters)
+                        .await
+                        .map_err(|e| e.to_string());
+                    (append, res)
+                },
+                |(append, result)| Message::PackMrLoaded { append, result },
+            )
+        }
+        CreateSource::CurseForge => {
+            let offset = if append { app.pack_cf_hits.len() as u32 } else { 0 };
+            let sort_field = app.pack_cf_sort.field_id();
+            Task::perform(
+                async move {
+                    let Some(key) = fetch_curseforge_key_opt().await else {
+                        return (append, Err("Missing CurseForge API key.".to_string()));
+                    };
+                    let res = curseforge::search_mods_advanced(
+                        &key,
+                        &query,
+                        Some(4471), // modpacks
+                        None,
+                        &[],
+                        &[],
+                        sort_field,
+                        PAGE_LIMIT,
+                        offset,
+                    )
+                    .await
+                    .map_err(|e| e.to_string());
+                    (append, res)
+                },
+                |(append, result)| Message::PackCfLoaded { append, result },
+            )
+        }
+        _ => {
+            app.pack_loading = false;
+            Task::none()
+        }
+    }
+}
+
+fn start_download_search(app: &mut App, append: bool) -> Task<Message> {
+    if app.dl_loading || (append && !app.dl_has_more) {
+        return Task::none();
+    }
+    let Some(inst) = app.editing_instance().cloned() else {
+        return Task::none();
+    };
+    app.dl_loading = true;
+    let query = app.dl_query.trim().to_string();
+    let cat = app.dl_category.trim().to_string();
+
+    match app.dl_provider {
+        ModProvider::Modrinth => {
+            let offset = if append { app.dl_mr_hits.len() as u32 } else { 0 };
+            let ptype = modrinth_project_type_for_tab(app.edit_tab).to_string();
+            let index = app.dl_mr_sort.api_index().to_string();
+            let loaders = if ptype == "mod" && inst.loader != "vanilla" {
+                vec![inst.loader.clone()]
+            } else {
+                Vec::new()
+            };
+            let game_versions = if inst.game_version.is_empty() {
+                Vec::new()
+            } else {
+                vec![inst.game_version.clone()]
+            };
+            let categories = if cat.is_empty() || cat == "All Categories" {
+                Vec::new()
+            } else {
+                vec![cat]
+            };
+            Task::perform(
+                async move {
+                    let filters = ModrinthSearchFilters {
+                        query,
+                        project_type: Some(ptype),
+                        loaders,
+                        game_versions,
+                        categories,
+                        index,
+                        limit: PAGE_LIMIT,
+                        offset,
+                        ..Default::default()
+                    };
+                    let res = modrinth::search_projects_with_filters(&filters)
+                        .await
+                        .map_err(|e| e.to_string());
+                    (append, res)
+                },
+                |(append, result)| Message::DownloadMrLoaded { append, result },
+            )
+        }
+        ModProvider::CurseForge => {
+            let offset = if append { app.dl_cf_hits.len() as u32 } else { 0 };
+            let class_id = cf_class_id_for_tab(app.edit_tab);
+            let sort_field = app.dl_cf_sort.field_id();
+            let cat_ids: Vec<u32> = app
+                .dl_cf_cats
+                .iter()
+                .find(|c| c.name == cat)
+                .map(|c| vec![c.id])
+                .unwrap_or_default();
+            let loaders = if class_id == 6 && inst.loader != "vanilla" {
+                vec![inst.loader.clone()]
+            } else {
+                Vec::new()
+            };
+            let gv = (!inst.game_version.is_empty()).then_some(inst.game_version.clone());
+            Task::perform(
+                async move {
+                    let Some(key) = fetch_curseforge_key_opt().await else {
+                        return (append, Err("Missing CurseForge API key.".to_string()));
+                    };
+                    let res = curseforge::search_mods_advanced(
+                        &key,
+                        &query,
+                        Some(class_id),
+                        gv.as_deref(),
+                        &loaders,
+                        &cat_ids,
+                        sort_field,
+                        PAGE_LIMIT,
+                        offset,
+                    )
+                    .await
+                    .map_err(|e| e.to_string());
+                    (append, res)
+                },
+                |(append, result)| Message::DownloadCfLoaded { append, result },
+            )
+        }
+    }
+}
+
+fn load_download_categories(app: &App) -> Task<Message> {
+    let tab = app.edit_tab;
+    match app.dl_provider {
+        ModProvider::Modrinth => {
+            let ptype = modrinth_project_type_for_tab(tab).to_string();
+            Task::perform(
+                async move { modrinth::fetch_categories(&ptype).await.unwrap_or_default() },
+                Message::DownloadMrCatsLoaded,
+            )
+        }
+        ModProvider::CurseForge => {
+            let class_id = cf_class_id_for_tab(tab);
+            Task::perform(
+                async move {
+                    let Some(key) = fetch_curseforge_key_opt().await else {
+                        return Vec::new();
+                    };
+                    curseforge::fetch_categories(&key, class_id)
+                        .await
+                        .unwrap_or_default()
+                },
+                Message::DownloadCfCatsLoaded,
+            )
+        }
+    }
+}
+
+fn parse_paren_id(label: &str) -> Option<String> {
+    let start = label.rfind('(')?;
+    let end = label.rfind(')')?;
+    if end > start + 1 {
+        Some(label[start + 1..end].to_string())
+    } else {
+        None
+    }
+}
+
+fn update(app: &mut App, msg: Message) -> Task<Message> {
+    match msg {
+        Message::Tick => {
+            let exits: Vec<(String, String)> = app
+                .core
+                .game_exits
+                .lock()
+                .map(|mut q| std::mem::take(&mut *q))
+                .unwrap_or_default();
+            let mut tasks: Vec<Task<Message>> = Vec::new();
+            for (id, note) in exits {
+                app.running_ids.remove(&id);
+                app.set_status(note, false);
+                tasks.push(reload_instances_task(app.core.clone()));
+            }
+            if app.editing_instance_id.is_some()
+                && app.edit_tab == EditTab::Logs
+                && let Some(id) = app.editing_instance_id.clone()
+                && let Ok(logs) = app.core.game_logs.lock()
+                && let Some(lines) = logs.get(&id)
+                && !lines.is_empty()
+            {
+                app.edit_log_text = lines.join("\n");
+            }
+            if app.msa_polling
+                && let Some(dev) = app.msa_device.clone()
+            {
+                app.msa_ticks += 1;
+                let interval_ticks = (dev.interval.max(3) as u32) * 2;
+                if app.msa_ticks.is_multiple_of(interval_ticks) {
+                    let core = app.core.clone();
+                    let client_id = auth_msa::resolve_client_id(
+                        app.settings.get("msa_client_id").map(String::as_str),
+                    )
+                    .unwrap_or_default();
+                    let device_code = dev.device_code.clone();
+                    tasks.push(Task::perform(
+                        async move {
+                            if client_id.is_empty() {
+                                return Err("Missing Microsoft OAuth Client ID.".to_string());
+                            }
+                            match auth_msa::poll_device_code_token(&client_id, &device_code)
+                                .await
+                                .map_err(|e| e.to_string())?
+                            {
+                                DevicePollResult::Pending => Ok(None),
+                                DevicePollResult::SlowDown => Ok(None),
+                                DevicePollResult::Declined => {
+                                    Err("Microsoft login declined.".to_string())
+                                }
+                                DevicePollResult::Expired => {
+                                    Err("Device code expired.".to_string())
+                                }
+                                DevicePollResult::Failed(e) => Err(e),
+                                DevicePollResult::Authorized(tok) => {
+                                    let (secs, auth) =
+                                        auth_msa::complete_msa_login(&client_id, tok)
+                                            .await
+                                            .map_err(|e| e.to_string())?;
+                                    let acc = db::upsert_msa_account(
+                                        &core.pool,
+                                        &auth.username,
+                                        auth.uuid.as_deref(),
+                                        auth.skin_url.as_deref(),
+                                        auth.cape_url.as_deref(),
+                                        auth.owns_minecraft,
+                                    )
+                                    .await
+                                    .map_err(|e| e.to_string())?;
+                                    let _ = secrets::store_msa_secrets(&acc.id, &secs).await;
+                                    let _ = db::set_default_account(&core.pool, &acc.id).await;
+                                    Ok(Some(acc))
+                                }
+                            }
+                        },
+                        Message::MsaPollResult,
+                    ));
+                }
+            }
+            Task::batch(tasks)
+        }
+        Message::DismissBanner => {
+            app.status_banner = None;
+            Task::none()
+        }
+        Message::NavTo(tab) => {
+            app.editing_instance_id = None;
+            app.active_nav = tab;
+            match tab {
+                NavTab::PlayHub => load_play_hub_task(&app.instances),
+                NavTab::Create if app.mojang_versions.is_empty() => {
+                    load_mojang_versions_task(app.core.clone(), app.create_snapshots)
+                }
+                NavTab::Servers => {
+                    let root = app.core.servers_root.clone();
+                    Task::perform(async move { servers::list_servers(&root) }, Message::ServersReloaded)
+                }
+                _ => Task::none(),
+            }
+        }
+        Message::ToggleLanguage => {
+            app.lang_vi = !app.lang_vi;
+            let val = if app.lang_vi { "vi" } else { "en" }.to_string();
+            app.settings.insert("language".to_string(), val.clone());
+            let pool = app.core.pool.clone();
+            Task::perform(
+                async move {
+                    let _ = db::set_setting(&pool, "language", &val).await;
+                },
+                |()| Message::DismissBanner,
+            )
+        }
+        Message::OpenDataFolder => {
+            let _ = instance_ops::open_folder_native(&app.core.data_dir);
+            Task::none()
+        }
+        Message::OpenInstancesFolder => {
+            let _ = instance_ops::open_folder_native(&app.core.instances_root);
+            Task::none()
+        }
+        Message::OpenServersFolder => {
+            let _ = instance_ops::open_folder_native(&app.core.servers_root);
+            Task::none()
+        }
+        Message::OpenIconsFolder => {
+            let _ = instance_ops::open_folder_native(&app.core.icons_dir);
+            Task::none()
+        }
+        Message::InitialLoaded {
+            instances,
+            accounts,
+            java_installs,
+            settings,
+            stats,
+            servers,
+            cf_key_configured,
+        } => {
+            if let Some(m) = settings.get("ui_mode")
+                && m == "light"
+            {
+                app.ui_mode = UiMode::Light;
+            }
+            if let Some(hex) = settings.get("accent_color")
+                && hex.trim().starts_with('#')
+            {
+                app.accent_hex = hex.trim().to_string();
+                app.accent_hex_draft = app.accent_hex.clone();
+            }
+            if let Some(r) = settings.get("ui_radius").and_then(|s| s.parse::<f32>().ok()) {
+                app.radius = r.clamp(0.0, 24.0);
+            }
+            if let Some(lang) = settings.get("language") {
+                app.lang_vi = lang == "vi";
+            }
+            rebuild_palette(app);
+            app.selected_instance_id = instances.first().map(|i| i.id.clone());
+            app.instances = instances;
+            app.accounts = accounts;
+            app.java_installs = java_installs;
+            app.settings = settings;
+            app.stats = stats;
+            app.servers = servers;
+            app.cf_key_configured = cf_key_configured;
+            Task::none()
+        }
+        Message::InstancesReloaded(res) => {
+            match res {
+                Ok(list) => {
+                    if app
+                        .selected_instance_id
+                        .as_deref()
+                        .is_none_or(|id| !list.iter().any(|i| i.id == id))
+                    {
+                        app.selected_instance_id = list.first().map(|i| i.id.clone());
+                    }
+                    app.instances = list;
+                }
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::AccountsReloaded(res) => {
+            match res {
+                Ok(list) => app.accounts = list,
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::JavaReloaded(res) => {
+            match res {
+                Ok(list) => app.java_installs = list,
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::PlayHubLoaded(snap) => {
+            app.play_hub = snap;
+            Task::none()
+        }
+        Message::ServersReloaded(list) => {
+            app.servers = list;
+            Task::none()
+        }
+        Message::RefreshPlayHub => load_play_hub_task(&app.instances),
+        Message::SelectInstance(id) => {
+            app.selected_instance_id = Some(id);
+            Task::none()
+        }
+        Message::EditionFilterChanged(f) => {
+            app.edition_filter = f;
+            Task::none()
+        }
+        Message::SortModeChanged(s) => {
+            app.sort_mode = s;
+            Task::none()
+        }
+        Message::SearchChanged(q) => {
+            app.search_query = q;
+            Task::none()
+        }
+        Message::OpenContextMenu(id) => {
+            app.selected_instance_id = Some(id.clone());
+            app.modal = ActiveModal::ContextMenu { instance_id: id };
+            Task::none()
+        }
+        Message::CloseModal => {
+            app.modal = ActiveModal::None;
+            Task::none()
+        }
+        Message::LaunchInstance {
+            id,
+            quick_play_world,
+            quick_play_server,
+        } => {
+            app.modal = ActiveModal::None;
+            if app.running_ids.contains(&id) {
+                return Task::none();
+            }
+            let Some(inst) = app.instances.iter().find(|i| i.id == id).cloned() else {
+                return Task::none();
+            };
+            let core = app.core.clone();
+            let account = app.default_account().cloned();
+            if inst.edition == "bedrock" {
+                let dir = PathBuf::from(inst.instance_dir.unwrap_or_default());
+                let ch = inst.loader.clone();
+                app.set_status(format!("Launching {}...", inst.name), false);
+                return Task::perform(
+                    async move {
+                        let res = tokio::task::spawn_blocking(move || {
+                            bedrock_runtime::launch_bedrock(&ch, &dir)
+                        })
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r);
+                        (id, res)
+                    },
+                    |(id, result)| Message::LaunchResult { id, result },
+                );
+            }
+
+            app.running_ids.insert(id.clone());
+            app.set_status(format!("Preparing & launching {}...", inst.name), false);
+            let quick_play = if let Some(w) = quick_play_world {
+                Some(QuickPlayTarget::Singleplayer(w))
+            } else {
+                quick_play_server.map(QuickPlayTarget::Multiplayer)
+            };
+
+            Task::perform(
+                async move {
+                    let result = launch_java_instance(core, inst, account, quick_play).await;
+                    (id, result)
+                },
+                |(id, result)| Message::LaunchResult { id, result },
+            )
+        }
+        Message::LaunchResult { id, result } => {
+            match result {
+                Ok(msg) => app.set_status(msg, false),
+                Err(e) => {
+                    app.running_ids.remove(&id);
+                    app.set_status(e, true);
+                }
+            }
+            Task::none()
+        }
+        Message::KillInstance(id) => {
+            app.modal = ActiveModal::None;
+            if let Ok(mut map) = app.core.running_games.lock()
+                && let Some(tx) = map.remove(&id)
+            {
+                let _ = tx.send(());
+            }
+            app.running_ids.remove(&id);
+            app.set_status("Stop signal sent to game.", false);
+            Task::none()
+        }
+        Message::OpenInstanceFolder(id) => {
+            app.modal = ActiveModal::None;
+            if let Some(dir) = app
+                .instances
+                .iter()
+                .find(|i| i.id == id)
+                .and_then(|i| i.instance_dir.as_deref())
+            {
+                let _ = instance_ops::open_folder_native(&PathBuf::from(dir));
+            }
+            Task::none()
+        }
+        Message::CopyInstance(id) => {
+            app.modal = ActiveModal::None;
+            let Some(src) = app.instances.iter().find(|i| i.id == id).cloned() else {
+                return Task::none();
+            };
+            let core = app.core.clone();
+            Task::perform(
+                async move {
+                    let src_dir = PathBuf::from(
+                        src.instance_dir
+                            .clone()
+                            .ok_or_else(|| "Instance directory missing.".to_string())?,
+                    );
+                    let new_id = uuid::Uuid::new_v4().to_string();
+                    let new_name = format!("{} (Copy)", src.name);
+                    let new_dir = instance_ops::copy_instance_dir(
+                        &src_dir,
+                        &core.instances_root,
+                        &new_id,
+                        &new_name,
+                    )
+                    .await?;
+                    db::insert_copied_instance(&core.pool, &src, &new_id, &new_name, &new_dir)
+                        .await
+                        .map_err(|e| e.to_string())
+                },
+                Message::CopyResult,
+            )
+        }
+        Message::CopyResult(res) => match res {
+            Ok(inst) => {
+                app.set_status(format!("Copied as '{}'.", inst.name), false);
+                reload_instances_task(app.core.clone())
+            }
+            Err(e) => {
+                app.set_status(e, true);
+                Task::none()
+            }
+        },
+        Message::ExportInstance(id) => {
+            app.modal = ActiveModal::None;
+            let Some(inst) = app.instances.iter().find(|i| i.id == id).cloned() else {
+                return Task::none();
+            };
+            let out_dir = app.core.data_dir.join("exports");
+            Task::perform(
+                async move {
+                    let src_dir = PathBuf::from(
+                        inst.instance_dir
+                            .ok_or_else(|| "Instance directory missing.".to_string())?,
+                    );
+                    let _ = tokio::fs::create_dir_all(&out_dir).await;
+                    let slug = db::safe_instance_slug(&inst.name);
+                    let out_zip = out_dir.join(format!("{slug}.zip"));
+                    let saved = tokio::task::spawn_blocking(move || {
+                        instance_ops::export_instance_zip(&src_dir, &out_zip)
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)?;
+                    let _ = instance_ops::open_folder_native(&out_dir);
+                    Ok(format!("Exported to {}", saved.display()))
+                },
+                Message::ExportResult,
+            )
+        }
+        Message::ExportResult(res) => {
+            match res {
+                Ok(m) => app.set_status(m, false),
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::PromptChangeGroup(id) => {
+            let draft = app
+                .instances
+                .iter()
+                .find(|i| i.id == id)
+                .map(|i| i.group_name.clone())
+                .unwrap_or_default();
+            app.modal = ActiveModal::ChangeGroup {
+                instance_id: id,
+                draft,
+            };
+            Task::none()
+        }
+        Message::ChangeGroupDraft(v) => {
+            if let ActiveModal::ChangeGroup { draft, .. } = &mut app.modal {
+                *draft = v;
+            }
+            Task::none()
+        }
+        Message::PickGroupChip(g) => {
+            if let ActiveModal::ChangeGroup { draft, .. } = &mut app.modal {
+                *draft = g;
+            }
+            Task::none()
+        }
+        Message::ConfirmChangeGroup => {
+            let ActiveModal::ChangeGroup { instance_id, draft } = app.modal.clone() else {
+                return Task::none();
+            };
+            app.modal = ActiveModal::None;
+            let pool = app.core.pool.clone();
+            Task::perform(
+                async move {
+                    db::set_instance_group(&pool, &instance_id, &draft)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok(())
+                },
+                Message::ChangeGroupResult,
+            )
+        }
+        Message::ChangeGroupResult(res) => match res {
+            Ok(()) => reload_instances_task(app.core.clone()),
+            Err(e) => {
+                app.set_status(e, true);
+                Task::none()
+            }
+        },
+        Message::PromptDeleteInstance(id) => {
+            if let Some(inst) = app.instances.iter().find(|i| i.id == id) {
+                app.modal = ActiveModal::ConfirmDelete {
+                    instance_id: inst.id.clone(),
+                    name: inst.name.clone(),
+                };
+            }
+            Task::none()
+        }
+        Message::ConfirmDeleteInstance => {
+            let ActiveModal::ConfirmDelete { instance_id, name } = app.modal.clone() else {
+                return Task::none();
+            };
+            app.modal = ActiveModal::None;
+            let target_dir = app
+                .instances
+                .iter()
+                .find(|i| i.id == instance_id)
+                .and_then(|i| i.instance_dir.clone());
+            let core = app.core.clone();
+            Task::perform(
+                async move {
+                    if let Some(d) = target_dir {
+                        let _ = db::remove_instance_dir_safe(
+                            &core.instances_root,
+                            &PathBuf::from(d),
+                            &instance_id,
+                        )
+                        .await;
+                    }
+                    db::delete_instance(&core.pool, &instance_id)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok(format!("Deleted '{name}'."))
+                },
+                Message::DeleteResult,
+            )
+        }
+        Message::DeleteResult(res) => match res {
+            Ok(m) => {
+                app.set_status(m, false);
+                reload_instances_task(app.core.clone())
+            }
+            Err(e) => {
+                app.set_status(e, true);
+                Task::none()
+            }
+        },
+        Message::CreateSourceChanged(src) => {
+            app.create_source = src;
+            match src {
+                CreateSource::Custom if app.mojang_versions.is_empty() => {
+                    load_mojang_versions_task(app.core.clone(), app.create_snapshots)
+                }
+                CreateSource::Bedrock if app.bedrock_versions.is_empty() => {
+                    update(app, Message::RefreshBedrockCatalog(false))
+                }
+                CreateSource::Modrinth => {
+                    app.pack_mr_hits.clear();
+                    app.pack_has_more = true;
+                    start_pack_search(app, false)
+                }
+                CreateSource::CurseForge => {
+                    app.pack_cf_hits.clear();
+                    app.pack_has_more = true;
+                    start_pack_search(app, false)
+                }
+                _ => Task::none(),
+            }
+        }
+        Message::CreateNameChanged(v) => {
+            app.create_name = v;
+            Task::none()
+        }
+        Message::CreateGroupChanged(v) => {
+            app.create_group = v;
+            Task::none()
+        }
+        Message::CreateMemoryChanged(v) => {
+            app.create_memory = v;
+            Task::none()
+        }
+        Message::CreateLoaderChanged(l) => {
+            app.create_loader = l.clone();
+            app.create_loader_version.clear();
+            app.loader_versions.clear();
+            load_loader_versions_task(l, app.create_version.clone())
+        }
+        Message::CreateVersionChanged(v) => {
+            app.create_version = v.clone();
+            app.create_loader_version.clear();
+            load_loader_versions_task(app.create_loader.clone(), v)
+        }
+        Message::CreateLoaderVersionChanged(v) => {
+            app.create_loader_version = v;
+            Task::none()
+        }
+        Message::CreateSnapshotsToggled(on) => {
+            app.create_snapshots = on;
+            load_mojang_versions_task(app.core.clone(), on)
+        }
+        Message::MojangVersionsLoaded(res) => match res {
+            Ok(list) => {
+                if app.create_version.is_empty()
+                    && let Some(first) = list.iter().find(|v| v.version_type == "release")
+                {
+                    app.create_version = first.id.clone();
+                }
+                app.mojang_versions = list;
+                Task::none()
+            }
+            Err(e) => {
+                app.set_status(e, true);
+                Task::none()
+            }
+        },
+        Message::LoaderVersionsLoaded(res) => match res {
+            Ok(list) => {
+                if let Some(first) = list.iter().find(|v| v.stable).or_else(|| list.first()) {
+                    app.create_loader_version = first.version.clone();
+                }
+                app.loader_versions = list;
+                Task::none()
+            }
+            Err(e) => {
+                app.set_status(e, true);
+                Task::none()
+            }
+        },
+        Message::CreateJavaInstance => {
+            if app.create_version.is_empty() {
+                app.set_status("Select a Minecraft version first.", true);
+                return Task::none();
+            }
+            app.creating = true;
+            let name = if app.create_name.trim().is_empty() {
+                format!("Minecraft {}", app.create_version)
+            } else {
+                app.create_name.trim().to_string()
+            };
+            let version = app.create_version.clone();
+            let loader = app.create_loader.clone();
+            let loader_version = (!app.create_loader_version.is_empty())
+                .then_some(app.create_loader_version.clone());
+            let memory_mb = app.create_memory.parse::<i64>().unwrap_or(2048).clamp(512, 32768);
+            let group_name = app.create_group.clone();
+            let icon_key = app.create_icon_key.clone();
+            let core = app.core.clone();
+            Task::perform(
+                async move {
+                    db::create_instance_with_dir(
+                        &core.pool,
+                        &core.instances_root,
+                        NewInstanceParams {
+                            name: &name,
+                            edition: "java",
+                            game_version: &version,
+                            loader: &loader,
+                            loader_version: loader_version.as_deref(),
+                            memory_mb,
+                            group_name: &group_name,
+                            icon_key: Some(&icon_key),
+                        },
+                    )
+                    .await
+                },
+                Message::CreateInstanceFinished,
+            )
+        }
+        Message::CreateInstanceFinished(res) => {
+            app.creating = false;
+            match res {
+                Ok(inst) => {
+                    app.selected_instance_id = Some(inst.id.clone());
+                    app.active_nav = NavTab::Instances;
+                    app.create_name.clear();
+                    app.set_status(format!("Created instance '{}'.", inst.name), false);
+                    reload_instances_task(app.core.clone())
+                }
+                Err(e) => {
+                    app.set_status(e, true);
+                    Task::none()
+                }
+            }
+        }
+        Message::RefreshBedrockCatalog(force) => {
+            app.bedrock_loading = true;
+            let data_dir = app.core.data_dir.clone();
+            Task::perform(
+                async move { bedrock_runtime::list_bedrock_versions(&data_dir, force).await },
+                Message::BedrockCatalogLoaded,
+            )
+        }
+        Message::BedrockCatalogLoaded(list) => {
+            app.bedrock_loading = false;
+            app.bedrock_versions = list;
+            Task::none()
+        }
+        Message::BedrockChannelChanged(v) => {
+            app.bedrock_channel = v;
+            Task::none()
+        }
+        Message::BedrockStatusChanged(v) => {
+            app.bedrock_status = v;
+            Task::none()
+        }
+        Message::BedrockSearchChanged(v) => {
+            app.bedrock_search = v;
+            Task::none()
+        }
+        Message::CreateBedrockInstance(idx) => {
+            let Some(entry) = app.bedrock_versions.get(idx).cloned() else {
+                return Task::none();
+            };
+            app.creating = true;
+            app.set_status(
+                format!("Preparing Bedrock {}...", entry.version),
+                false,
+            );
+            let core = app.core.clone();
+            Task::perform(
+                async move {
+                    let install_location = if entry.is_installed {
+                        entry.install_location.clone()
+                    } else {
+                        bedrock_runtime::install_bedrock_package(
+                            &core.data_dir,
+                            &entry,
+                            |_, _, _, _| {},
+                        )
+                        .await?
+                    };
+                    let name = format!("Minecraft Bedrock {}", entry.version);
+                    let loader = if entry.channel.eq_ignore_ascii_case("preview") {
+                        "preview"
+                    } else {
+                        "release"
+                    };
+                    let inst = db::create_instance_with_dir(
+                        &core.pool,
+                        &core.instances_root,
+                        NewInstanceParams {
+                            name: &name,
+                            edition: "bedrock",
+                            game_version: &entry.version,
+                            loader,
+                            loader_version: None,
+                            memory_mb: 2048,
+                            group_name: "",
+                            icon_key: Some("bedrock"),
+                        },
+                    )
+                    .await?;
+                    if let Some(dir) = inst.instance_dir.as_deref() {
+                        let meta = BedrockInstanceMeta {
+                            package_family_name: entry.package_family_name,
+                            channel: entry.channel,
+                            version: entry.version,
+                            is_uwp: entry.is_uwp,
+                            is_gdk: entry.is_gdk,
+                            install_location,
+                        };
+                        let _ = bedrock_runtime::save_bedrock_instance_meta(
+                            &PathBuf::from(dir),
+                            &meta,
+                        );
+                    }
+                    Ok(inst)
+                },
+                Message::BedrockCreateFinished,
+            )
+        }
+        Message::BedrockCreateFinished(res) => {
+            app.creating = false;
+            match res {
+                Ok(inst) => {
+                    app.selected_instance_id = Some(inst.id.clone());
+                    app.active_nav = NavTab::Instances;
+                    app.set_status(format!("Created '{}'.", inst.name), false);
+                    reload_instances_task(app.core.clone())
+                }
+                Err(e) => {
+                    app.set_status(e, true);
+                    Task::none()
+                }
+            }
+        }
+        Message::PackQueryChanged(q) => {
+            app.pack_query = q;
+            Task::none()
+        }
+        Message::PackSortMrChanged(s) => {
+            app.pack_mr_sort = s;
+            app.pack_has_more = true;
+            start_pack_search(app, false)
+        }
+        Message::PackSortCfChanged(s) => {
+            app.pack_cf_sort = s;
+            app.pack_has_more = true;
+            start_pack_search(app, false)
+        }
+        Message::PackSearchSubmit => {
+            app.pack_has_more = true;
+            start_pack_search(app, false)
+        }
+        Message::PackScrolled(vp) => {
+            if vp.relative_offset().y >= 0.88 && !app.pack_loading && app.pack_has_more {
+                start_pack_search(app, true)
+            } else {
+                Task::none()
+            }
+        }
+        Message::PackMrLoaded { append, result } => {
+            app.pack_loading = false;
+            match result {
+                Ok(hits) => {
+                    app.pack_has_more = hits.len() as u32 >= PAGE_LIMIT;
+                    if append {
+                        app.pack_mr_hits.extend(hits);
+                    } else {
+                        app.pack_mr_hits = hits;
+                    }
+                }
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::PackCfLoaded { append, result } => {
+            app.pack_loading = false;
+            match result {
+                Ok(hits) => {
+                    app.pack_has_more = hits.len() as u32 >= PAGE_LIMIT;
+                    if append {
+                        app.pack_cf_hits.extend(hits);
+                    } else {
+                        app.pack_cf_hits = hits;
+                    }
+                }
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::InstallMrModpack { project_id, title } => {
+            app.creating = true;
+            app.set_status(format!("Installing Modrinth modpack '{title}'..."), false);
+            let core = app.core.clone();
+            Task::perform(
+                async move {
+                    let versions = modrinth::list_project_versions(&project_id, None, None)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let ver = versions
+                        .first()
+                        .ok_or_else(|| "No versions found for this modpack.".to_string())?;
+                    let file = modrinth::pick_primary_file(ver)
+                        .ok_or_else(|| "Modpack version has no primary file.".to_string())?;
+                    let tmp_path = core.data_dir.join("cache").join(&file.filename);
+                    if let Some(parent) = tmp_path.parent() {
+                        let _ = tokio::fs::create_dir_all(parent).await;
+                    }
+                    let client = meta::http_client().map_err(|e| e.to_string())?;
+                    mc_runtime::download_file_verified(
+                        &client,
+                        &file.url,
+                        &tmp_path,
+                        file.hashes.sha1.as_deref(),
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?;
+                    let summary = modpacks::inspect_mrpack(&tmp_path).map_err(|e| e.to_string())?;
+                    let inst = db::create_instance_with_dir(
+                        &core.pool,
+                        &core.instances_root,
+                        NewInstanceParams {
+                            name: &title,
+                            edition: "java",
+                            game_version: &summary.game_version,
+                            loader: &summary.loader,
+                            loader_version: summary.loader_version.as_deref(),
+                            memory_mb: 4096,
+                            group_name: "",
+                            icon_key: Some("modrinth"),
+                        },
+                    )
+                    .await?;
+                    let dir = PathBuf::from(inst.instance_dir.clone().unwrap_or_default());
+                    modpacks::install_mrpack_into_instance(&tmp_path, &dir, |_| {})
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok(inst)
+                },
+                Message::CreateInstanceFinished,
+            )
+        }
+        Message::InstallCfModpack { mod_id, title } => {
+            app.creating = true;
+            app.set_status(format!("Fetching CurseForge modpack '{title}'..."), false);
+            let core = app.core.clone();
+            Task::perform(
+                async move {
+                    let key = fetch_curseforge_key_opt()
+                        .await
+                        .ok_or_else(|| "Missing CurseForge API key.".to_string())?;
+                    let files = curseforge::list_mod_files(&key, mod_id, None)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let file = files
+                        .first()
+                        .ok_or_else(|| "No files available for this modpack.".to_string())?;
+                    let mc_ver = file
+                        .game_versions
+                        .iter()
+                        .find(|g| g.chars().next().is_some_and(|c| c.is_ascii_digit()))
+                        .cloned()
+                        .unwrap_or_else(|| "1.20.1".to_string());
+                    let inst = db::create_instance_with_dir(
+                        &core.pool,
+                        &core.instances_root,
+                        NewInstanceParams {
+                            name: &title,
+                            edition: "java",
+                            game_version: &mc_ver,
+                            loader: "forge",
+                            loader_version: None,
+                            memory_mb: 4096,
+                            group_name: "",
+                            icon_key: Some("flame"),
+                        },
+                    )
+                    .await?;
+                    let dir = PathBuf::from(inst.instance_dir.clone().unwrap_or_default());
+                    let saved = curseforge::install_mod_file_into_instance(
+                        &key, mod_id, file.id, &dir, "mods",
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?;
+                    let _ = saved;
+                    Ok(inst)
+                },
+                Message::CreateInstanceFinished,
+            )
+        }
+        Message::ImportPathChanged(p) => {
+            app.import_path = p;
+            Task::none()
+        }
+        Message::BrowseImportFile => Task::perform(
+            async {
+                tokio::task::spawn_blocking(|| instance_ops::pick_local_file_native("mrpack"))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+            },
+            Message::ImportFilePicked,
+        ),
+        Message::ImportFilePicked(res) => {
+            match res {
+                Ok(Some(p)) => app.import_path = p,
+                Ok(None) => {}
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::RunImportModpack => {
+            let path = PathBuf::from(app.import_path.trim());
+            if !path.is_file() {
+                app.set_status("File does not exist.", true);
+                return Task::none();
+            }
+            app.creating = true;
+            let core = app.core.clone();
+            Task::perform(
+                async move {
+                    let is_mrpack = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("mrpack"));
+                    if is_mrpack {
+                        let summary = modpacks::inspect_mrpack(&path).map_err(|e| e.to_string())?;
+                        let inst = db::create_instance_with_dir(
+                            &core.pool,
+                            &core.instances_root,
+                            NewInstanceParams {
+                                name: &summary.name,
+                                edition: "java",
+                                game_version: &summary.game_version,
+                                loader: &summary.loader,
+                                loader_version: summary.loader_version.as_deref(),
+                                memory_mb: 4096,
+                                group_name: "",
+                                icon_key: Some("modrinth"),
+                            },
+                        )
+                        .await?;
+                        let dir = PathBuf::from(inst.instance_dir.clone().unwrap_or_default());
+                        modpacks::install_mrpack_into_instance(&path, &dir, |_| {})
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        Ok(inst)
+                    } else {
+                        let name = path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("Imported Instance")
+                            .to_string();
+                        let inst = db::create_instance_with_dir(
+                            &core.pool,
+                            &core.instances_root,
+                            NewInstanceParams {
+                                name: &name,
+                                edition: "java",
+                                game_version: "1.21.4",
+                                loader: "vanilla",
+                                loader_version: None,
+                                memory_mb: 2048,
+                                group_name: "",
+                                icon_key: Some("grass"),
+                            },
+                        )
+                        .await?;
+                        let dir = PathBuf::from(inst.instance_dir.clone().unwrap_or_default());
+                        tokio::task::spawn_blocking(move || {
+                            modpacks::import_generic_zip(&path, &dir).map_err(|e| e.to_string())
+                        })
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r)?;
+                        Ok(inst)
+                    }
+                },
+                Message::CreateInstanceFinished,
+            )
+        }
+        Message::OpenEditInstance(id) => {
+            app.modal = ActiveModal::None;
+            if let Some(inst) = app.instances.iter().find(|i| i.id == id).cloned() {
+                app.editing_instance_id = Some(inst.id);
+                app.edit_name = inst.name;
+                app.edit_group = inst.group_name;
+                app.edit_memory = inst.memory_mb.to_string();
+                app.edit_java_path = inst.java_path.unwrap_or_default();
+                app.edit_notes = inst.notes;
+                app.edit_icon_key = inst.icon_key;
+                app.edit_tab = EditTab::Mods;
+                app.edit_content.clear();
+                app.edit_selected_file = None;
+                return load_edit_content_task(app, EditTab::Mods);
+            }
+            Task::none()
+        }
+        Message::CloseEditInstance => {
+            app.editing_instance_id = None;
+            Task::none()
+        }
+        Message::EditTabChanged(tab) => {
+            app.edit_tab = tab;
+            app.edit_selected_file = None;
+            if tab == EditTab::Logs {
+                update(app, Message::LoadEditLog)
+            } else {
+                load_edit_content_task(app, tab)
+            }
+        }
+        Message::EditNameChanged(v) => {
+            app.edit_name = v;
+            Task::none()
+        }
+        Message::EditGroupChanged(v) => {
+            app.edit_group = v;
+            Task::none()
+        }
+        Message::EditMemoryChanged(v) => {
+            app.edit_memory = v;
+            Task::none()
+        }
+        Message::EditJavaPathChanged(v) => {
+            app.edit_java_path = v;
+            Task::none()
+        }
+        Message::EditNotesChanged(v) => {
+            app.edit_notes = v;
+            Task::none()
+        }
+        Message::SaveEditInstance => {
+            let Some(inst) = app.editing_instance().cloned() else {
+                return Task::none();
+            };
+            let pool = app.core.pool.clone();
+            let name = app.edit_name.trim().to_string();
+            let group = app.edit_group.clone();
+            let memory_mb = app
+                .edit_memory
+                .parse::<i64>()
+                .unwrap_or(inst.memory_mb)
+                .clamp(512, 32768);
+            let java_path = (!app.edit_java_path.trim().is_empty())
+                .then_some(app.edit_java_path.trim().to_string());
+            let notes = app.edit_notes.clone();
+            let icon_key = app.edit_icon_key.clone();
+            Task::perform(
+                async move {
+                    db::update_instance(
+                        &pool,
+                        InstanceUpdateParams {
+                            id: &inst.id,
+                            name: &name,
+                            game_version: &inst.game_version,
+                            loader: &inst.loader,
+                            loader_version: inst.loader_version.as_deref(),
+                            java_path: java_path.as_deref(),
+                            memory_mb,
+                            group_name: &group,
+                            notes: &notes,
+                            icon_key: Some(&icon_key),
+                        },
+                    )
+                    .await?
+                    .ok_or_else(|| "Instance no longer exists.".to_string())
+                },
+                Message::SaveEditFinished,
+            )
+        }
+        Message::SaveEditFinished(res) => match res {
+            Ok(inst) => {
+                app.set_status(format!("Saved '{}'.", inst.name), false);
+                reload_instances_task(app.core.clone())
+            }
+            Err(e) => {
+                app.set_status(e, true);
+                Task::none()
+            }
+        },
+        Message::ContentLoaded { category, items } => {
+            if app.edit_tab.content_category() == Some(category.as_str()) {
+                match items {
+                    Ok(list) => app.edit_content = list,
+                    Err(e) => app.set_status(e, true),
+                }
+            }
+            Task::none()
+        }
+        Message::ToggleContentItem(file_name) => {
+            let Some(cat) = app.edit_tab.content_category().map(ToString::to_string) else {
+                return Task::none();
+            };
+            let Some(dir) = app.editing_instance().and_then(|i| i.instance_dir.clone()) else {
+                return Task::none();
+            };
+            Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        instance_ops::toggle_content_item(&PathBuf::from(dir), &cat, &file_name)
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+                },
+                Message::ContentOpFinished,
+            )
+        }
+        Message::DeleteContentItem(file_name) => {
+            let Some(cat) = app.edit_tab.content_category().map(ToString::to_string) else {
+                return Task::none();
+            };
+            let Some(dir) = app.editing_instance().and_then(|i| i.instance_dir.clone()) else {
+                return Task::none();
+            };
+            Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        instance_ops::delete_content_item(&PathBuf::from(dir), &cat, &file_name)
+                            .map(|()| "Removed item.".to_string())
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+                },
+                Message::ContentOpFinished,
+            )
+        }
+        Message::ContentOpFinished(res) => match res {
+            Ok(msg) => {
+                app.set_status(msg, false);
+                load_edit_content_task(app, app.edit_tab)
+            }
+            Err(e) => {
+                app.set_status(e, true);
+                Task::none()
+            }
+        },
+        Message::AddLocalContentFile => Task::perform(
+            async {
+                tokio::task::spawn_blocking(|| instance_ops::pick_local_file_native("jar"))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+            },
+            Message::LocalContentPicked,
+        ),
+        Message::LocalContentPicked(res) => match res {
+            Ok(Some(path_str)) => {
+                let Some(cat) = app.edit_tab.content_category().map(ToString::to_string) else {
+                    return Task::none();
+                };
+                let Some(dir) = app.editing_instance().and_then(|i| i.instance_dir.clone()) else {
+                    return Task::none();
+                };
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            instance_ops::copy_local_content_file(
+                                &PathBuf::from(dir),
+                                &cat,
+                                &PathBuf::from(path_str),
+                            )
+                        })
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r)
+                    },
+                    Message::ContentOpFinished,
+                )
+            }
+            Ok(None) => Task::none(),
+            Err(e) => {
+                app.set_status(e, true);
+                Task::none()
+            }
+        },
+        Message::OpenEditCategoryFolder => {
+            if let Some(dir) = app.editing_instance().and_then(|i| i.instance_dir.as_deref())
+                && let Some(cat) = app.edit_tab.content_category()
+            {
+                let p = PathBuf::from(dir).join(cat);
+                let _ = std::fs::create_dir_all(&p);
+                let _ = instance_ops::open_folder_native(&p);
+            }
+            Task::none()
+        }
+        Message::LoadEditLog => {
+            let Some(inst) = app.editing_instance().cloned() else {
+                return Task::none();
+            };
+            if let Ok(logs) = app.core.game_logs.lock()
+                && let Some(lines) = logs.get(&inst.id)
+                && !lines.is_empty()
+            {
+                app.edit_log_text = lines.join("\n");
+                return Task::none();
+            }
+            let dir = inst.instance_dir.unwrap_or_default();
+            Task::perform(
+                async move {
+                    let latest = PathBuf::from(dir).join("logs").join("latest.log");
+                    tokio::task::spawn_blocking(move || instance_ops::read_log_tail(&latest))
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r)
+                },
+                Message::EditLogLoaded,
+            )
+        }
+        Message::EditLogLoaded(res) => {
+            app.edit_log_text = match res {
+                Ok(t) if !t.trim().is_empty() => t,
+                Ok(_) => "No log output yet.".to_string(),
+                Err(e) => e,
+            };
+            Task::none()
+        }
+        Message::OpenIconPicker { target_create } => {
+            app.icons.load_custom_dir(&app.core.icons_dir);
+            let selected_key = if target_create {
+                app.create_icon_key.clone()
+            } else {
+                app.edit_icon_key.clone()
+            };
+            app.modal = ActiveModal::PickIcon {
+                target_create,
+                selected_key,
+            };
+            Task::none()
+        }
+        Message::IconFilterChanged(cat) => {
+            app.icon_filter = cat;
+            Task::none()
+        }
+        Message::IconSearchChanged(q) => {
+            app.icon_search = q;
+            Task::none()
+        }
+        Message::SelectPickerIcon(k) => {
+            if let ActiveModal::PickIcon { selected_key, .. } = &mut app.modal {
+                *selected_key = k;
+            }
+            Task::none()
+        }
+        Message::ApplyPickerIcon => {
+            let ActiveModal::PickIcon {
+                target_create,
+                selected_key,
+            } = app.modal.clone()
+            else {
+                return Task::none();
+            };
+            app.modal = ActiveModal::None;
+            if target_create {
+                app.create_icon_key = selected_key;
+                Task::none()
+            } else {
+                app.edit_icon_key = selected_key;
+                update(app, Message::SaveEditInstance)
+            }
+        }
+        Message::AddCustomIcon => Task::perform(
+            async {
+                tokio::task::spawn_blocking(|| instance_ops::pick_local_file_native("icon"))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+            },
+            Message::CustomIconPicked,
+        ),
+        Message::CustomIconPicked(res) => match res {
+            Ok(Some(path_str)) => {
+                let icons_dir = app.core.icons_dir.clone();
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            instance_ops::install_custom_icon(&icons_dir, &PathBuf::from(path_str))
+                                .map(|entry| entry.key)
+                        })
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r)
+                    },
+                    Message::CustomIconInstalled,
+                )
+            }
+            Ok(None) => Task::none(),
+            Err(e) => {
+                app.set_status(e, true);
+                Task::none()
+            }
+        },
+        Message::CustomIconInstalled(res) => {
+            match res {
+                Ok(new_key) => {
+                    app.icons.load_custom_dir(&app.core.icons_dir);
+                    if let ActiveModal::PickIcon { selected_key, .. } = &mut app.modal {
+                        *selected_key = new_key;
+                    }
+                    app.set_status("Custom icon added.", false);
+                }
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::DeleteSelectedCustomIcon => {
+            let ActiveModal::PickIcon { selected_key, .. } = app.modal.clone() else {
+                return Task::none();
+            };
+            let icons_dir = app.core.icons_dir.clone();
+            Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        instance_ops::delete_custom_icon(&icons_dir, &selected_key)
+                            .map(|()| "Custom icon removed.".to_string())
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+                },
+                Message::CustomIconDeleted,
+            )
+        }
+        Message::CustomIconDeleted(res) => {
+            match res {
+                Ok(msg) => {
+                    app.icons.load_custom_dir(&app.core.icons_dir);
+                    if let ActiveModal::PickIcon { selected_key, .. } = &mut app.modal {
+                        *selected_key = "grass".to_string();
+                    }
+                    app.set_status(msg, false);
+                }
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::OpenDownloadMods => {
+            app.modal = ActiveModal::DownloadMods;
+            app.dl_mr_hits.clear();
+            app.dl_cf_hits.clear();
+            app.dl_selected_mr = None;
+            app.dl_selected_cf = None;
+            app.dl_mr_versions.clear();
+            app.dl_cf_files.clear();
+            app.dl_selected_version = None;
+            app.dl_category.clear();
+            app.dl_has_more = true;
+            let cats_task = load_download_categories(app);
+            let search_task = start_download_search(app, false);
+            Task::batch([cats_task, search_task])
+        }
+        Message::DownloadProviderChanged(p) => {
+            app.dl_provider = p;
+            app.dl_category.clear();
+            app.dl_selected_mr = None;
+            app.dl_selected_cf = None;
+            app.dl_mr_versions.clear();
+            app.dl_cf_files.clear();
+            app.dl_selected_version = None;
+            app.dl_has_more = true;
+            let cats_task = load_download_categories(app);
+            let search_task = start_download_search(app, false);
+            Task::batch([cats_task, search_task])
+        }
+        Message::DownloadQueryChanged(q) => {
+            app.dl_query = q;
+            Task::none()
+        }
+        Message::DownloadMrSortChanged(s) => {
+            app.dl_mr_sort = s;
+            app.dl_has_more = true;
+            start_download_search(app, false)
+        }
+        Message::DownloadCfSortChanged(s) => {
+            app.dl_cf_sort = s;
+            app.dl_has_more = true;
+            start_download_search(app, false)
+        }
+        Message::DownloadCategoryChanged(c) => {
+            app.dl_category = if c == "All Categories" {
+                String::new()
+            } else {
+                c
+            };
+            app.dl_has_more = true;
+            start_download_search(app, false)
+        }
+        Message::DownloadSearchSubmit => {
+            app.dl_has_more = true;
+            start_download_search(app, false)
+        }
+        Message::DownloadScrolled(vp) => {
+            if vp.relative_offset().y >= 0.88 && !app.dl_loading && app.dl_has_more {
+                start_download_search(app, true)
+            } else {
+                Task::none()
+            }
+        }
+        Message::DownloadMrCatsLoaded(cats) => {
+            app.dl_mr_cats = cats;
+            Task::none()
+        }
+        Message::DownloadCfCatsLoaded(cats) => {
+            app.dl_cf_cats = cats;
+            Task::none()
+        }
+        Message::DownloadMrLoaded { append, result } => {
+            app.dl_loading = false;
+            match result {
+                Ok(hits) => {
+                    app.dl_has_more = hits.len() as u32 >= PAGE_LIMIT;
+                    if append {
+                        app.dl_mr_hits.extend(hits);
+                    } else {
+                        app.dl_mr_hits = hits;
+                    }
+                }
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::DownloadCfLoaded { append, result } => {
+            app.dl_loading = false;
+            match result {
+                Ok(hits) => {
+                    app.dl_has_more = hits.len() as u32 >= PAGE_LIMIT;
+                    if append {
+                        app.dl_cf_hits.extend(hits);
+                    } else {
+                        app.dl_cf_hits = hits;
+                    }
+                }
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::SelectMrProject(pid) => {
+            app.dl_selected_mr = Some(pid.clone());
+            app.dl_mr_versions.clear();
+            app.dl_selected_version = None;
+            let Some(inst) = app.editing_instance().cloned() else {
+                return Task::none();
+            };
+            let loader = (app.edit_tab == EditTab::Mods && inst.loader != "vanilla")
+                .then_some(inst.loader);
+            let gv = (!inst.game_version.is_empty()).then_some(inst.game_version);
+            Task::perform(
+                async move {
+                    modrinth::list_project_versions(&pid, loader.as_deref(), gv.as_deref())
+                        .await
+                        .map_err(|e| e.to_string())
+                },
+                Message::MrVersionsLoaded,
+            )
+        }
+        Message::SelectCfProject(mid) => {
+            app.dl_selected_cf = Some(mid);
+            app.dl_cf_files.clear();
+            app.dl_selected_version = None;
+            let gv = app
+                .editing_instance()
+                .map(|i| i.game_version.clone())
+                .filter(|s| !s.is_empty());
+            Task::perform(
+                async move {
+                    let key = fetch_curseforge_key_opt()
+                        .await
+                        .ok_or_else(|| "Missing CurseForge API key.".to_string())?;
+                    curseforge::list_mod_files(&key, mid, gv.as_deref())
+                        .await
+                        .map_err(|e| e.to_string())
+                },
+                Message::CfFilesLoaded,
+            )
+        }
+        Message::MrVersionsLoaded(res) => match res {
+            Ok(list) => {
+                app.dl_selected_version = list
+                    .first()
+                    .map(|v| format!("{} ({})", v.version_number, v.id));
+                app.dl_mr_versions = list;
+                Task::none()
+            }
+            Err(e) => {
+                app.set_status(e, true);
+                Task::none()
+            }
+        },
+        Message::CfFilesLoaded(res) => match res {
+            Ok(list) => {
+                app.dl_selected_version = list
+                    .first()
+                    .map(|f| format!("{} ({})", f.display_name, f.id));
+                app.dl_cf_files = list;
+                Task::none()
+            }
+            Err(e) => {
+                app.set_status(e, true);
+                Task::none()
+            }
+        },
+        Message::DownloadMrVersionPicked(v) => {
+            app.dl_selected_version = Some(v);
+            Task::none()
+        }
+        Message::DownloadCfFilePicked(v) => {
+            app.dl_selected_version = Some(v);
+            Task::none()
+        }
+        Message::InstallSelectedDownload => {
+            let Some(inst) = app.editing_instance().cloned() else {
+                return Task::none();
+            };
+            let Some(dir_str) = inst.instance_dir.clone() else {
+                return Task::none();
+            };
+            let Some(cat) = app.edit_tab.content_category().map(ToString::to_string) else {
+                return Task::none();
+            };
+            let Some(sel) = app.dl_selected_version.clone() else {
+                return Task::none();
+            };
+            let Some(id_str) = parse_paren_id(&sel) else {
+                return Task::none();
+            };
+            app.dl_installing = true;
+            let dir = PathBuf::from(dir_str);
+            match app.dl_provider {
+                ModProvider::Modrinth => {
+                    let loader = (cat == "mods" && inst.loader != "vanilla")
+                        .then_some(inst.loader);
+                    let gv = (!inst.game_version.is_empty()).then_some(inst.game_version);
+                    Task::perform(
+                        async move {
+                            let files = modrinth::install_version_into_instance(
+                                &dir,
+                                &cat,
+                                &id_str,
+                                loader.as_deref(),
+                                gv.as_deref(),
+                                true,
+                            )
+                            .await
+                            .map_err(|e| e.to_string())?;
+                            Ok(format!("Installed {} file(s).", files.len()))
+                        },
+                        Message::DownloadInstallFinished,
+                    )
+                }
+                ModProvider::CurseForge => {
+                    let Some(mod_id) = app.dl_selected_cf else {
+                        app.dl_installing = false;
+                        return Task::none();
+                    };
+                    let Ok(file_id) = id_str.parse::<u64>() else {
+                        app.dl_installing = false;
+                        return Task::none();
+                    };
+                    Task::perform(
+                        async move {
+                            let key = fetch_curseforge_key_opt()
+                                .await
+                                .ok_or_else(|| "Missing CurseForge API key.".to_string())?;
+                            let fname = curseforge::install_mod_file_into_instance(
+                                &key, mod_id, file_id, &dir, &cat,
+                            )
+                            .await
+                            .map_err(|e| e.to_string())?;
+                            Ok(format!("Installed {fname}."))
+                        },
+                        Message::DownloadInstallFinished,
+                    )
+                }
+            }
+        }
+        Message::DownloadInstallFinished(res) => {
+            app.dl_installing = false;
+            match res {
+                Ok(m) => {
+                    app.set_status(m, false);
+                    load_edit_content_task(app, app.edit_tab)
+                }
+                Err(e) => {
+                    app.set_status(e, true);
+                    Task::none()
+                }
+            }
+        }
+        Message::PlayHubShowServers(show) => {
+            app.play_hub_servers = show;
+            Task::none()
+        }
+        Message::PlayHubSearchChanged(q) => {
+            app.play_hub_search = q;
+            Task::none()
+        }
+        Message::ServerNameChanged(v) => {
+            app.srv_name = v;
+            Task::none()
+        }
+        Message::ServerTypeChanged(v) => {
+            app.srv_type = v;
+            Task::none()
+        }
+        Message::ServerVersionChanged(v) => {
+            app.srv_version = v;
+            Task::none()
+        }
+        Message::ServerMemoryChanged(v) => {
+            app.srv_memory = v;
+            Task::none()
+        }
+        Message::ServerPortChanged(v) => {
+            app.srv_port = v;
+            Task::none()
+        }
+        Message::ServerEulaToggled(on) => {
+            app.srv_eula = on;
+            Task::none()
+        }
+        Message::CreateServer => {
+            let name = app.srv_name.trim().to_string();
+            let stype = app.srv_type.clone();
+            let ver = app.srv_version.trim().to_string();
+            let mem = app.srv_memory.parse::<i64>().unwrap_or(2048).clamp(512, 32768);
+            let port = app.srv_port.parse::<u16>().unwrap_or(25565);
+            let eula = app.srv_eula;
+            let root = app.core.servers_root.clone();
+            app.srv_creating = true;
+            Task::perform(
+                async move {
+                    servers::create_server(
+                        &root,
+                        CreateServerParams {
+                            name: &name,
+                            server_type: &stype,
+                            mc_version: &ver,
+                            memory_mb: mem,
+                            port,
+                            eula_accepted: eula,
+                        },
+                    )
+                    .await
+                },
+                Message::CreateServerFinished,
+            )
+        }
+        Message::CreateServerFinished(res) => {
+            app.srv_creating = false;
+            match res {
+                Ok(s) => {
+                    app.srv_name.clear();
+                    app.set_status(format!("Created server '{}'.", s.name), false);
+                    let root = app.core.servers_root.clone();
+                    Task::perform(async move { servers::list_servers(&root) }, Message::ServersReloaded)
+                }
+                Err(e) => {
+                    app.set_status(e, true);
+                    Task::none()
+                }
+            }
+        }
+        Message::OpenServerFolder(dir) => {
+            let _ = instance_ops::open_folder_native(&PathBuf::from(dir));
+            Task::none()
+        }
+        Message::DeleteServer(id) => {
+            let root = app.core.servers_root.clone();
+            Task::perform(
+                async move {
+                    servers::delete_server_safe(&root, &id)
+                        .await
+                        .map(|()| "Server deleted.".to_string())
+                },
+                Message::DeleteServerFinished,
+            )
+        }
+        Message::DeleteServerFinished(res) => match res {
+            Ok(m) => {
+                app.set_status(m, false);
+                let root = app.core.servers_root.clone();
+                Task::perform(async move { servers::list_servers(&root) }, Message::ServersReloaded)
+            }
+            Err(e) => {
+                app.set_status(e, true);
+                Task::none()
+            }
+        },
+        Message::SettingsTabChanged(tab) => {
+            app.editing_instance_id = None;
+            app.active_nav = NavTab::Settings;
+            app.settings_tab = tab;
+            Task::none()
+        }
+        Message::SettingsSearchChanged(q) => {
+            app.settings_search = q;
+            Task::none()
+        }
+        Message::SetUiMode(mode) => {
+            app.ui_mode = mode;
+            app.settings.insert(
+                "ui_mode".to_string(),
+                if mode == UiMode::Light {
+                    "light"
+                } else {
+                    "dark"
+                }
+                .to_string(),
+            );
+            rebuild_palette(app);
+            Task::none()
+        }
+        Message::SetAccentHex(hex) => {
+            app.accent_hex = hex.clone();
+            app.accent_hex_draft = hex.clone();
+            app.settings.insert("accent_color".to_string(), hex);
+            rebuild_palette(app);
+            Task::none()
+        }
+        Message::AccentHexDraftChanged(d) => {
+            app.accent_hex_draft = d;
+            Task::none()
+        }
+        Message::ApplyAccentHexDraft => {
+            let clean = app.accent_hex_draft.trim().to_string();
+            if clean.starts_with('#') && clean.len() == 7 {
+                app.accent_hex = clean.clone();
+                app.settings.insert("accent_color".to_string(), clean);
+                rebuild_palette(app);
+            } else {
+                app.set_status("Use #RRGGBB format (e.g. #10B981).", true);
+            }
+            Task::none()
+        }
+        Message::SetRadius(r) => {
+            app.radius = r;
+            app.settings
+                .insert("ui_radius".to_string(), format!("{r:.0}"));
+            rebuild_palette(app);
+            Task::none()
+        }
+        Message::SettingDraftChanged(k, v) => {
+            app.settings.insert(k, v);
+            Task::none()
+        }
+        Message::SaveAllSettings => {
+            let pool = app.core.pool.clone();
+            let items: Vec<(String, String)> = app
+                .settings
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            Task::perform(
+                async move {
+                    for (k, v) in items {
+                        db::set_setting(&pool, &k, &v)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                    }
+                    Ok(())
+                },
+                Message::SettingsSaved,
+            )
+        }
+        Message::SettingsSaved(res) => {
+            match res {
+                Ok(()) => app.set_status("Settings saved.", false),
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::ResetAppearance => {
+            app.ui_mode = UiMode::Dark;
+            app.accent_hex = "#10B981".to_string();
+            app.accent_hex_draft = "#10B981".to_string();
+            app.radius = 12.0;
+            app.settings.insert("ui_mode".to_string(), "dark".to_string());
+            app.settings
+                .insert("accent_color".to_string(), "#10B981".to_string());
+            app.settings.insert("ui_radius".to_string(), "12".to_string());
+            rebuild_palette(app);
+            app.set_status("Appearance reset to defaults.", false);
+            Task::none()
+        }
+        Message::ScanJava => {
+            let core = app.core.clone();
+            app.set_status("Scanning Java installations...", false);
+            Task::perform(
+                async move {
+                    let found =
+                        java::discover_java_installs_with_root(Some(&core.java_root)).await;
+                    db::persist_java_installs(&core.pool, &found)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok(format!("Found {} Java runtime(s).", found.len()))
+                },
+                Message::JavaActionFinished,
+            )
+        }
+        Message::InstallTemurin(major) => {
+            let core = app.core.clone();
+            app.set_status(format!("Downloading Adoptium Temurin {major}..."), false);
+            Task::perform(
+                async move {
+                    let path = mc_runtime::download_temurin_java(major, &core.java_root)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let found =
+                        java::discover_java_installs_with_root(Some(&core.java_root)).await;
+                    db::persist_java_installs(&core.pool, &found)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok(format!("Installed Temurin {major} at {}", path.display()))
+                },
+                Message::JavaActionFinished,
+            )
+        }
+        Message::JavaActionFinished(res) => match res {
+            Ok(m) => {
+                app.set_status(m, false);
+                reload_java_task(app.core.clone())
+            }
+            Err(e) => {
+                app.set_status(e, true);
+                Task::none()
+            }
+        },
+        Message::OfflineUsernameChanged(u) => {
+            app.offline_username = u;
+            Task::none()
+        }
+        Message::AddOfflineAccount => {
+            let name = app.offline_username.trim().to_string();
+            if !db::is_valid_minecraft_username(&name) {
+                app.set_status("Username must be 3–16 letters, numbers, or _.", true);
+                return Task::none();
+            }
+            let pool = app.core.pool.clone();
+            app.offline_username.clear();
+            Task::perform(
+                async move {
+                    let acc = db::add_offline_account(&pool, &name)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let _ = db::set_default_account(&pool, &acc.id).await;
+                    Ok(format!("Added offline account '{}'.", acc.username))
+                },
+                Message::AccountActionFinished,
+            )
+        }
+        Message::SetDefaultAccount(id) => {
+            let pool = app.core.pool.clone();
+            Task::perform(
+                async move {
+                    db::set_default_account(&pool, &id)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok("Default account updated.".to_string())
+                },
+                Message::AccountActionFinished,
+            )
+        }
+        Message::DeleteAccount(id) => {
+            let pool = app.core.pool.clone();
+            Task::perform(
+                async move {
+                    let _ = secrets::delete_msa_secrets(&id).await;
+                    db::delete_account(&pool, &id)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok("Account removed.".to_string())
+                },
+                Message::AccountActionFinished,
+            )
+        }
+        Message::StartMsaLogin => {
+            let client_id =
+                auth_msa::resolve_client_id(app.settings.get("msa_client_id").map(String::as_str));
+            let Some(cid) = client_id else {
+                app.set_status(
+                    "Set msa_client_id in build env or settings to enable Microsoft OAuth.",
+                    true,
+                );
+                return Task::none();
+            };
+            Task::perform(
+                async move { auth_msa::request_device_code(&cid).await.map_err(|e| e.to_string()) },
+                Message::MsaDeviceCodeReady,
+            )
+        }
+        Message::MsaDeviceCodeReady(res) => match res {
+            Ok(dev) => {
+                let _ = instance_ops::open_https_url_native(&dev.verification_uri);
+                app.msa_device = Some(dev);
+                app.msa_polling = true;
+                app.msa_ticks = 0;
+                Task::none()
+            }
+            Err(e) => {
+                app.set_status(e, true);
+                Task::none()
+            }
+        },
+        Message::MsaPollResult(res) => match res {
+            Ok(Some(acc)) => {
+                app.msa_polling = false;
+                app.msa_device = None;
+                app.set_status(format!("Signed in as '{}'.", acc.username), false);
+                reload_accounts_task(app.core.clone())
+            }
+            Ok(None) => Task::none(),
+            Err(e) => {
+                app.msa_polling = false;
+                app.msa_device = None;
+                app.set_status(e, true);
+                Task::none()
+            }
+        },
+        Message::CancelMsaLogin => {
+            app.msa_polling = false;
+            app.msa_device = None;
+            Task::none()
+        }
+        Message::AccountActionFinished(res) => match res {
+            Ok(m) => {
+                app.set_status(m, false);
+                reload_accounts_task(app.core.clone())
+            }
+            Err(e) => {
+                app.set_status(e, true);
+                Task::none()
+            }
+        },
+        Message::CfKeyDraftChanged(v) => {
+            app.cf_key_draft = v;
+            Task::none()
+        }
+        Message::SaveCfKey => {
+            let trimmed = app.cf_key_draft.trim().to_string();
+            if trimmed.is_empty() {
+                app.set_status("CurseForge API key cannot be empty.", true);
+                return Task::none();
+            }
+            app.cf_key_draft.clear();
+            Task::perform(
+                async move {
+                    secrets::store_named_secret(CURSEFORGE_KEYRING_NAME, &trimmed)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok(true)
+                },
+                Message::CfKeyUpdated,
+            )
+        }
+        Message::ClearCfKey => Task::perform(
+            async move {
+                secrets::delete_named_secret(CURSEFORGE_KEYRING_NAME)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(curseforge::resolve_api_key(None).is_some())
+            },
+            Message::CfKeyUpdated,
+        ),
+        Message::CfKeyUpdated(res) => {
+            match res {
+                Ok(configured) => {
+                    app.cf_key_configured = configured;
+                    app.set_status(
+                        if configured {
+                            "CurseForge API key saved securely."
+                        } else {
+                            "CurseForge API key cleared."
+                        },
+                        false,
+                    );
+                }
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+    }
+}
+
+async fn launch_java_instance(
+    core: Arc<AppCore>,
+    inst: db::InstanceRecord,
+    account: Option<db::AccountRecord>,
+    quick_play: Option<QuickPlayTarget>,
+) -> Result<String, String> {
+    let dir_str = inst
+        .instance_dir
+        .clone()
+        .ok_or_else(|| "Instance directory missing.".to_string())?;
+    let instance_dir = PathBuf::from(dir_str);
+
+    let auth = if let Some(acc) = account {
+        if acc.account_type == "msa"
+            && let Ok(Some(stored)) = secrets::load_msa_secrets(&acc.id).await
+            && let Some(cid) = auth_msa::resolve_client_id(None)
+            && let Ok((new_secs, refreshed)) = auth_msa::refresh_msa_session(&cid, &stored).await
+        {
+            let _ = secrets::store_msa_secrets(&acc.id, &new_secs).await;
+            LaunchAuthContext {
+                uuid: refreshed
+                    .uuid
+                    .unwrap_or_else(|| mc_runtime::offline_player_uuid(&refreshed.username)),
+                username: refreshed.username,
+                access_token: new_secs.mc_access_token,
+                user_type: "msa",
+            }
+        } else {
+            LaunchAuthContext {
+                username: acc.username.clone(),
+                uuid: acc
+                    .uuid
+                    .unwrap_or_else(|| mc_runtime::offline_player_uuid(&acc.username)),
+                access_token: "0".to_string(),
+                user_type: "legacy",
+            }
+        }
+    } else {
+        LaunchAuthContext {
+            username: "Player".to_string(),
+            uuid: mc_runtime::offline_player_uuid("Player"),
+            access_token: "0".to_string(),
+            user_type: "legacy",
+        }
+    };
+
+    let java_installs = java::discover_java_installs_with_root(Some(&core.java_root)).await;
+    let _ = db::persist_java_installs(&core.pool, &java_installs).await;
+
+    let prepared = mc_runtime::prepare_java_launch(
+        &core.meta_root,
+        &instance_dir,
+        &inst.game_version,
+        &inst.loader,
+        inst.loader_version.as_deref(),
+        inst.memory_mb,
+        &java_installs,
+        inst.java_path.as_deref(),
+        &auth,
+        quick_play.as_ref(),
+        |_| {},
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let (kill_tx, kill_rx) = oneshot::channel::<()>();
+    if let Ok(mut map) = core.running_games.lock() {
+        map.insert(inst.id.clone(), kill_tx);
+    }
+    if let Ok(mut logs) = core.game_logs.lock() {
+        logs.insert(inst.id.clone(), Vec::new());
+    }
+
+    let inst_id = inst.id.clone();
+    let inst_name = inst.name.clone();
+    let core_bg = core.clone();
+    let started_at = chrono::Utc::now().timestamp();
+
+    tokio::spawn(async move {
+        let log_id = inst_id.clone();
+        let logs_ref = core_bg.game_logs.clone();
+        let exit_res = launch::spawn_java_managed(
+            &prepared.java_path,
+            &prepared.working_dir,
+            &prepared.jvm_args,
+            &prepared.main_class,
+            &prepared.game_args,
+            kill_rx,
+            move |line| {
+                if let Ok(mut map) = logs_ref.lock()
+                    && let Some(buf) = map.get_mut(&log_id)
+                {
+                    if buf.len() >= 1500 {
+                        buf.remove(0);
+                    }
+                    buf.push(line);
+                }
+            },
+        )
+        .await;
+        if let Ok(mut map) = core_bg.running_games.lock() {
+            map.remove(&inst_id);
+        }
+        let ended_at = chrono::Utc::now().timestamp();
+        let _ = db::record_playtime(&core_bg.pool, &inst_id, started_at, ended_at).await;
+        let msg = match exit_res {
+            Ok(Some(code)) => format!("'{inst_name}' exited with code {code}."),
+            Ok(None) => format!("'{inst_name}' stopped."),
+            Err(e) => format!("'{inst_name}' failed: {e}"),
+        };
+        if let Ok(mut q) = core_bg.game_exits.lock() {
+            q.push((inst_id, msg));
+        }
+    });
+
+    Ok(format!("Launched '{}'.", inst.name))
+}

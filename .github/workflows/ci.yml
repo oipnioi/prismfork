@@ -74,7 +74,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test --workspace --exclude prismfork-desktop --message-format=short 2>&1 | tee test.out || {
+          cargo test --workspace --exclude prismfork-desktop --exclude prismfork-native --message-format=short 2>&1 | tee test.out || {
             grep -E '(error(\[|:)|FAILED|panicked at)' test.out | head -n 15 | while IFS= read -r line; do
               echo "::error::${line}"
             done
@@ -85,7 +85,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo clippy --workspace --all-targets --message-format=short -- -D warnings 2>&1 | tee clippy.out || {
+          cargo clippy --workspace --exclude prismfork-native --all-targets --message-format=short -- -D warnings 2>&1 | tee clippy.out || {
             grep -E 'error|warning' clippy.out | head -n 15 | while IFS= read -r line; do
               echo "::error::${line}"
             done
@@ -104,4 +104,83 @@ jobs:
         with:
           name: ${{ matrix.artifact_name }}
           path: ${{ matrix.bundle_path }}
+          if-no-files-found: error
+
+  build-native:
+    name: Native iced (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Windows-MSVC
+            os: windows-latest
+            artifact_name: PrismFork-Native-Windows-x64
+            cargo_args: ""
+            bin_path: target/release/PrismFork-Native.exe
+          - label: Linux x86_64
+            os: ubuntu-22.04
+            artifact_name: PrismFork-Native-Linux-x86_64
+            cargo_args: ""
+            bin_path: target/release/PrismFork-Native
+          - label: macOS ARM64 (12+)
+            os: macos-latest
+            artifact_name: PrismFork-Native-macOS-arm64
+            cargo_args: --target aarch64-apple-darwin
+            bin_path: target/aarch64-apple-darwin/release/PrismFork-Native
+          - label: macOS x86_64 (12+)
+            os: macos-latest
+            artifact_name: PrismFork-Native-macOS-x86_64
+            cargo_args: --target x86_64-apple-darwin
+            bin_path: target/x86_64-apple-darwin/release/PrismFork-Native
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux GUI dependencies (no WebKit)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config \
+            libxkbcommon-dev \
+            libfontconfig1-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxi-dev \
+            libgl1-mesa-dev \
+            libgtk-3-dev \
+            libdbus-1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: ${{ runner.os == 'macOS' && 'x86_64-apple-darwin,aarch64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+
+      - name: Clippy prismfork-native
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo clippy -p prismfork-native --all-targets --message-format=short -- -D warnings 2>&1 | tee clippy.out || {
+            grep -E 'error|warning' clippy.out | head -n 20 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit 1
+          }
+
+      - name: Build prismfork-native (release)
+        env:
+          PRISMFORK_CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+        run: cargo build --release -p prismfork-native ${{ matrix.cargo_args }}
+
+      - name: Upload native binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.bin_path }}
           if-no-files-found: error
