@@ -11,9 +11,9 @@ mod ui_icons;
 mod views;
 
 use app_state::{
-    cf_class_id_for_tab, modrinth_project_type_for_tab, ActiveModal, App, AppCore, CreateSource,
-    CurseForgeSortOption, EditTab, EditionFilter, IconCategory, Message, ModProvider,
-    ModrinthSortOption, NavTab, RunningServerHandle, SettingsTab, SortMode,
+    cf_class_id_for_tab, modrinth_project_type_for_tab, ActiveModal, App, AppCore, BedrockEditTab,
+    BedrockPackTab, CreateSource, CurseForgeSortOption, EditTab, EditionFilter, IconCategory,
+    Message, ModProvider, ModrinthSortOption, NavTab, RunningServerHandle, SettingsTab, SortMode,
 };
 use iced::widget::{image, text_editor};
 use iced::window;
@@ -244,6 +244,17 @@ fn init_app(core: Arc<AppCore>) -> (App, Task<Message>) {
         remote_icons_inflight: HashSet::new(),
         srv_tab_props: false,
         srv_join_instance_id: None,
+        icon_picker_instance_id: None,
+        bedrock_edit_tab: BedrockEditTab::BedrockSettings,
+        bedrock_pack_tab: BedrockPackTab::Worlds,
+        bedrock_family: bedrock_runtime::BEDROCK_RELEASE_FAMILY.to_string(),
+        bedrock_is_uwp: true,
+        bedrock_is_gdk: false,
+        bedrock_install_path: String::new(),
+        bedrock_editor_mode: false,
+        bedrock_enable_console: false,
+        bedrock_pack_items: Vec::new(),
+        bedrock_log_search: String::new(),
     };
 
     let init_task = Task::perform(
@@ -317,6 +328,51 @@ fn view(app: &App) -> Element<'_, Message> {
 
 fn rebuild_palette(app: &mut App) {
     app.palette = Palette::build(app.ui_mode, &app.accent_hex, app.radius);
+}
+
+fn com_mojang_dir(family: &str, instance_dir: &str) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(local) = dirs::data_local_dir() {
+            let trimmed = family.trim();
+            let fam = if trimmed.is_empty() {
+                bedrock_runtime::BEDROCK_RELEASE_FAMILY
+            } else {
+                trimmed
+            };
+            return local
+                .join("Packages")
+                .join(fam)
+                .join("LocalState")
+                .join("games")
+                .join("com.mojang");
+        }
+    }
+    let _ = family;
+    PathBuf::from(instance_dir).join("com.mojang")
+}
+
+fn load_bedrock_packs_task(family: String, instance_dir: String, tab: BedrockPackTab) -> Task<Message> {
+    let dir = com_mojang_dir(&family, &instance_dir).join(tab.subfolder());
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let mut out = Vec::new();
+                if let Ok(entries) = std::fs::read_dir(dir) {
+                    for e in entries.flatten() {
+                        if let Some(name) = e.file_name().to_str() {
+                            out.push(name.to_string());
+                        }
+                    }
+                }
+                out.sort();
+                out
+            })
+            .await
+            .unwrap_or_default()
+        },
+        Message::BedrockPacksLoaded,
+    )
 }
 
 fn reload_instances_task(core: Arc<AppCore>) -> Task<Message> {
@@ -1716,6 +1772,31 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 app.edit_mod_updates.clear();
                 app.edit_selected_file = None;
                 let dir = inst.instance_dir.clone().unwrap_or_default();
+                if inst.edition == "bedrock" {
+                    app.bedrock_edit_tab = BedrockEditTab::BedrockSettings;
+                    app.bedrock_pack_tab = BedrockPackTab::Worlds;
+                    if let Some(meta) = bedrock_runtime::load_bedrock_instance_meta(&PathBuf::from(&dir)) {
+                        app.bedrock_family = meta.package_family_name;
+                        app.bedrock_is_uwp = meta.is_uwp;
+                        app.bedrock_is_gdk = meta.is_gdk;
+                        app.bedrock_install_path = meta.install_location;
+                    } else {
+                        app.bedrock_family = if inst.loader.eq_ignore_ascii_case("preview") {
+                            bedrock_runtime::BEDROCK_PREVIEW_FAMILY
+                        } else {
+                            bedrock_runtime::BEDROCK_RELEASE_FAMILY
+                        }
+                        .to_string();
+                        app.bedrock_is_uwp = true;
+                        app.bedrock_is_gdk = false;
+                        app.bedrock_install_path.clear();
+                    }
+                    return load_bedrock_packs_task(
+                        app.bedrock_family.clone(),
+                        dir,
+                        app.bedrock_pack_tab,
+                    );
+                }
                 let rollback_task = Task::perform(
                     async move {
                         let d = PathBuf::from(dir);
@@ -1838,6 +1919,19 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 .then_some(app.edit_java_path.trim().to_string());
             let notes = app.edit_notes_content.text();
             let icon_key = app.edit_icon_key.clone();
+            if inst.edition == "bedrock"
+                && let Some(dir) = inst.instance_dir.as_deref()
+            {
+                let meta = BedrockInstanceMeta {
+                    package_family_name: app.bedrock_family.trim().to_string(),
+                    channel: bedrock_runtime::channel_for_family(&app.bedrock_family).to_string(),
+                    version: inst.game_version.clone(),
+                    is_uwp: app.bedrock_is_uwp,
+                    is_gdk: app.bedrock_is_gdk,
+                    install_location: app.bedrock_install_path.clone(),
+                };
+                let _ = bedrock_runtime::save_bedrock_instance_meta(&PathBuf::from(dir), &meta);
+            }
             Task::perform(
                 async move {
                     db::update_instance(
@@ -2013,6 +2107,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             Task::none()
         }
         Message::OpenIconPicker { target_create } => {
+            app.icon_picker_instance_id = None;
             app.icons.load_custom_dir(&app.core.icons_dir);
             let selected_key = if target_create {
                 app.create_icon_key.clone()
@@ -2048,6 +2143,34 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 return Task::none();
             };
             app.modal = ActiveModal::None;
+            if let Some(target_id) = app.icon_picker_instance_id.take() {
+                if let Some(inst) = app.instances.iter().find(|i| i.id == target_id).cloned() {
+                    let pool = app.core.pool.clone();
+                    return Task::perform(
+                        async move {
+                            db::update_instance(
+                                &pool,
+                                InstanceUpdateParams {
+                                    id: &inst.id,
+                                    name: &inst.name,
+                                    game_version: &inst.game_version,
+                                    loader: &inst.loader,
+                                    loader_version: inst.loader_version.as_deref(),
+                                    java_path: inst.java_path.as_deref(),
+                                    memory_mb: inst.memory_mb,
+                                    group_name: &inst.group_name,
+                                    notes: &inst.notes,
+                                    icon_key: Some(&selected_key),
+                                },
+                            )
+                            .await?
+                            .ok_or_else(|| "Instance not found.".to_string())
+                        },
+                        Message::SaveEditFinished,
+                    );
+                }
+                return Task::none();
+            }
             if target_create {
                 app.create_icon_key = selected_key;
                 Task::none()
@@ -3621,6 +3744,223 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             let addr = format!("{}:{port}", servers::local_lan_ip());
             app.set_status(format!("Copied LAN address: {addr}"), false);
             iced::clipboard::write(addr)
+        }
+        Message::PromptRenameInstance(id) => {
+            let draft = app
+                .instances
+                .iter()
+                .find(|i| i.id == id)
+                .map(|i| i.name.clone())
+                .unwrap_or_default();
+            app.modal = ActiveModal::RenameInstance {
+                instance_id: id,
+                draft,
+            };
+            Task::none()
+        }
+        Message::RenameDraftChanged(v) => {
+            if let ActiveModal::RenameInstance { draft, .. } = &mut app.modal {
+                *draft = v;
+            }
+            Task::none()
+        }
+        Message::ConfirmRenameInstance => {
+            let ActiveModal::RenameInstance { instance_id, draft } = app.modal.clone() else {
+                return Task::none();
+            };
+            let new_name = draft.trim().to_string();
+            if new_name.is_empty() {
+                app.set_status("Name cannot be empty.", true);
+                return Task::none();
+            }
+            app.modal = ActiveModal::None;
+            let Some(inst) = app.instances.iter().find(|i| i.id == instance_id).cloned() else {
+                return Task::none();
+            };
+            let pool = app.core.pool.clone();
+            Task::perform(
+                async move {
+                    db::update_instance(
+                        &pool,
+                        InstanceUpdateParams {
+                            id: &inst.id,
+                            name: &new_name,
+                            game_version: &inst.game_version,
+                            loader: &inst.loader,
+                            loader_version: inst.loader_version.as_deref(),
+                            java_path: inst.java_path.as_deref(),
+                            memory_mb: inst.memory_mb,
+                            group_name: &inst.group_name,
+                            notes: &inst.notes,
+                            icon_key: Some(&inst.icon_key),
+                        },
+                    )
+                    .await?
+                    .ok_or_else(|| "Instance not found.".to_string())
+                },
+                Message::SaveEditFinished,
+            )
+        }
+        Message::OpenIconPickerForInstance(id) => {
+            app.icons.load_custom_dir(&app.core.icons_dir);
+            let selected_key = app
+                .instances
+                .iter()
+                .find(|i| i.id == id)
+                .map(|i| i.icon_key.clone())
+                .unwrap_or_else(|| "grass".to_string());
+            app.icon_picker_instance_id = Some(id);
+            app.modal = ActiveModal::PickIcon {
+                target_create: false,
+                selected_key,
+            };
+            Task::none()
+        }
+        Message::BedrockEditTabChanged(tab) => {
+            app.bedrock_edit_tab = tab;
+            let dir = app
+                .editing_instance()
+                .and_then(|i| i.instance_dir.clone())
+                .unwrap_or_default();
+            match tab {
+                BedrockEditTab::WorldsAndPacks => {
+                    load_bedrock_packs_task(app.bedrock_family.clone(), dir, app.bedrock_pack_tab)
+                }
+                BedrockEditTab::OtherLogs => Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            let logs_dir = PathBuf::from(dir).join("logs");
+                            let mut out = Vec::new();
+                            if let Ok(entries) = std::fs::read_dir(logs_dir) {
+                                for e in entries.flatten() {
+                                    if e.path().is_file()
+                                        && let Some(name) = e.file_name().to_str()
+                                    {
+                                        out.push(name.to_string());
+                                    }
+                                }
+                            }
+                            out.sort();
+                            out
+                        })
+                        .await
+                        .unwrap_or_default()
+                    },
+                    Message::OtherLogsLoaded,
+                ),
+                BedrockEditTab::MinecraftLog => update(app, Message::LoadEditLog),
+                _ => Task::none(),
+            }
+        }
+        Message::BedrockPackTabChanged(pt) => {
+            app.bedrock_pack_tab = pt;
+            let dir = app
+                .editing_instance()
+                .and_then(|i| i.instance_dir.clone())
+                .unwrap_or_default();
+            load_bedrock_packs_task(app.bedrock_family.clone(), dir, pt)
+        }
+        Message::BedrockFamilyChanged(v) => {
+            app.bedrock_family = v;
+            Task::none()
+        }
+        Message::BedrockUwpToggled(on) => {
+            app.bedrock_is_uwp = on;
+            if on {
+                app.bedrock_is_gdk = false;
+            }
+            Task::none()
+        }
+        Message::BedrockGdkToggled(on) => {
+            app.bedrock_is_gdk = on;
+            if on {
+                app.bedrock_is_uwp = false;
+            }
+            Task::none()
+        }
+        Message::BedrockEditorToggled(on) => {
+            app.bedrock_editor_mode = on;
+            Task::none()
+        }
+        Message::BedrockConsoleToggled(on) => {
+            app.bedrock_enable_console = on;
+            Task::none()
+        }
+        Message::ScanInstalledBedrock => {
+            let pkgs = bedrock_runtime::scan_installed_packages(&app.core.data_dir);
+            if let Some(first) = pkgs.first() {
+                app.bedrock_family = first.package_family_name.clone();
+                app.bedrock_is_uwp = first.is_uwp;
+                app.bedrock_is_gdk = first.is_gdk;
+                app.bedrock_install_path = first.install_location.clone();
+                app.set_status(format!("Found Bedrock {} ({}).", first.version, first.channel), false);
+            } else {
+                app.set_status("No installed Bedrock packages detected on this machine.", true);
+            }
+            Task::none()
+        }
+        Message::OpenComMojang => {
+            let dir = app
+                .editing_instance()
+                .and_then(|i| i.instance_dir.as_deref())
+                .unwrap_or("");
+            let p = com_mojang_dir(&app.bedrock_family, dir);
+            let _ = std::fs::create_dir_all(&p);
+            let _ = instance_ops::open_folder_native(&p);
+            Task::none()
+        }
+        Message::ImportBedrockContent => Task::perform(
+            async {
+                tokio::task::spawn_blocking(|| instance_ops::pick_local_file_native("all"))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+            },
+            Message::BedrockContentPicked,
+        ),
+        Message::BedrockContentPicked(res) => {
+            match res {
+                Ok(Some(path_str)) => {
+                    let _ = instance_ops::open_folder_native(&PathBuf::from(&path_str));
+                    app.set_status("Opened Bedrock package with Minecraft handler.", false);
+                }
+                Ok(None) => {}
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::RefreshBedrockPacks => {
+            let dir = app
+                .editing_instance()
+                .and_then(|i| i.instance_dir.clone())
+                .unwrap_or_default();
+            load_bedrock_packs_task(app.bedrock_family.clone(), dir, app.bedrock_pack_tab)
+        }
+        Message::BedrockPacksLoaded(items) => {
+            app.bedrock_pack_items = items;
+            Task::none()
+        }
+        Message::OpenBedrockPackFolder => {
+            let dir = app
+                .editing_instance()
+                .and_then(|i| i.instance_dir.as_deref())
+                .unwrap_or("");
+            let p = com_mojang_dir(&app.bedrock_family, dir).join(app.bedrock_pack_tab.subfolder());
+            let _ = std::fs::create_dir_all(&p);
+            let _ = instance_ops::open_folder_native(&p);
+            Task::none()
+        }
+        Message::ClearEditLog => {
+            app.edit_log_text.clear();
+            Task::none()
+        }
+        Message::CopyEditLog => {
+            app.set_status("Copied log to clipboard.", false);
+            iced::clipboard::write(app.edit_log_text.clone())
+        }
+        Message::EditLogSearchChanged(v) => {
+            app.bedrock_log_search = v;
+            Task::none()
         }
     }
 }

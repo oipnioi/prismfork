@@ -343,6 +343,36 @@ pub enum ActiveModal {
     FoldersMenu,
     CoopInfo,
     NewServer,
+    RenameInstance {
+        instance_id: String,
+        draft: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BedrockEditTab {
+    MinecraftLog,
+    BedrockSettings,
+    WorldsAndPacks,
+    Notes,
+    OtherLogs,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BedrockPackTab {
+    Worlds,
+    ResourcePacks,
+    BehaviorPacks,
+}
+
+impl BedrockPackTab {
+    pub fn subfolder(self) -> &'static str {
+        match self {
+            BedrockPackTab::Worlds => "minecraftWorlds",
+            BedrockPackTab::ResourcePacks => "resource_packs",
+            BedrockPackTab::BehaviorPacks => "behavior_packs",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -674,6 +704,31 @@ pub enum Message {
     ServerJoinInstancePicked(String),
     JoinLocalServer,
     CopyLanAddress,
+
+    // Context menu parity (Rename & Change Icon directly)
+    PromptRenameInstance(String),
+    RenameDraftChanged(String),
+    ConfirmRenameInstance,
+    OpenIconPickerForInstance(String),
+
+    // Dedicated Bedrock Edit Window tabs
+    BedrockEditTabChanged(BedrockEditTab),
+    BedrockPackTabChanged(BedrockPackTab),
+    BedrockFamilyChanged(String),
+    BedrockUwpToggled(bool),
+    BedrockGdkToggled(bool),
+    BedrockEditorToggled(bool),
+    BedrockConsoleToggled(bool),
+    ScanInstalledBedrock,
+    OpenComMojang,
+    ImportBedrockContent,
+    BedrockContentPicked(Result<Option<String>, String>),
+    RefreshBedrockPacks,
+    BedrockPacksLoaded(Vec<String>),
+    OpenBedrockPackFolder,
+    ClearEditLog,
+    CopyEditLog,
+    EditLogSearchChanged(String),
 }
 
 pub struct App {
@@ -838,6 +893,19 @@ pub struct App {
     pub remote_icons_inflight: HashSet<String>,
     pub srv_tab_props: bool,
     pub srv_join_instance_id: Option<String>,
+
+    // Context menu direct icon pick + Bedrock Edit state
+    pub icon_picker_instance_id: Option<String>,
+    pub bedrock_edit_tab: BedrockEditTab,
+    pub bedrock_pack_tab: BedrockPackTab,
+    pub bedrock_family: String,
+    pub bedrock_is_uwp: bool,
+    pub bedrock_is_gdk: bool,
+    pub bedrock_install_path: String,
+    pub bedrock_editor_mode: bool,
+    pub bedrock_enable_console: bool,
+    pub bedrock_pack_items: Vec<String>,
+    pub bedrock_log_search: String,
 }
 
 impl App {

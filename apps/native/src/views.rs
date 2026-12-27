@@ -1591,6 +1591,9 @@ fn view_edit_instance(app: &App, p: Palette) -> Element<'_, Message> {
     let Some(inst) = app.editing_instance() else {
         return Space::new(0, 0).into();
     };
+    if inst.edition == "bedrock" {
+        return n2_views::view_bedrock_edit_instance(app, p, inst);
+    }
     let is_running = app.running_ids.contains(&inst.id);
 
     let header = container(
@@ -2741,6 +2744,7 @@ fn view_modal_overlay(app: &App, p: Palette) -> Element<'_, Message> {
         ActiveModal::FoldersMenu => view_folders_menu_modal(app, p),
         ActiveModal::CoopInfo => view_coop_modal(app, p),
         ActiveModal::NewServer => n2_views::view_new_server_modal(app, p),
+        ActiveModal::RenameInstance { draft, .. } => n2_views::view_rename_modal(app, p, draft),
     };
 
     let backdrop = mouse_area(
@@ -2765,79 +2769,146 @@ fn view_modal_overlay(app: &App, p: Palette) -> Element<'_, Message> {
 
 fn view_context_menu<'a>(app: &'a App, p: Palette, instance_id: &str) -> Element<'a, Message> {
     let id = instance_id.to_string();
-    let title = app
-        .instances
-        .iter()
-        .find(|i| i.id == instance_id)
+    let inst = app.instances.iter().find(|i| i.id == instance_id);
+    let title = inst
         .map(|i| truncate(&i.name, 26))
         .unwrap_or_else(|| "Instance".to_string());
+    let icon_key = inst.map(|i| i.icon_key.as_str()).unwrap_or("grass");
     let running = app.running_ids.contains(instance_id);
+
+    let sep = || -> Element<'a, Message> {
+        container(Space::new(Length::Fill, 1))
+            .padding([3, 0])
+            .style(move |_| container::Style {
+                background: Some(Background::Color(p.rail_border)),
+                ..Default::default()
+            })
+            .into()
+    };
+
+    let item = |icon_bytes: &'static [u8], label: &'static str, hint: &'static str, msg: Message, color: Color| -> Element<'a, Message> {
+        button(
+            row![
+                ui_icon(icon_bytes, 14.0, color),
+                text(label).size(13).color(color).width(Length::Fill),
+                text(hint).size(11).color(p.text_muted),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        )
+        .on_press(msg)
+        .width(Length::Fill)
+        .padding([7, 10])
+        .style(theme::rail_icon_btn(p, false))
+        .into()
+    };
 
     container(
         column![
-            text(title).size(14).color(p.text),
-            {
-                let btn: Element<'a, Message> = if running {
-                    button(text(app.tr("Kill", "Dừng")).size(13))
-                        .on_press(Message::KillInstance(id.clone()))
-                        .width(Length::Fill)
-                        .padding([8, 12])
-                        .style(theme::danger_btn(p))
-                        .into()
-                } else {
-                    button(text(app.tr("▶ Launch", "▶ Chơi ngay")).size(13).color(Color::WHITE))
-                        .on_press(Message::LaunchInstance {
-                            id: id.clone(),
-                            quick_play_world: None,
-                            quick_play_server: None,
-                        })
-                        .width(Length::Fill)
-                        .padding([8, 12])
-                        .style(theme::primary_btn(p))
-                        .into()
-                };
-                btn
-            },
-            button(text(app.tr("Edit Instance", "Chỉnh sửa")).size(13))
-                .on_press(Message::OpenEditInstance(id.clone()))
-                .width(Length::Fill)
-                .padding([8, 12])
-                .style(theme::ghost_btn(p, false)),
-            button(text(app.tr("Change Group", "Đổi nhóm")).size(13))
-                .on_press(Message::PromptChangeGroup(id.clone()))
-                .width(Length::Fill)
-                .padding([8, 12])
-                .style(theme::ghost_btn(p, false)),
-            button(text(app.tr("Open Folder", "Mở thư mục")).size(13))
-                .on_press(Message::OpenInstanceFolder(id.clone()))
-                .width(Length::Fill)
-                .padding([8, 12])
-                .style(theme::ghost_btn(p, false)),
-            button(text(app.tr("Copy", "Sao chép")).size(13))
-                .on_press(Message::CopyInstance(id.clone()))
-                .width(Length::Fill)
-                .padding([8, 12])
-                .style(theme::ghost_btn(p, false)),
-            button(text(app.tr("Export ZIP", "Xuất ZIP")).size(13))
-                .on_press(Message::ExportInstance(id.clone()))
-                .width(Length::Fill)
-                .padding([8, 12])
-                .style(theme::ghost_btn(p, false)),
-            button(text(app.tr("Create Shortcut", "Tạo lối tắt")).size(13))
-                .on_press(Message::CreateShortcut(id.clone()))
-                .width(Length::Fill)
-                .padding([8, 12])
-                .style(theme::ghost_btn(p, false)),
-            button(text(app.tr("Delete", "Xoá")).size(13))
-                .on_press(Message::PromptDeleteInstance(id))
-                .width(Length::Fill)
-                .padding([8, 12])
-                .style(theme::danger_btn(p)),
+            container(text(title).size(13).color(p.text)).padding([6, 10]),
+            sep(),
+            item(
+                ui_icons::UI_EDIT,
+                app.tr("Rename", "Đổi tên"),
+                "",
+                Message::PromptRenameInstance(id.clone()),
+                p.text_soft,
+            ),
+            button(
+                row![
+                    app.icons.render_icon(icon_key, 15.0),
+                    text(app.tr("Change Icon", "Đổi biểu tượng")).size(13).color(p.text_soft),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .on_press(Message::OpenIconPickerForInstance(id.clone()))
+            .width(Length::Fill)
+            .padding([7, 10])
+            .style(theme::rail_icon_btn(p, false)),
+            sep(),
+            item(
+                ui_icons::NAV_PLAY,
+                app.tr("Launch", "Chơi ngay"),
+                "▸",
+                Message::LaunchInstance {
+                    id: id.clone(),
+                    quick_play_world: None,
+                    quick_play_server: None,
+                },
+                if running { p.text_muted } else { p.text },
+            ),
+            button(
+                row![
+                    text("⊗").size(13).color(if running { p.danger } else { p.text_muted }),
+                    text(app.tr("Kill", "Dừng"))
+                        .size(13)
+                        .color(if running { p.danger } else { p.text_muted })
+                        .width(Length::Fill),
+                    text("Ctrl+K").size(11).color(p.text_muted),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .on_press_maybe(running.then_some(Message::KillInstance(id.clone())))
+            .width(Length::Fill)
+            .padding([7, 10])
+            .style(theme::rail_icon_btn(p, false)),
+            sep(),
+            item(
+                ui_icons::UI_EDIT,
+                app.tr("Edit...", "Chỉnh sửa..."),
+                "Ctrl+I",
+                Message::OpenEditInstance(id.clone()),
+                p.text_soft,
+            ),
+            item(
+                ui_icons::UI_TAG,
+                app.tr("Change Group...", "Đổi nhóm..."),
+                "Ctrl+G",
+                Message::PromptChangeGroup(id.clone()),
+                p.text_soft,
+            ),
+            item(
+                ui_icons::UI_FOLDER,
+                app.tr("Folder", "Thư mục"),
+                "",
+                Message::OpenInstanceFolder(id.clone()),
+                p.text_soft,
+            ),
+            item(
+                ui_icons::UI_EXPORT,
+                app.tr("Export...", "Xuất ZIP..."),
+                "▸",
+                Message::ExportInstance(id.clone()),
+                p.text_soft,
+            ),
+            item(
+                ui_icons::UI_COPY,
+                app.tr("Copy...", "Sao chép..."),
+                "Ctrl+D",
+                Message::CopyInstance(id.clone()),
+                p.text_soft,
+            ),
+            item(
+                ui_icons::UI_DELETE,
+                app.tr("Delete", "Xoá"),
+                "Backspace",
+                Message::PromptDeleteInstance(id.clone()),
+                p.danger,
+            ),
+            item(
+                ui_icons::UI_SHORTCUT,
+                app.tr("Create Shortcut", "Tạo lối tắt"),
+                "",
+                Message::CreateShortcut(id),
+                p.text_soft,
+            ),
         ]
-        .spacing(6),
+        .spacing(2),
     )
-    .padding(14)
-    .width(240)
+    .padding(6)
+    .width(236)
     .style(theme::panel_style(p))
     .into()
 }

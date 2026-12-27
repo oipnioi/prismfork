@@ -870,3 +870,406 @@ pub fn view_settings_about(app: &App, p: Palette) -> Element<'_, Message> {
 
     col.into()
 }
+
+/// Dedicated 5-tab Edit Window for Bedrock Edition instances (matching PrismFork 1.0.2).
+pub fn view_bedrock_edit_instance<'a>(
+    app: &'a App,
+    p: Palette,
+    inst: &'a prismfork_core::db::InstanceRecord,
+) -> Element<'a, Message> {
+    use crate::app_state::{BedrockEditTab, BedrockPackTab};
+    use crate::ui_icons::{self, ui_icon};
+
+    let tabs = [
+        (BedrockEditTab::MinecraftLog, ui_icons::UI_LOG, app.tr("Minecraft Log", "Nhật ký game")),
+        (BedrockEditTab::BedrockSettings, ui_icons::UI_EDIT, app.tr("Bedrock Settings", "Cài đặt Bedrock")),
+        (BedrockEditTab::WorldsAndPacks, ui_icons::UI_FOLDER, app.tr("Worlds & Packs", "Thế giới & Pack")),
+        (BedrockEditTab::Notes, ui_icons::UI_NOTES, app.tr("Notes", "Ghi chú")),
+        (BedrockEditTab::OtherLogs, ui_icons::UI_LOG, app.tr("Other Logs", "Log khác")),
+    ];
+
+    let mut side = column![].spacing(4).width(190);
+    for (t, icon_bytes, label) in tabs {
+        let active = app.bedrock_edit_tab == t;
+        let col = if active { p.accent_text } else { p.text_muted };
+        side = side.push(
+            button(
+                row![ui_icon(icon_bytes, 14.0, col), text(label).size(13)]
+                    .spacing(9)
+                    .align_y(Alignment::Center),
+            )
+            .on_press(Message::BedrockEditTabChanged(t))
+            .width(Length::Fill)
+            .padding([9, 12])
+            .style(theme::nav_btn(p, active)),
+        );
+    }
+
+    let center: Element<'_, Message> = match app.bedrock_edit_tab {
+        BedrockEditTab::MinecraftLog => {
+            let lq = app.bedrock_log_search.trim().to_ascii_lowercase();
+            let filtered = if lq.is_empty() {
+                app.edit_log_text.clone()
+            } else {
+                app.edit_log_text
+                    .lines()
+                    .filter(|l| l.to_ascii_lowercase().contains(&lq))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            column![
+                row![
+                    text(app.tr("Minecraft Log", "Nhật ký Minecraft"))
+                        .size(16)
+                        .color(p.text)
+                        .width(Length::Fill),
+                    button(text(app.tr("Copy", "Sao chép")).size(12))
+                        .on_press(Message::CopyEditLog)
+                        .padding([6, 12])
+                        .style(theme::dock_action_btn(p)),
+                    button(text(app.tr("Clear", "Xoá")).size(12))
+                        .on_press(Message::ClearEditLog)
+                        .padding([6, 12])
+                        .style(theme::dock_action_btn(p)),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+                container(
+                    scrollable(text(filtered).size(12).color(p.text_soft))
+                        .width(Length::Fill)
+                        .height(Length::Fill),
+                )
+                .padding(12)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(theme::card_style(p, false)),
+                text_input(app.tr("Search...", "Tìm trong log..."), &app.bedrock_log_search)
+                    .on_input(Message::EditLogSearchChanged)
+                    .size(12)
+                    .padding([7, 12])
+                    .width(Length::Fill)
+                    .style(theme::input_style(p)),
+            ]
+            .spacing(10)
+            .height(Length::Fill)
+            .into()
+        }
+        BedrockEditTab::BedrockSettings => column![
+            text(app.tr("Bedrock Settings", "Cài đặt Bedrock"))
+                .size(16)
+                .color(p.text),
+            row![
+                text(app.tr("Package Family:", "Package Family:"))
+                    .size(12)
+                    .color(p.text_muted)
+                    .width(120),
+                text_input("Microsoft.MinecraftUWP_8wekyb3d8bbwe", &app.bedrock_family)
+                    .on_input(Message::BedrockFamilyChanged)
+                    .size(12)
+                    .padding([7, 10])
+                    .width(Length::Fill)
+                    .style(theme::input_style(p)),
+                button(text(app.tr("Scan Installed", "Quét đã cài")).size(12))
+                    .on_press(Message::ScanInstalledBedrock)
+                    .padding([7, 12])
+                    .style(theme::dock_action_btn(p)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            row![
+                text(app.tr("Launch Mode:", "Chế độ chạy:"))
+                    .size(12)
+                    .color(p.text_muted)
+                    .width(120),
+                column![
+                    checkbox(
+                        "UWP package (AppsFolder)",
+                        app.bedrock_is_uwp,
+                    )
+                    .on_toggle(Message::BedrockUwpToggled)
+                    .text_size(12),
+                    checkbox("GDK package", app.bedrock_is_gdk)
+                        .on_toggle(Message::BedrockGdkToggled)
+                        .text_size(12),
+                ]
+                .spacing(6),
+            ]
+            .spacing(8),
+            row![
+                text(app.tr("Install Path:", "Đường dẫn cài:"))
+                    .size(12)
+                    .color(p.text_muted)
+                    .width(120),
+                text(if app.bedrock_install_path.is_empty() {
+                    "(auto)"
+                } else {
+                    &app.bedrock_install_path
+                })
+                .size(12)
+                .color(p.text_soft),
+            ]
+            .spacing(8),
+            row![
+                text(app.tr("Options:", "Tuỳ chọn:"))
+                    .size(12)
+                    .color(p.text_muted)
+                    .width(120),
+                checkbox("Enable Editor Mode", app.bedrock_editor_mode)
+                    .on_toggle(Message::BedrockEditorToggled)
+                    .text_size(12),
+                checkbox("Enable Console", app.bedrock_enable_console)
+                    .on_toggle(Message::BedrockConsoleToggled)
+                    .text_size(12),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+            row![
+                text(app.tr("Content & Tools:", "Nội dung & Công cụ:"))
+                    .size(12)
+                    .color(p.text_muted)
+                    .width(120),
+                button(text("Import .mcpack/.mcworld...").size(12))
+                    .on_press(Message::ImportBedrockContent)
+                    .padding([7, 12])
+                    .style(theme::dock_action_btn(p)),
+                button(text("Open com.mojang").size(12))
+                    .on_press(Message::OpenComMojang)
+                    .padding([7, 12])
+                    .style(theme::dock_action_btn(p)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            container(
+                text(app.tr(
+                    "Note: raw DLL process injection is not bundled in PrismFork Native for safety. Use Save Changes above to persist Bedrock settings.",
+                    "Lưu ý: tính năng tiêm DLL trực tiếp được bỏ qua trong bản thuần Rust để đảm bảo an toàn. Nhấn Save Changes ở trên để lưu cấu hình Bedrock."
+                ))
+                .size(12)
+                .color(p.text_muted),
+            )
+            .padding(12)
+            .width(Length::Fill)
+            .style(theme::card_style(p, false)),
+            row![
+                Space::with_width(Length::Fill),
+                button(text(app.tr("Save Changes", "Lưu thay đổi")).size(13).color(Color::WHITE))
+                    .on_press(Message::SaveEditInstance)
+                    .padding([8, 16])
+                    .style(theme::primary_btn(p)),
+            ],
+        ]
+        .spacing(14)
+        .into(),
+        BedrockEditTab::WorldsAndPacks => {
+            let mut items_col = column![].spacing(6);
+            if app.bedrock_pack_items.is_empty() {
+                items_col = items_col.push(
+                    text(app.tr("No items found in this folder.", "Không có mục nào trong thư mục này."))
+                        .size(13)
+                        .color(p.text_muted),
+                );
+            } else {
+                for name in &app.bedrock_pack_items {
+                    items_col = items_col.push(
+                        container(text(name.clone()).size(13).color(p.text))
+                            .padding(10)
+                            .width(Length::Fill)
+                            .style(theme::card_style(p, false)),
+                    );
+                }
+            }
+            column![
+                text(app.tr("Worlds & Packs", "Thế giới & Pack")).size(16).color(p.text),
+                row![
+                    button(text(app.tr("Worlds", "Thế giới")).size(12))
+                        .on_press(Message::BedrockPackTabChanged(BedrockPackTab::Worlds))
+                        .padding([6, 12])
+                        .style(theme::pill_tab_btn(p, app.bedrock_pack_tab == BedrockPackTab::Worlds)),
+                    button(text("Resource Packs").size(12))
+                        .on_press(Message::BedrockPackTabChanged(BedrockPackTab::ResourcePacks))
+                        .padding([6, 12])
+                        .style(theme::pill_tab_btn(p, app.bedrock_pack_tab == BedrockPackTab::ResourcePacks)),
+                    button(text("Behavior Packs").size(12))
+                        .on_press(Message::BedrockPackTabChanged(BedrockPackTab::BehaviorPacks))
+                        .padding([6, 12])
+                        .style(theme::pill_tab_btn(p, app.bedrock_pack_tab == BedrockPackTab::BehaviorPacks)),
+                ]
+                .spacing(6),
+                container(scrollable(items_col).height(Length::Fill))
+                    .padding(12)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .style(theme::card_style(p, false)),
+                row![
+                    button(text("Import .mcworld/.mcpack/.mcaddon...").size(12))
+                        .on_press(Message::ImportBedrockContent)
+                        .padding([7, 12])
+                        .style(theme::dock_action_btn(p)),
+                    Space::with_width(Length::Fill),
+                    button(text(app.tr("Refresh", "Làm mới")).size(12))
+                        .on_press(Message::RefreshBedrockPacks)
+                        .padding([7, 12])
+                        .style(theme::dock_action_btn(p)),
+                    button(text(app.tr("Open Folder", "Mở thư mục")).size(12))
+                        .on_press(Message::OpenBedrockPackFolder)
+                        .padding([7, 12])
+                        .style(theme::dock_action_btn(p)),
+                ]
+                .spacing(8),
+            ]
+            .spacing(10)
+            .height(Length::Fill)
+            .into()
+        }
+        BedrockEditTab::Notes => column![
+            row![
+                text(app.tr("Notes", "Ghi chú")).size(16).color(p.text).width(Length::Fill),
+                button(text(app.tr("Save", "Lưu")).size(12).color(Color::WHITE))
+                    .on_press(Message::SaveEditInstance)
+                    .padding([6, 14])
+                    .style(theme::primary_btn(p)),
+            ]
+            .align_y(Alignment::Center),
+            text_editor(&app.edit_notes_content)
+                .on_action(Message::EditNotesAction)
+                .size(13)
+                .height(Length::Fill),
+        ]
+        .spacing(10)
+        .height(Length::Fill)
+        .into(),
+        BedrockEditTab::OtherLogs => {
+            let mut files_col = column![].spacing(6).width(200);
+            for f in &app.other_logs {
+                let active = app.selected_other_log.as_deref() == Some(f.as_str());
+                files_col = files_col.push(
+                    button(text(truncate(f, 22)).size(12))
+                        .on_press(Message::SelectOtherLog(f.clone()))
+                        .width(Length::Fill)
+                        .padding([7, 10])
+                        .style(theme::nav_btn(p, active)),
+                );
+            }
+            column![
+                row![
+                    text(app.tr("Other Logs", "Log khác")).size(16).color(p.text).width(Length::Fill),
+                    button(text(app.tr("Copy", "Sao chép")).size(12))
+                        .on_press(Message::CopyEditLog)
+                        .padding([6, 12])
+                        .style(theme::dock_action_btn(p)),
+                    button(text(app.tr("Reload", "Tải lại")).size(12))
+                        .on_press(Message::LoadEditLog)
+                        .padding([6, 12])
+                        .style(theme::dock_action_btn(p)),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+                row![
+                    container(scrollable(files_col).height(Length::Fill))
+                        .padding(6)
+                        .height(Length::Fill)
+                        .style(theme::card_style(p, false)),
+                    container(
+                        scrollable(text(app.edit_log_text.clone()).size(12).color(p.text_soft))
+                            .width(Length::Fill)
+                            .height(Length::Fill),
+                    )
+                    .padding(12)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .style(theme::card_style(p, false)),
+                ]
+                .spacing(10)
+                .height(Length::Fill),
+            ]
+            .spacing(10)
+            .height(Length::Fill)
+            .into()
+        }
+    };
+
+    let footer = container(
+        row![
+            button(text(app.tr("Help", "Trợ giúp")).size(12))
+                .on_press(Message::SettingsTabChanged(crate::app_state::SettingsTab::About))
+                .padding([7, 14])
+                .style(theme::dock_action_btn(p)),
+            Space::with_width(Length::Fill),
+            button(text(app.tr("Launch", "Chơi ngay")).size(12).color(Color::WHITE))
+                .on_press(Message::LaunchInstance {
+                    id: inst.id.clone(),
+                    quick_play_world: None,
+                    quick_play_server: None,
+                })
+                .padding([7, 16])
+                .style(theme::primary_btn(p)),
+            button(text(app.tr("Kill", "Dừng")).size(12))
+                .on_press(Message::KillInstance(inst.id.clone()))
+                .padding([7, 14])
+                .style(theme::dock_action_btn(p)),
+            button(text(app.tr("Close", "Đóng")).size(12))
+                .on_press(Message::CloseEditInstance)
+                .padding([7, 14])
+                .style(theme::dock_action_btn(p)),
+        ]
+        .spacing(8),
+    )
+    .padding([10, 16])
+    .width(Length::Fill)
+    .style(theme::header_style(p));
+
+    column![
+        row![
+            container(side)
+                .padding(10)
+                .height(Length::Fill)
+                .style(theme::panel_style(p)),
+            container(center)
+                .padding(16)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(theme::panel_style(p)),
+        ]
+        .spacing(12)
+        .height(Length::Fill),
+        footer,
+    ]
+    .spacing(12)
+    .padding(16)
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
+}
+
+pub fn view_rename_modal<'a>(app: &'a App, p: Palette, draft: &str) -> Element<'a, Message> {
+    container(
+        column![
+            text(app.tr("Rename Instance", "Đổi tên bản chơi"))
+                .size(17)
+                .color(p.text),
+            text_input(app.tr("New instance name...", "Tên bản chơi mới..."), draft)
+                .on_input(Message::RenameDraftChanged)
+                .on_submit(Message::ConfirmRenameInstance)
+                .size(13)
+                .padding([8, 12])
+                .style(theme::input_style(p)),
+            row![
+                Space::with_width(Length::Fill),
+                button(text(app.tr("Cancel", "Huỷ")).size(13))
+                    .on_press(Message::CloseModal)
+                    .padding([8, 16])
+                    .style(theme::ghost_btn(p, false)),
+                button(text("OK").size(13).color(Color::WHITE))
+                    .on_press(Message::ConfirmRenameInstance)
+                    .padding([8, 20])
+                    .style(theme::primary_btn(p)),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12),
+    )
+    .padding(20)
+    .width(420)
+    .style(theme::panel_style(p))
+    .into()
+}
