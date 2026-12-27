@@ -254,8 +254,8 @@ where
         let client = http_client().map_err(|e| ModpackError::Download(e.to_string()))?;
         let sem = Arc::new(Semaphore::new(MAX_CONCURRENT_PACK_DOWNLOADS));
         let done = Arc::new(AtomicUsize::new(0));
-        let mut handles: Vec<tokio::task::JoinHandle<Result<(usize, Option<String>), String>>> =
-            Vec::with_capacity(total);
+        type MrpackDownloadHandle = tokio::task::JoinHandle<Result<(usize, Option<String>), String>>;
+        let mut handles: Vec<MrpackDownloadHandle> = Vec::with_capacity(total);
 
         for (urls, dest, sha1) in downloads {
             if is_cancelled(cancel) {
