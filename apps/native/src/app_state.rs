@@ -713,13 +713,13 @@ impl App {
                 list.sort_by_key(|i| i.name.to_ascii_lowercase());
             }
             SortMode::LastPlayed => {
-                list.sort_by(|a, b| b.last_played.unwrap_or(0).cmp(&a.last_played.unwrap_or(0)));
+                list.sort_by_key(|a| std::cmp::Reverse(a.last_played.unwrap_or(0)));
             }
             SortMode::Playtime => {
-                list.sort_by(|a, b| b.total_playtime_secs.cmp(&a.total_playtime_secs));
+                list.sort_by_key(|a| std::cmp::Reverse(a.total_playtime_secs));
             }
             SortMode::CreatedDesc => {
-                list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+                list.sort_by_key(|a| std::cmp::Reverse(a.created_at));
             }
         }
         list
