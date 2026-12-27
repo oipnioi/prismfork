@@ -5,14 +5,16 @@
 mod app_state;
 mod builtin_icons;
 mod icons;
+mod n2_views;
 mod theme;
 mod views;
 
 use app_state::{
     cf_class_id_for_tab, modrinth_project_type_for_tab, ActiveModal, App, AppCore, CreateSource,
     CurseForgeSortOption, EditTab, EditionFilter, IconCategory, Message, ModProvider,
-    ModrinthSortOption, NavTab, SettingsTab, SortMode,
+    ModrinthSortOption, NavTab, RunningServerHandle, SettingsTab, SortMode,
 };
+use iced::widget::image;
 use iced::window;
 use iced::{Element, Subscription, Task, Theme};
 use icons::IconCache;
@@ -28,15 +30,18 @@ use prismfork_core::mc_runtime::{self, LaunchAuthContext};
 use prismfork_core::meta;
 use prismfork_core::modpacks;
 use prismfork_core::modrinth::{self, ModrinthSearchFilters};
+use prismfork_core::news;
 use prismfork_core::play_hub;
 use prismfork_core::secrets;
+use prismfork_core::server_jar;
 use prismfork_core::servers::{self, CreateServerParams};
+use prismfork_core::updater;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use theme::{Palette, UiMode};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 const CURSEFORGE_KEYRING_NAME: &str = "curseforge_api_key";
 const PAGE_LIMIT: u32 = 24;
@@ -72,6 +77,9 @@ fn main() -> iced::Result {
         running_games: Arc::new(Mutex::new(HashMap::new())),
         game_logs: Arc::new(Mutex::new(HashMap::new())),
         game_exits: Arc::new(Mutex::new(Vec::new())),
+        running_servers: Arc::new(Mutex::new(HashMap::new())),
+        server_logs: Arc::new(Mutex::new(HashMap::new())),
+        server_exits: Arc::new(Mutex::new(Vec::new())),
     });
 
     iced::application("PrismFork — Unified Edition", update, view)
@@ -196,6 +204,25 @@ fn init_app(core: Arc<AppCore>) -> (App, Task<Message>) {
         msa_device: None,
         msa_polling: false,
         msa_ticks: 0,
+        wallpaper_path: String::new(),
+        wallpaper_handle: None,
+        wallpaper_opacity: 0.75,
+        edit_has_rollback: false,
+        edit_mod_updates: Vec::new(),
+        edit_checking_updates: false,
+        bisect_state: None,
+        edit_worlds: Vec::new(),
+        edit_screenshots: Vec::new(),
+        edit_servers: Vec::new(),
+        other_logs: Vec::new(),
+        selected_other_log: None,
+        selected_server_id: None,
+        running_server_ids: HashSet::new(),
+        server_cmd_draft: String::new(),
+        server_log_text: String::new(),
+        update_status: String::new(),
+        news_entries: Vec::new(),
+        news_loading: false,
     };
 
     let init_task = Task::perform(
@@ -238,11 +265,29 @@ fn theme_of(app: &App) -> Theme {
 }
 
 fn subscription(app: &App) -> Subscription<Message> {
-    if !app.running_ids.is_empty() || app.msa_polling {
+    if !app.running_ids.is_empty() || !app.running_server_ids.is_empty() || app.msa_polling {
         iced::time::every(Duration::from_millis(400)).map(|_| Message::Tick)
     } else {
         Subscription::none()
     }
+}
+
+fn load_wallpaper_handle(path: &str) -> Option<image::Handle> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let p = PathBuf::from(trimmed);
+    let ext = p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase)?;
+    if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+        return None;
+    }
+    let meta = std::fs::metadata(&p).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > 10 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = std::fs::read(&p).ok()?;
+    Some(image::Handle::from_bytes(bytes))
 }
 
 fn view(app: &App) -> Element<'_, Message> {
@@ -572,6 +617,24 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             {
                 app.edit_log_text = lines.join("\n");
             }
+            let srv_exits: Vec<(String, String)> = app
+                .core
+                .server_exits
+                .lock()
+                .map(|mut q| std::mem::take(&mut *q))
+                .unwrap_or_default();
+            for (id, note) in srv_exits {
+                app.running_server_ids.remove(&id);
+                app.set_status(note, false);
+            }
+            if app.active_nav == NavTab::Servers
+                && let Some(sid) = app.selected_server_id.clone()
+                && let Ok(logs) = app.core.server_logs.lock()
+                && let Some(lines) = logs.get(&sid)
+                && !lines.is_empty()
+            {
+                app.server_log_text = lines.join("\n");
+            }
             if app.msa_polling
                 && let Some(dev) = app.msa_device.clone()
             {
@@ -702,8 +765,16 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             if let Some(lang) = settings.get("language") {
                 app.lang_vi = lang == "vi";
             }
+            if let Some(wp) = settings.get("wallpaper_path") {
+                app.wallpaper_path = wp.clone();
+                app.wallpaper_handle = load_wallpaper_handle(wp);
+            }
+            if let Some(op) = settings.get("wallpaper_opacity").and_then(|s| s.parse::<f32>().ok()) {
+                app.wallpaper_opacity = op.clamp(0.15, 0.95);
+            }
             rebuild_palette(app);
             app.selected_instance_id = instances.first().map(|i| i.id.clone());
+            app.selected_server_id = servers.first().map(|s| s.id.clone());
             app.instances = instances;
             app.accounts = accounts;
             app.java_installs = java_installs;
@@ -1524,8 +1595,19 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 app.edit_icon_key = inst.icon_key;
                 app.edit_tab = EditTab::Mods;
                 app.edit_content.clear();
+                app.edit_mod_updates.clear();
                 app.edit_selected_file = None;
-                return load_edit_content_task(app, EditTab::Mods);
+                let dir = inst.instance_dir.clone().unwrap_or_default();
+                let rollback_task = Task::perform(
+                    async move {
+                        let d = PathBuf::from(dir);
+                        tokio::task::spawn_blocking(move || instance_ops::has_mods_rollback(&d))
+                            .await
+                            .unwrap_or(false)
+                    },
+                    Message::HasRollbackLoaded,
+                );
+                return Task::batch([load_edit_content_task(app, EditTab::Mods), rollback_task]);
             }
             Task::none()
         }
@@ -1536,10 +1618,70 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
         Message::EditTabChanged(tab) => {
             app.edit_tab = tab;
             app.edit_selected_file = None;
-            if tab == EditTab::Logs {
-                update(app, Message::LoadEditLog)
-            } else {
-                load_edit_content_task(app, tab)
+            let Some(dir_str) = app.editing_instance().and_then(|i| i.instance_dir.clone()) else {
+                return Task::none();
+            };
+            match tab {
+                EditTab::Logs => update(app, Message::LoadEditLog),
+                EditTab::Worlds => Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            instance_ops::list_content_items(&PathBuf::from(dir_str), "saves")
+                        })
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r)
+                    },
+                    Message::EditWorldsLoaded,
+                ),
+                EditTab::Screenshots => Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            instance_ops::list_content_items(&PathBuf::from(dir_str), "screenshots")
+                        })
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r)
+                    },
+                    Message::EditScreenshotsLoaded,
+                ),
+                EditTab::Servers => Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            let path = PathBuf::from(dir_str).join("servers.dat");
+                            std::fs::read(path)
+                                .ok()
+                                .map(|b| play_hub::parse_servers_dat(&b))
+                                .unwrap_or_default()
+                        })
+                        .await
+                        .unwrap_or_default()
+                    },
+                    Message::EditServersLoaded,
+                ),
+                EditTab::OtherLogs => Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            let logs_dir = PathBuf::from(dir_str).join("logs");
+                            let mut out = Vec::new();
+                            if let Ok(entries) = std::fs::read_dir(logs_dir) {
+                                for e in entries.flatten() {
+                                    if e.path().is_file()
+                                        && let Some(name) = e.file_name().to_str()
+                                    {
+                                        out.push(name.to_string());
+                                    }
+                                }
+                            }
+                            out.sort();
+                            out
+                        })
+                        .await
+                        .unwrap_or_default()
+                    },
+                    Message::OtherLogsLoaded,
+                ),
+                _ => load_edit_content_task(app, tab),
             }
         }
         Message::EditNameChanged(v) => {
@@ -2512,6 +2654,539 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             }
             Task::none()
         }
+        Message::PickWallpaper => Task::perform(
+            async {
+                tokio::task::spawn_blocking(|| instance_ops::pick_local_file_native("icon"))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+            },
+            Message::WallpaperPicked,
+        ),
+        Message::WallpaperPicked(res) => {
+            match res {
+                Ok(Some(path)) => match load_wallpaper_handle(&path) {
+                    Some(h) => {
+                        app.wallpaper_path = path.clone();
+                        app.wallpaper_handle = Some(h);
+                        app.settings.insert("wallpaper_path".to_string(), path);
+                        app.set_status("Wallpaper updated. Click Apply to persist.", false);
+                    }
+                    None => app.set_status("Use a valid PNG/JPG/WEBP image under 10 MB.", true),
+                },
+                Ok(None) => {}
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::ClearWallpaper => {
+            app.wallpaper_path.clear();
+            app.wallpaper_handle = None;
+            app.settings.insert("wallpaper_path".to_string(), String::new());
+            Task::none()
+        }
+        Message::SetWallpaperOpacity(op) => {
+            app.wallpaper_opacity = op.clamp(0.15, 0.95);
+            app.settings
+                .insert("wallpaper_opacity".to_string(), format!("{:.2}", app.wallpaper_opacity));
+            Task::none()
+        }
+        Message::CreateShortcut(id) => {
+            let Some(inst) = app.instances.iter().find(|i| i.id == id).cloned() else {
+                return Task::none();
+            };
+            Task::perform(
+                async move {
+                    let desktop = dirs::desktop_dir()
+                        .ok_or_else(|| "Desktop folder not found.".to_string())?;
+                    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                    let path = tokio::task::spawn_blocking(move || {
+                        instance_ops::create_desktop_shortcut(&desktop, &inst.id, &inst.name, &exe)
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)?;
+                    Ok(format!("Shortcut created at {}", path.display()))
+                },
+                Message::ShortcutResult,
+            )
+        }
+        Message::ShortcutResult(res) => {
+            match res {
+                Ok(m) => app.set_status(m, false),
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::ToggleModLock { file_name, locked } => {
+            let Some(dir) = app.editing_instance().and_then(|i| i.instance_dir.clone()) else {
+                return Task::none();
+            };
+            Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        instance_ops::set_mod_lock(&PathBuf::from(dir), &file_name, locked)
+                            .map(|is_l| if is_l { "Mod locked." } else { "Mod unlocked." }.to_string())
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+                },
+                Message::ContentOpFinished,
+            )
+        }
+        Message::HasRollbackLoaded(has) => {
+            app.edit_has_rollback = has;
+            Task::none()
+        }
+        Message::SnapshotMods => {
+            let Some(dir) = app.editing_instance().and_then(|i| i.instance_dir.clone()) else {
+                return Task::none();
+            };
+            Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        instance_ops::snapshot_mods_for_rollback(&PathBuf::from(dir))
+                            .map(|()| "Mods snapshot saved for rollback.".to_string())
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+                },
+                |r| match r {
+                    Ok(_) => Message::HasRollbackLoaded(true),
+                    Err(e) => Message::ContentOpFinished(Err(e)),
+                },
+            )
+        }
+        Message::RestoreModsRollback => {
+            let Some(dir) = app.editing_instance().and_then(|i| i.instance_dir.clone()) else {
+                return Task::none();
+            };
+            Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        instance_ops::restore_mods_rollback(&PathBuf::from(dir))
+                            .map(|()| "Mods restored from rollback snapshot.".to_string())
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+                },
+                Message::ContentOpFinished,
+            )
+        }
+        Message::CheckModUpdates => {
+            let Some(inst) = app.editing_instance().cloned() else {
+                return Task::none();
+            };
+            let Some(dir) = inst.instance_dir.clone() else {
+                return Task::none();
+            };
+            app.edit_checking_updates = true;
+            app.edit_mod_updates.clear();
+            Task::perform(
+                async move {
+                    modrinth::check_mod_updates(
+                        &PathBuf::from(dir),
+                        &inst.loader,
+                        &inst.game_version,
+                    )
+                    .await
+                    .map_err(|e| e.to_string())
+                },
+                Message::ModUpdatesLoaded,
+            )
+        }
+        Message::ModUpdatesLoaded(res) => {
+            app.edit_checking_updates = false;
+            match res {
+                Ok(list) => {
+                    let count = list.len();
+                    app.edit_mod_updates = list;
+                    app.set_status(
+                        if count == 0 {
+                            "All Modrinth mods are up to date.".to_string()
+                        } else {
+                            format!("Found {count} mod update(s).")
+                        },
+                        false,
+                    );
+                }
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::ApplyModUpdate(version_id) => {
+            let Some(inst) = app.editing_instance().cloned() else {
+                return Task::none();
+            };
+            let Some(dir_str) = inst.instance_dir.clone() else {
+                return Task::none();
+            };
+            app.edit_mod_updates.retain(|c| c.version_id != version_id);
+            Task::perform(
+                async move {
+                    let dir = PathBuf::from(dir_str);
+                    let dir_snap = dir.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        instance_ops::snapshot_mods_for_rollback(&dir_snap)
+                    })
+                    .await;
+                    let loader = (inst.loader != "vanilla").then_some(inst.loader);
+                    let gv = (!inst.game_version.is_empty()).then_some(inst.game_version);
+                    modrinth::install_version_into_instance(
+                        &dir,
+                        "mods",
+                        &version_id,
+                        loader.as_deref(),
+                        gv.as_deref(),
+                        true,
+                    )
+                    .await
+                    .map(|f| format!("Updated ({} file(s)).", f.len()))
+                    .map_err(|e| e.to_string())
+                },
+                Message::ContentOpFinished,
+            )
+        }
+        Message::OpenModHomepage(url) | Message::OpenExternalUrl(url) => {
+            let _ = instance_ops::open_https_url_native(&url);
+            Task::none()
+        }
+        Message::OpenModBisect => {
+            app.modal = ActiveModal::ModBisect;
+            let Some(dir) = app.editing_instance().and_then(|i| i.instance_dir.clone()) else {
+                return Task::none();
+            };
+            Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        instance_ops::bisect_status(&PathBuf::from(dir))
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+                },
+                Message::BisectLoaded,
+            )
+        }
+        Message::BisectLoaded(res) => {
+            match res {
+                Ok(st) => app.bisect_state = st,
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::BisectStart => {
+            let Some(dir) = app.editing_instance().and_then(|i| i.instance_dir.clone()) else {
+                return Task::none();
+            };
+            Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        instance_ops::bisect_start(&PathBuf::from(dir), Vec::new()).map(Some)
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+                },
+                Message::BisectLoaded,
+            )
+        }
+        Message::BisectStep(crashed) => {
+            let Some(dir) = app.editing_instance().and_then(|i| i.instance_dir.clone()) else {
+                return Task::none();
+            };
+            Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        instance_ops::bisect_step(&PathBuf::from(dir), crashed).map(Some)
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+                },
+                Message::BisectLoaded,
+            )
+        }
+        Message::BisectRestore => {
+            let Some(dir) = app.editing_instance().and_then(|i| i.instance_dir.clone()) else {
+                return Task::none();
+            };
+            app.modal = ActiveModal::None;
+            app.bisect_state = None;
+            Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        instance_ops::bisect_restore(&PathBuf::from(dir))
+                            .map(|()| "All mods restored from bisect.".to_string())
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+                },
+                Message::ContentOpFinished,
+            )
+        }
+        Message::EditWorldsLoaded(res) => {
+            match res {
+                Ok(list) => app.edit_worlds = list,
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::EditScreenshotsLoaded(res) => {
+            match res {
+                Ok(list) => app.edit_screenshots = list,
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::EditServersLoaded(list) => {
+            app.edit_servers = list;
+            Task::none()
+        }
+        Message::OtherLogsLoaded(list) => {
+            app.other_logs = list;
+            Task::none()
+        }
+        Message::SelectOtherLog(name) => {
+            app.selected_other_log = Some(name.clone());
+            let Some(dir) = app.editing_instance().and_then(|i| i.instance_dir.clone()) else {
+                return Task::none();
+            };
+            Task::perform(
+                async move {
+                    let path = PathBuf::from(dir).join("logs").join(name);
+                    tokio::task::spawn_blocking(move || instance_ops::read_log_tail(&path))
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r)
+                },
+                Message::EditLogLoaded,
+            )
+        }
+        Message::OpenScreenshot(name) => {
+            if let Some(dir) = app.editing_instance().and_then(|i| i.instance_dir.as_deref()) {
+                let p = PathBuf::from(dir).join("screenshots").join(name);
+                let _ = instance_ops::open_folder_native(&p);
+            }
+            Task::none()
+        }
+        Message::SelectServer(id) => {
+            app.selected_server_id = Some(id.clone());
+            app.server_log_text = app
+                .core
+                .server_logs
+                .lock()
+                .ok()
+                .and_then(|m| m.get(&id).cloned())
+                .map(|l| l.join("\n"))
+                .unwrap_or_default();
+            Task::none()
+        }
+        Message::StartServer(id) => {
+            if app.running_server_ids.contains(&id) {
+                return Task::none();
+            }
+            let Some(srv) = app.servers.iter().find(|s| s.id == id).cloned() else {
+                return Task::none();
+            };
+            app.running_server_ids.insert(id.clone());
+            app.set_status(format!("Starting server '{}'...", srv.name), false);
+            let core = app.core.clone();
+            Task::perform(
+                async move {
+                    let res = start_local_server(core, srv).await;
+                    (id, res)
+                },
+                |(id, result)| Message::ServerStarted { id, result },
+            )
+        }
+        Message::ServerStarted { id, result } => {
+            match result {
+                Ok(m) => app.set_status(m, false),
+                Err(e) => {
+                    app.running_server_ids.remove(&id);
+                    app.set_status(e, true);
+                }
+            }
+            Task::none()
+        }
+        Message::StopServer(id) => {
+            if let Ok(mut map) = app.core.running_servers.lock()
+                && let Some(h) = map.get_mut(&id)
+                && let Some(tx) = h.stop_tx.take()
+            {
+                let _ = tx.send(());
+            }
+            app.set_status("Graceful stop sent to server.", false);
+            Task::none()
+        }
+        Message::KillServer(id) => {
+            if let Ok(mut map) = app.core.running_servers.lock()
+                && let Some(h) = map.remove(&id)
+                && let Some(tx) = h.kill_tx
+            {
+                let _ = tx.send(());
+            }
+            app.running_server_ids.remove(&id);
+            app.set_status("Force kill sent to server.", false);
+            Task::none()
+        }
+        Message::ServerCmdDraftChanged(v) => {
+            app.server_cmd_draft = v;
+            Task::none()
+        }
+        Message::SendServerCmd => {
+            let Some(id) = app.selected_server_id.clone() else {
+                return Task::none();
+            };
+            let cmd = app.server_cmd_draft.trim().to_string();
+            if cmd.is_empty() {
+                return Task::none();
+            }
+            app.server_cmd_draft.clear();
+            if let Ok(map) = app.core.running_servers.lock()
+                && let Some(h) = map.get(&id)
+            {
+                let _ = h.cmd_tx.try_send(cmd);
+            }
+            Task::none()
+        }
+        Message::BackupServer(id) => {
+            let Some(srv) = app.servers.iter().find(|s| s.id == id).cloned() else {
+                return Task::none();
+            };
+            Task::perform(
+                async move {
+                    let ts = chrono::Utc::now().timestamp();
+                    let p = tokio::task::spawn_blocking(move || {
+                        servers::backup_server_worlds(&PathBuf::from(srv.dir), ts)
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)?;
+                    Ok(format!("Backup created: {}", p.display()))
+                },
+                Message::ServerOpFinished,
+            )
+        }
+        Message::OpenServerProps(id) => {
+            let Some(srv) = app.servers.iter().find(|s| s.id == id).cloned() else {
+                return Task::none();
+            };
+            Task::perform(
+                async move {
+                    let res = tokio::task::spawn_blocking(move || {
+                        servers::read_server_properties(&PathBuf::from(srv.dir))
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r);
+                    (srv.id, srv.name, res)
+                },
+                |(server_id, server_name, result)| Message::ServerPropsLoaded {
+                    server_id,
+                    server_name,
+                    result,
+                },
+            )
+        }
+        Message::ServerPropsLoaded {
+            server_id,
+            server_name,
+            result,
+        } => {
+            match result {
+                Ok(draft) => {
+                    app.modal = ActiveModal::ServerProps {
+                        server_id,
+                        server_name,
+                        draft,
+                    };
+                }
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::ServerPropsDraftChanged(v) => {
+            if let ActiveModal::ServerProps { draft, .. } = &mut app.modal {
+                *draft = v;
+            }
+            Task::none()
+        }
+        Message::SaveServerProps => {
+            let ActiveModal::ServerProps {
+                server_id, draft, ..
+            } = app.modal.clone()
+            else {
+                return Task::none();
+            };
+            app.modal = ActiveModal::None;
+            let Some(srv) = app.servers.iter().find(|s| s.id == server_id).cloned() else {
+                return Task::none();
+            };
+            Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        servers::save_server_properties(&PathBuf::from(srv.dir), &draft)
+                            .map(|()| "Saved server.properties.".to_string())
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+                },
+                Message::ServerOpFinished,
+            )
+        }
+        Message::ServerOpFinished(res) => {
+            match res {
+                Ok(m) => app.set_status(m, false),
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::CheckUpdates => {
+            app.update_status = "Checking GitHub Releases...".to_string();
+            Task::perform(
+                async {
+                    match updater::check_github_update(env!("CARGO_PKG_VERSION"))
+                        .await
+                        .map_err(|e| e.to_string())?
+                    {
+                        Some(info) if info.is_newer => {
+                            Ok(format!("Update available: {} — {}", info.tag, info.name))
+                        }
+                        _ => Ok("You are running the latest version.".to_string()),
+                    }
+                },
+                Message::UpdateCheckFinished,
+            )
+        }
+        Message::UpdateCheckFinished(res) => {
+            app.update_status = match res {
+                Ok(m) => m,
+                Err(e) => format!("Update check failed: {e}"),
+            };
+            Task::none()
+        }
+        Message::LoadNews => {
+            app.news_loading = true;
+            Task::perform(
+                async { news::fetch_releases_news().await.map_err(|e| e.to_string()) },
+                Message::NewsLoaded,
+            )
+        }
+        Message::NewsLoaded(res) => {
+            app.news_loading = false;
+            match res {
+                Ok(list) => app.news_entries = list,
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
     }
 }
 
@@ -2631,4 +3306,86 @@ async fn launch_java_instance(
     });
 
     Ok(format!("Launched '{}'.", inst.name))
+}
+
+async fn start_local_server(
+    core: Arc<AppCore>,
+    srv: servers::LocalServerRecord,
+) -> Result<String, String> {
+    let dir = PathBuf::from(&srv.dir);
+    let jar_path = dir.join("server.jar");
+    if !jar_path.is_file() {
+        server_jar::download_server_jar(&srv.server_type, &srv.mc_version, &jar_path)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+
+    let java_installs = java::discover_java_installs_with_root(Some(&core.java_root)).await;
+    let picked = mc_runtime::pick_java_for_major(&java_installs, 21)
+        .or_else(|| mc_runtime::pick_java_for_major(&java_installs, 17))
+        .or_else(|| java_installs.first())
+        .ok_or_else(|| {
+            "No Java runtime found. Scan or install Temurin 21 in Settings → Java.".to_string()
+        })?;
+    let java_path = PathBuf::from(&picked.path);
+
+    let (cmd_tx, cmd_rx) = mpsc::channel::<String>(32);
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let (kill_tx, kill_rx) = oneshot::channel::<()>();
+
+    if let Ok(mut map) = core.running_servers.lock() {
+        map.insert(
+            srv.id.clone(),
+            RunningServerHandle {
+                cmd_tx,
+                stop_tx: Some(stop_tx),
+                kill_tx: Some(kill_tx),
+            },
+        );
+    }
+    if let Ok(mut logs) = core.server_logs.lock() {
+        logs.insert(srv.id.clone(), Vec::new());
+    }
+
+    let sid = srv.id.clone();
+    let sname = srv.name.clone();
+    let core_bg = core.clone();
+    let memory_mb = srv.memory_mb;
+
+    tokio::spawn(async move {
+        let log_id = sid.clone();
+        let logs_ref = core_bg.server_logs.clone();
+        let exit_res = servers::spawn_server_managed(
+            &java_path,
+            &dir,
+            memory_mb,
+            cmd_rx,
+            stop_rx,
+            kill_rx,
+            move |line| {
+                if let Ok(mut map) = logs_ref.lock()
+                    && let Some(buf) = map.get_mut(&log_id)
+                {
+                    if buf.len() >= 1500 {
+                        buf.remove(0);
+                    }
+                    buf.push(line);
+                }
+            },
+        )
+        .await;
+        if let Ok(mut map) = core_bg.running_servers.lock() {
+            map.remove(&sid);
+        }
+        let msg = match exit_res {
+            Ok(Some(code)) => format!("Server '{sname}' exited with code {code}."),
+            Ok(None) => format!("Server '{sname}' stopped."),
+            Err(e) => format!("Server '{sname}' failed: {e}"),
+        };
+        if let Ok(mut q) = core_bg.server_exits.lock() {
+            q.push((sid, msg));
+        }
+    });
+
+    Ok(format!("Server '{}' started on port {}.", srv.name, srv.port))
 }

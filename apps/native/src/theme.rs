@@ -219,14 +219,6 @@ pub fn rail_style(p: Palette) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-pub fn bg_style(p: Palette) -> impl Fn(&Theme) -> container::Style {
-    move |_| container::Style {
-        background: Some(Background::Color(p.bg)),
-        text_color: Some(p.text),
-        ..Default::default()
-    }
-}
-
 pub fn badge_style(bg: Color, border: Color, text_color: Color) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(bg)),

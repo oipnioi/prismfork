@@ -3,7 +3,7 @@
 
 use crate::icons::IconCache;
 use crate::theme::{Palette, UiMode};
-use iced::widget::scrollable;
+use iced::widget::{image, scrollable};
 use prismfork_core::auth_msa::DeviceCodeResponse;
 use prismfork_core::bedrock_runtime::BedrockCatalogEntry;
 use prismfork_core::curseforge::{CurseForgeCategory, CurseForgeFileEntry, CurseForgeModHit};
@@ -11,14 +11,24 @@ use prismfork_core::db::{AccountRecord, InstanceRecord, JavaInstallRecord, Playt
 use prismfork_core::instance_ops::ContentItem;
 use prismfork_core::loaders::LoaderVersionEntry;
 use prismfork_core::meta::MojangVersionSummary;
-use prismfork_core::modrinth::{ModrinthCategoryTag, ModrinthProjectHit, ModrinthVersion};
+use prismfork_core::mod_bisect::ModBisectState;
+use prismfork_core::modrinth::{
+    ModUpdateCandidate, ModrinthCategoryTag, ModrinthProjectHit, ModrinthVersion,
+};
+use prismfork_core::news::NewsEntry;
 use prismfork_core::play_hub::PlayHubSnapshot;
 use prismfork_core::servers::LocalServerRecord;
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
+
+pub struct RunningServerHandle {
+    pub cmd_tx: mpsc::Sender<String>,
+    pub stop_tx: Option<oneshot::Sender<()>>,
+    pub kill_tx: Option<oneshot::Sender<()>>,
+}
 
 pub struct AppCore {
     pub pool: SqlitePool,
@@ -31,6 +41,9 @@ pub struct AppCore {
     pub running_games: Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>,
     pub game_logs: Arc<Mutex<HashMap<String, Vec<String>>>>,
     pub game_exits: Arc<Mutex<Vec<(String, String)>>>, // (instance_id, message)
+    pub running_servers: Arc<Mutex<HashMap<String, RunningServerHandle>>>,
+    pub server_logs: Arc<Mutex<HashMap<String, Vec<String>>>>,
+    pub server_exits: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,9 +106,13 @@ pub enum EditTab {
     ResourcePacks,
     ShaderPacks,
     DataPacks,
+    Worlds,
+    Servers,
+    Screenshots,
     Notes,
     Settings,
     Logs,
+    OtherLogs,
 }
 
 impl EditTab {
@@ -120,12 +137,20 @@ impl EditTab {
             (EditTab::ShaderPacks, true) => "Gói Shader",
             (EditTab::DataPacks, false) => "Data Packs",
             (EditTab::DataPacks, true) => "Gói dữ liệu",
+            (EditTab::Worlds, false) => "Worlds",
+            (EditTab::Worlds, true) => "Thế giới",
+            (EditTab::Servers, false) => "Servers",
+            (EditTab::Servers, true) => "Máy chủ",
+            (EditTab::Screenshots, false) => "Screenshots",
+            (EditTab::Screenshots, true) => "Ảnh chụp",
             (EditTab::Notes, false) => "Notes",
             (EditTab::Notes, true) => "Ghi chú",
             (EditTab::Settings, false) => "Settings",
             (EditTab::Settings, true) => "Cài đặt",
             (EditTab::Logs, false) => "Logs",
             (EditTab::Logs, true) => "Nhật ký",
+            (EditTab::OtherLogs, false) => "Other Logs",
+            (EditTab::OtherLogs, true) => "Log khác",
         }
     }
 }
@@ -141,6 +166,7 @@ pub enum SettingsTab {
     Services,
     Tools,
     Proxy,
+    About,
 }
 
 impl SettingsTab {
@@ -154,6 +180,7 @@ impl SettingsTab {
         SettingsTab::Services,
         SettingsTab::Tools,
         SettingsTab::Proxy,
+        SettingsTab::About,
     ];
 
     pub fn label(self, vi: bool) -> &'static str {
@@ -173,6 +200,8 @@ impl SettingsTab {
             (SettingsTab::Tools, false) => "Tools",
             (SettingsTab::Tools, true) => "Công cụ",
             (SettingsTab::Proxy, _) => "Proxy",
+            (SettingsTab::About, false) => "About & News",
+            (SettingsTab::About, true) => "Tin & Phiên bản",
         }
     }
 }
@@ -296,6 +325,12 @@ pub enum ActiveModal {
     },
     ContextMenu {
         instance_id: String,
+    },
+    ModBisect,
+    ServerProps {
+        server_id: String,
+        server_name: String,
+        draft: String,
     },
 }
 
@@ -527,6 +562,69 @@ pub enum Message {
     SaveCfKey,
     ClearCfKey,
     CfKeyUpdated(Result<bool, String>),
+
+    // Slice N2: Wallpaper & Shortcuts
+    PickWallpaper,
+    WallpaperPicked(Result<Option<String>, String>),
+    ClearWallpaper,
+    SetWallpaperOpacity(f32),
+    CreateShortcut(String),
+    ShortcutResult(Result<String, String>),
+
+    // Slice N2: Mod Lock, Updates, Rollback & Bisect
+    ToggleModLock {
+        file_name: String,
+        locked: bool,
+    },
+    HasRollbackLoaded(bool),
+    SnapshotMods,
+    RestoreModsRollback,
+    CheckModUpdates,
+    ModUpdatesLoaded(Result<Vec<ModUpdateCandidate>, String>),
+    ApplyModUpdate(String),
+    OpenModHomepage(String),
+    OpenModBisect,
+    BisectLoaded(Result<Option<ModBisectState>, String>),
+    BisectStart,
+    BisectStep(bool),
+    BisectRestore,
+
+    // Slice N2: Extra Edit tabs (Worlds, Servers, Screenshots, Other Logs)
+    EditWorldsLoaded(Result<Vec<ContentItem>, String>),
+    EditScreenshotsLoaded(Result<Vec<ContentItem>, String>),
+    EditServersLoaded(Vec<(String, String)>),
+    OtherLogsLoaded(Vec<String>),
+    SelectOtherLog(String),
+    OpenScreenshot(String),
+
+    // Slice N2: Local Server Console, JAR download, Backup & properties
+    SelectServer(String),
+    StartServer(String),
+    ServerStarted {
+        id: String,
+        result: Result<String, String>,
+    },
+    StopServer(String),
+    KillServer(String),
+    ServerCmdDraftChanged(String),
+    SendServerCmd,
+    BackupServer(String),
+    OpenServerProps(String),
+    ServerPropsLoaded {
+        server_id: String,
+        server_name: String,
+        result: Result<String, String>,
+    },
+    ServerPropsDraftChanged(String),
+    SaveServerProps,
+    ServerOpFinished(Result<String, String>),
+
+    // Slice N2: Updater & Releases News
+    CheckUpdates,
+    UpdateCheckFinished(Result<String, String>),
+    LoadNews,
+    NewsLoaded(Result<Vec<NewsEntry>, String>),
+    OpenExternalUrl(String),
 }
 
 pub struct App {
@@ -650,6 +748,27 @@ pub struct App {
     pub msa_device: Option<DeviceCodeResponse>,
     pub msa_polling: bool,
     pub msa_ticks: u32,
+
+    // Slice N2 state
+    pub wallpaper_path: String,
+    pub wallpaper_handle: Option<image::Handle>,
+    pub wallpaper_opacity: f32,
+    pub edit_has_rollback: bool,
+    pub edit_mod_updates: Vec<ModUpdateCandidate>,
+    pub edit_checking_updates: bool,
+    pub bisect_state: Option<ModBisectState>,
+    pub edit_worlds: Vec<ContentItem>,
+    pub edit_screenshots: Vec<ContentItem>,
+    pub edit_servers: Vec<(String, String)>,
+    pub other_logs: Vec<String>,
+    pub selected_other_log: Option<String>,
+    pub selected_server_id: Option<String>,
+    pub running_server_ids: HashSet<String>,
+    pub server_cmd_draft: String,
+    pub server_log_text: String,
+    pub update_status: String,
+    pub news_entries: Vec<NewsEntry>,
+    pub news_loading: bool,
 }
 
 impl App {

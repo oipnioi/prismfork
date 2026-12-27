@@ -8,12 +8,13 @@ use crate::app_state::{
 };
 use crate::builtin_icons::BUILTIN_INSTANCE_KEYS;
 use crate::icons::builtin_icon_category;
+use crate::n2_views;
 use crate::theme::{self, Palette, UiMode, PRESET_ACCENTS};
 use iced::widget::{
-    button, checkbox, column, container, mouse_area, pick_list, row, scrollable, stack, text,
-    text_input, Space,
+    button, checkbox, column, container, image, mouse_area, pick_list, row, scrollable, stack,
+    text, text_input, Space,
 };
-use iced::{Alignment, Background, Border, Color, Element, Length};
+use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length};
 use prismfork_core::db::InstanceRecord;
 
 pub fn view_root(app: &App) -> Element<'_, Message> {
@@ -74,13 +75,38 @@ pub fn view_root(app: &App) -> Element<'_, Message> {
     .width(Length::Fill)
     .height(Length::Fill);
 
-    let base = container(shell)
+    let shell_bg = if app.wallpaper_handle.is_some() {
+        Color {
+            a: app.wallpaper_opacity.clamp(0.15, 0.95),
+            ..p.bg
+        }
+    } else {
+        p.bg
+    };
+    let fg_shell = container(shell)
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(theme::bg_style(p));
+        .style(move |_| container::Style {
+            background: Some(Background::Color(shell_bg)),
+            text_color: Some(p.text),
+            ..Default::default()
+        });
+
+    let base: Element<'_, Message> = if let Some(wp) = &app.wallpaper_handle {
+        stack![
+            image(wp.clone())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .content_fit(ContentFit::Cover),
+            fg_shell
+        ]
+        .into()
+    } else {
+        fg_shell.into()
+    };
 
     match &app.modal {
-        ActiveModal::None => base.into(),
+        ActiveModal::None => base,
         _ => stack![base, view_modal_overlay(app, p)].into(),
     }
 }
@@ -482,6 +508,10 @@ fn view_right_dock(app: &App, p: Palette) -> Element<'_, Message> {
             action_btn(
                 app.tr("Copy", "Sao chép"),
                 Message::CopyInstance(inst.id.clone()),
+            ),
+            action_btn(
+                app.tr("Create Shortcut", "Tạo lối tắt"),
+                Message::CreateShortcut(inst.id.clone()),
             ),
             button(text(app.tr("Delete", "Xoá")).size(13))
                 .on_press(Message::PromptDeleteInstance(inst.id.clone()))
@@ -1103,9 +1133,13 @@ fn view_edit_instance(app: &App, p: Palette) -> Element<'_, Message> {
         EditTab::ResourcePacks,
         EditTab::ShaderPacks,
         EditTab::DataPacks,
+        EditTab::Worlds,
+        EditTab::Servers,
+        EditTab::Screenshots,
         EditTab::Notes,
         EditTab::Settings,
         EditTab::Logs,
+        EditTab::OtherLogs,
     ];
     let mut tab_col = column![].spacing(6).width(170);
     for t in tabs {
@@ -1145,6 +1179,28 @@ fn view_edit_instance(app: &App, p: Palette) -> Element<'_, Message> {
         .into(),
         EditTab::Mods | EditTab::ResourcePacks | EditTab::ShaderPacks | EditTab::DataPacks => {
             let mut list = column![].spacing(6);
+            if app.edit_tab == EditTab::Mods && !app.edit_mod_updates.is_empty() {
+                for cand in &app.edit_mod_updates {
+                    list = list.push(
+                        container(
+                            row![
+                                text(format!("↑ {} → {}", cand.file_name, cand.version_number))
+                                    .size(12)
+                                    .color(p.accent_text)
+                                    .width(Length::Fill),
+                                button(text(app.tr("Update", "Cập nhật")).size(12).color(Color::WHITE))
+                                    .on_press(Message::ApplyModUpdate(cand.version_id.clone()))
+                                    .padding([4, 10])
+                                    .style(theme::primary_btn(p)),
+                            ]
+                            .align_y(Alignment::Center),
+                        )
+                        .padding(8)
+                        .width(Length::Fill)
+                        .style(theme::badge_style(p.accent_soft, p.accent_border, p.accent_text)),
+                    );
+                }
+            }
             if app.edit_content.is_empty() {
                 list = list.push(
                     text(app.tr("No items installed yet.", "Chưa có mục nào được cài."))
@@ -1164,23 +1220,56 @@ fn view_edit_instance(app: &App, p: Palette) -> Element<'_, Message> {
                     } else {
                         app.tr("OFF", "TẮT")
                     };
-                    let row_card = container(
-                        row![
-                            text(status)
-                                .size(12)
-                                .color(if item.enabled { p.accent_text } else { p.text_muted }),
-                            column![
-                                text(label).size(14).color(p.text),
-                                text(format!(
-                                    "{} · {}",
-                                    item.file_name,
-                                    fmt_bytes(item.size_bytes)
-                                ))
-                                .size(12)
-                                .color(p.text_muted),
-                            ]
-                            .spacing(2)
-                            .width(Length::Fill),
+                    let mut action_row = row![
+                        text(status)
+                            .size(12)
+                            .color(if item.enabled { p.accent_text } else { p.text_muted }),
+                        column![
+                            text(label).size(14).color(p.text),
+                            text(format!(
+                                "{}{} · {}",
+                                item.file_name,
+                                if item.locked { " [Locked]" } else { "" },
+                                fmt_bytes(item.size_bytes)
+                            ))
+                            .size(12)
+                            .color(p.text_muted),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center);
+
+                    if app.edit_tab == EditTab::Mods {
+                        action_row = action_row.push(
+                            button(
+                                text(if item.locked {
+                                    app.tr("Unlock", "Mở khoá")
+                                } else {
+                                    app.tr("Lock", "Khoá")
+                                })
+                                .size(12),
+                            )
+                            .on_press(Message::ToggleModLock {
+                                file_name: item.file_name.clone(),
+                                locked: !item.locked,
+                            })
+                            .padding([5, 9])
+                            .style(theme::ghost_btn(p, item.locked)),
+                        );
+                        if let Some(hp) = &item.homepage {
+                            action_row = action_row.push(
+                                button(text("Web").size(12))
+                                    .on_press(Message::OpenModHomepage(hp.clone()))
+                                    .padding([5, 9])
+                                    .style(theme::ghost_btn(p, false)),
+                            );
+                        }
+                    }
+
+                    action_row = action_row
+                        .push(
                             button(
                                 text(if item.enabled {
                                     app.tr("Disable", "Tắt")
@@ -1192,21 +1281,25 @@ fn view_edit_instance(app: &App, p: Palette) -> Element<'_, Message> {
                             .on_press(Message::ToggleContentItem(item.file_name.clone()))
                             .padding([5, 10])
                             .style(theme::ghost_btn(p, item.enabled)),
+                        )
+                        .push(
                             button(text(app.tr("Remove", "Xoá")).size(12))
                                 .on_press(Message::DeleteContentItem(item.file_name.clone()))
                                 .padding([5, 10])
                                 .style(theme::danger_btn(p)),
-                        ]
-                        .spacing(10)
-                        .align_y(Alignment::Center),
-                    )
-                    .padding(10)
-                    .width(Length::Fill)
-                    .style(theme::card_style(p, selected));
+                        );
+
+                    let row_card = container(action_row)
+                        .padding(10)
+                        .width(Length::Fill)
+                        .style(theme::card_style(p, selected));
                     list = list.push(row_card);
                 }
             }
             scrollable(list).height(Length::Fill).into()
+        }
+        EditTab::Worlds | EditTab::Servers | EditTab::Screenshots | EditTab::OtherLogs => {
+            n2_views::view_edit_extra_tabs(app, p, app.edit_tab)
         }
         EditTab::Notes => column![
             text(app.tr("Instance Notes", "Ghi chú bản chơi")).size(15).color(p.text),
@@ -1279,7 +1372,7 @@ fn view_edit_instance(app: &App, p: Palette) -> Element<'_, Message> {
     };
 
     let right_col: Element<'_, Message> = if app.edit_tab.content_category().is_some() {
-        column![
+        let mut rcol = column![
             button(text(app.tr("Download Mods", "Tải Mods / Pack")).size(13).color(Color::WHITE))
                 .on_press(Message::OpenDownloadMods)
                 .width(Length::Fill)
@@ -1295,11 +1388,51 @@ fn view_edit_instance(app: &App, p: Palette) -> Element<'_, Message> {
                 .width(Length::Fill)
                 .padding([8, 12])
                 .style(theme::ghost_btn(p, false)),
-            Space::with_height(Length::Fill),
         ]
         .spacing(8)
-        .width(190)
-        .into()
+        .width(195);
+
+        if app.edit_tab == EditTab::Mods {
+            rcol = rcol
+                .push(
+                    button(
+                        text(if app.edit_checking_updates {
+                            app.tr("Checking...", "Đang kiểm tra...")
+                        } else {
+                            app.tr("Check Updates", "Kiểm tra cập nhật")
+                        })
+                        .size(13),
+                    )
+                    .on_press_maybe((!app.edit_checking_updates).then_some(Message::CheckModUpdates))
+                    .width(Length::Fill)
+                    .padding([8, 12])
+                    .style(theme::ghost_btn(p, false)),
+                )
+                .push(
+                    button(text(app.tr("Find Crashing Mod", "Tìm mod gây crash")).size(13))
+                        .on_press(Message::OpenModBisect)
+                        .width(Length::Fill)
+                        .padding([8, 12])
+                        .style(theme::ghost_btn(p, false)),
+                )
+                .push(
+                    button(text(app.tr("Snapshot Mods", "Lưu bản sao mod")).size(13))
+                        .on_press(Message::SnapshotMods)
+                        .width(Length::Fill)
+                        .padding([8, 12])
+                        .style(theme::ghost_btn(p, false)),
+                );
+            if app.edit_has_rollback {
+                rcol = rcol.push(
+                    button(text(app.tr("Restore Rollback", "Khôi phục mod cũ")).size(13))
+                        .on_press(Message::RestoreModsRollback)
+                        .width(Length::Fill)
+                        .padding([8, 12])
+                        .style(theme::danger_btn(p)),
+                );
+            }
+        }
+        rcol.push(Space::with_height(Length::Fill)).into()
     } else {
         Space::new(0, 0).into()
     };
@@ -1582,36 +1715,43 @@ fn view_servers(app: &App, p: Palette) -> Element<'_, Message> {
         );
     } else {
         for s in &app.servers {
-            list = list.push(
-                container(
-                    row![
-                        column![
-                            text(s.name.clone()).size(15).color(p.text),
-                            text(format!(
-                                "{} · {} · {} MB · port {}",
-                                s.server_type, s.mc_version, s.memory_mb, s.port
-                            ))
-                            .size(12)
-                            .color(p.text_muted),
-                        ]
-                        .spacing(2)
-                        .width(Length::Fill),
-                        button(text(app.tr("Folder", "Thư mục")).size(13))
-                            .on_press(Message::OpenServerFolder(s.dir.clone()))
-                            .padding([6, 12])
-                            .style(theme::ghost_btn(p, false)),
-                        button(text(app.tr("Delete", "Xoá")).size(13))
-                            .on_press(Message::DeleteServer(s.id.clone()))
-                            .padding([6, 12])
-                            .style(theme::danger_btn(p)),
+            let selected = app.selected_server_id.as_deref() == Some(s.id.as_str());
+            let running = app.running_server_ids.contains(&s.id);
+            let card = container(
+                row![
+                    column![
+                        text(format!(
+                            "{}{}",
+                            s.name,
+                            if running { " ● Running" } else { "" }
+                        ))
+                        .size(15)
+                        .color(if running { p.accent_text } else { p.text }),
+                        text(format!(
+                            "{} · {} · {} MB · port {}",
+                            s.server_type, s.mc_version, s.memory_mb, s.port
+                        ))
+                        .size(12)
+                        .color(p.text_muted),
                     ]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
-                )
-                .padding(12)
-                .width(Length::Fill)
-                .style(theme::card_style(p, false)),
-            );
+                    .spacing(2)
+                    .width(Length::Fill),
+                    button(text(app.tr("Folder", "Thư mục")).size(13))
+                        .on_press(Message::OpenServerFolder(s.dir.clone()))
+                        .padding([6, 12])
+                        .style(theme::ghost_btn(p, false)),
+                    button(text(app.tr("Delete", "Xoá")).size(13))
+                        .on_press(Message::DeleteServer(s.id.clone()))
+                        .padding([6, 12])
+                        .style(theme::danger_btn(p)),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .padding(12)
+            .width(Length::Fill)
+            .style(theme::card_style(p, selected));
+            list = list.push(mouse_area(card).on_press(Message::SelectServer(s.id.clone())));
         }
     }
 
@@ -1634,8 +1774,9 @@ fn view_servers(app: &App, p: Palette) -> Element<'_, Message> {
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .style(theme::panel_style(p)),
+            n2_views::view_server_console_panel(app, p),
         ]
-        .spacing(14)
+        .spacing(12)
         .height(Length::Fill),
     )
     .padding(18)
@@ -1700,6 +1841,7 @@ fn view_settings(app: &App, p: Palette) -> Element<'_, Message> {
                 ("proxy_user", "Proxy Username", ""),
             ],
         ),
+        SettingsTab::About => n2_views::view_settings_about(app, p),
     };
 
     container(
@@ -1863,6 +2005,48 @@ fn view_settings_appearance(app: &App, p: Palette) -> Element<'_, Message> {
                 .style(theme::ghost_btn(p, (app.radius - 18.0).abs() < 0.5)),
         ]
         .spacing(10),
+        Space::with_height(8),
+        text(app.tr("Custom Wallpaper", "Hình nền tuỳ chỉnh")).size(13).color(p.text_muted),
+        row![
+            button(text(app.tr("Pick Wallpaper...", "Chọn ảnh nền...")).size(13).color(Color::WHITE))
+                .on_press(Message::PickWallpaper)
+                .padding([8, 16])
+                .style(theme::primary_btn(p)),
+            button(text(app.tr("Clear Wallpaper", "Xoá ảnh nền")).size(13))
+                .on_press(Message::ClearWallpaper)
+                .padding([8, 14])
+                .style(theme::ghost_btn(p, false)),
+            text(if app.wallpaper_path.is_empty() {
+                app.tr("No wallpaper selected", "Chưa chọn ảnh nền").to_string()
+            } else {
+                truncate(&app.wallpaper_path, 40)
+            })
+            .size(12)
+            .color(p.text_muted),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+        row![
+            text(app.tr("Overlay Dim", "Độ mờ nền:")).size(13).color(p.text_muted),
+            button(text("35%").size(12))
+                .on_press(Message::SetWallpaperOpacity(0.35))
+                .padding([6, 12])
+                .style(theme::ghost_btn(p, (app.wallpaper_opacity - 0.35).abs() < 0.05)),
+            button(text("55%").size(12))
+                .on_press(Message::SetWallpaperOpacity(0.55))
+                .padding([6, 12])
+                .style(theme::ghost_btn(p, (app.wallpaper_opacity - 0.55).abs() < 0.05)),
+            button(text("75%").size(12))
+                .on_press(Message::SetWallpaperOpacity(0.75))
+                .padding([6, 12])
+                .style(theme::ghost_btn(p, (app.wallpaper_opacity - 0.75).abs() < 0.05)),
+            button(text("90%").size(12))
+                .on_press(Message::SetWallpaperOpacity(0.90))
+                .padding([6, 12])
+                .style(theme::ghost_btn(p, (app.wallpaper_opacity - 0.90).abs() < 0.05)),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
     ]
     .spacing(12)
     .into()
@@ -2134,6 +2318,10 @@ fn view_modal_overlay(app: &App, p: Palette) -> Element<'_, Message> {
         ActiveModal::ConfirmDelete { name, .. } => view_delete_modal(app, p, name),
         ActiveModal::PickIcon { selected_key, .. } => view_pick_icon_modal(app, p, selected_key),
         ActiveModal::DownloadMods => view_download_mods_modal(app, p),
+        ActiveModal::ModBisect => n2_views::view_mod_bisect_modal(app, p),
+        ActiveModal::ServerProps {
+            server_name, draft, ..
+        } => n2_views::view_server_props_modal(app, p, server_name, draft),
     };
 
     let backdrop = mouse_area(
@@ -2213,6 +2401,11 @@ fn view_context_menu<'a>(app: &'a App, p: Palette, instance_id: &str) -> Element
                 .style(theme::ghost_btn(p, false)),
             button(text(app.tr("Export ZIP", "Xuất ZIP")).size(13))
                 .on_press(Message::ExportInstance(id.clone()))
+                .width(Length::Fill)
+                .padding([8, 12])
+                .style(theme::ghost_btn(p, false)),
+            button(text(app.tr("Create Shortcut", "Tạo lối tắt")).size(13))
+                .on_press(Message::CreateShortcut(id.clone()))
                 .width(Length::Fill)
                 .padding([8, 12])
                 .style(theme::ghost_btn(p, false)),
