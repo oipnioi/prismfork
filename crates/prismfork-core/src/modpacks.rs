@@ -254,7 +254,8 @@ where
         let client = http_client().map_err(|e| ModpackError::Download(e.to_string()))?;
         let sem = Arc::new(Semaphore::new(MAX_CONCURRENT_PACK_DOWNLOADS));
         let done = Arc::new(AtomicUsize::new(0));
-        let mut handles = Vec::with_capacity(total);
+        let mut handles: Vec<tokio::task::JoinHandle<Result<(usize, Option<String>), String>>> =
+            Vec::with_capacity(total);
 
         for (urls, dest, sha1) in downloads {
             if is_cancelled(cancel) {
@@ -578,7 +579,8 @@ where
         let client = http_client().map_err(|e| ModpackError::Download(e.to_string()))?;
         let sem = Arc::new(Semaphore::new(MAX_CONCURRENT_CF_DOWNLOADS));
         let done = Arc::new(AtomicUsize::new(0));
-        let mut handles = Vec::with_capacity(total);
+        let mut handles: Vec<tokio::task::JoinHandle<(usize, Result<CfFileOutcome, String>)>> =
+            Vec::with_capacity(total);
 
         for mf in files_to_install {
             if is_cancelled(cancel) {
