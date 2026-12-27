@@ -197,7 +197,7 @@ pub fn parse_categories_response(bytes: &[u8]) -> Result<Vec<CurseForgeCategory>
             });
         }
     }
-    out.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    out.sort_by_key(|a| a.name.to_ascii_lowercase());
     Ok(out)
 }
 
@@ -280,11 +280,9 @@ fn build_search_query_pairs(
         pairs.push(("gameVersion".to_string(), gv.to_string()));
     }
     let mut loader_ids = Vec::new();
-    for l in loaders {
-        if let Some(lid) = curseforge_loader_id(l) {
-            if !loader_ids.contains(&lid) {
-                loader_ids.push(lid);
-            }
+    for lid in loaders.iter().map(String::as_str).filter_map(curseforge_loader_id) {
+        if !loader_ids.contains(&lid) {
+            loader_ids.push(lid);
         }
     }
     if !loader_ids.is_empty() {
