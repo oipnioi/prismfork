@@ -5,7 +5,10 @@ use prismfork_core::{
     auth_msa::{self, DevicePollResult},
     bedrock_runtime::{self, BedrockRuntimeStatus},
     coop,
-    curseforge::{self, CurseForgeFileEntry, CurseForgeFingerprintMatch, CurseForgeModHit},
+    curseforge::{
+        self, CurseForgeCategory, CurseForgeFileEntry, CurseForgeFingerprintMatch,
+        CurseForgeModHit,
+    },
     db::{self, AccountRecord, InstanceRecord, JavaInstallRecord, PlaytimeStats},
     instance_ops::{self, ContentItem},
     java::{self, DiscoveredJava},
@@ -2171,22 +2174,62 @@ async fn resolve_curseforge_key() -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn fetch_curseforge_categories(class_id: u32) -> Result<Vec<CurseForgeCategory>, String> {
+    let key = resolve_curseforge_key().await?;
+    curseforge::fetch_categories(&key, class_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn fetch_curseforge_description(mod_id: u64) -> Result<String, String> {
+    let key = resolve_curseforge_key().await?;
+    curseforge::fetch_mod_description(&key, mod_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn search_curseforge(
     query: String,
     class_id: Option<u32>,
     game_version: Option<String>,
     loader: Option<String>,
+    loaders: Option<Vec<String>>,
+    category_ids: Option<Vec<u32>>,
     sort_by: Option<String>,
+    sort_field: Option<u32>,
     limit: u32,
 ) -> Result<Vec<CurseForgeModHit>, String> {
     let key = resolve_curseforge_key().await?;
-    curseforge::search_mods_filtered(
+    let effective_loaders = loaders.unwrap_or_else(|| {
+        loader
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| vec![s.to_string()])
+            .unwrap_or_default()
+    });
+    let effective_sort = sort_field.unwrap_or_else(|| match sort_by.as_deref().unwrap_or("featured") {
+        "downloads" => 6,
+        "updated" => 3,
+        "follows" | "popularity" => 2,
+        "name" => 4,
+        "author" => 5,
+        "category" => 7,
+        "game_version" => 8,
+        "newest" => 11,
+        _ => 1,
+    });
+    curseforge::search_mods_advanced(
         &key,
         &query,
         class_id,
         game_version.as_deref(),
-        loader.as_deref(),
-        sort_by.as_deref(),
+        &effective_loaders,
+        category_ids.as_deref().unwrap_or(&[]),
+        effective_sort,
         limit,
     )
     .await
@@ -2341,6 +2384,8 @@ fn main() {
             import_local_archive,
             curseforge_key_status,
             set_curseforge_api_key,
+            fetch_curseforge_categories,
+            fetch_curseforge_description,
             search_curseforge,
             curseforge_identify_mods,
             get_paper_versions,

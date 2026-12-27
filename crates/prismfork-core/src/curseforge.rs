@@ -8,7 +8,7 @@ use crate::meta::http_client;
 use crate::murmur2::murmur2_hash_bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use thiserror::Error;
 
@@ -39,6 +39,13 @@ pub struct CurseForgeModHit {
     pub homepage_url: Option<String>,
     #[serde(default)]
     pub author: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CurseForgeCategory {
+    pub id: u32,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -157,6 +164,154 @@ pub fn curseforge_loader_id(loader: &str) -> Option<u32> {
     }
 }
 
+pub fn parse_categories_response(bytes: &[u8]) -> Result<Vec<CurseForgeCategory>, CurseForgeError> {
+    let doc: Value = serde_json::from_slice(bytes).map_err(|e| CurseForgeError::Parse(e.to_string()))?;
+    let Some(data) = doc.get("data").and_then(Value::as_array) else {
+        return Ok(Vec::new());
+    };
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(data.len());
+    for item in data {
+        if item.get("isClass").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let Some(id) = item
+            .get("id")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+        else {
+            continue;
+        };
+        let Some(name) = item
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if seen.insert(id) {
+            out.push(CurseForgeCategory {
+                id,
+                name: name.to_string(),
+            });
+        }
+    }
+    out.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    Ok(out)
+}
+
+pub async fn fetch_categories(
+    api_key: &str,
+    class_id: u32,
+) -> Result<Vec<CurseForgeCategory>, CurseForgeError> {
+    let client = http_client().map_err(|e| CurseForgeError::Http(e.to_string()))?;
+    let game_id = MINECRAFT_GAME_ID.to_string();
+    let class_str = class_id.to_string();
+    let bytes = client
+        .get(format!("{CURSEFORGE_API_BASE}/categories"))
+        .header("x-api-key", api_key)
+        .header("Accept", "application/json")
+        .query(&[("gameId", game_id.as_str()), ("classId", class_str.as_str())])
+        .send()
+        .await
+        .map_err(|e| CurseForgeError::Http(e.to_string()))?
+        .error_for_status()
+        .map_err(|e| CurseForgeError::Http(e.to_string()))?
+        .bytes()
+        .await
+        .map_err(|e| CurseForgeError::Http(e.to_string()))?;
+    parse_categories_response(&bytes)
+}
+
+pub async fn fetch_mod_description(api_key: &str, mod_id: u64) -> Result<String, CurseForgeError> {
+    let client = http_client().map_err(|e| CurseForgeError::Http(e.to_string()))?;
+    let bytes = client
+        .get(format!("{CURSEFORGE_API_BASE}/mods/{mod_id}/description"))
+        .header("x-api-key", api_key)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| CurseForgeError::Http(e.to_string()))?
+        .error_for_status()
+        .map_err(|e| CurseForgeError::Http(e.to_string()))?
+        .bytes()
+        .await
+        .map_err(|e| CurseForgeError::Http(e.to_string()))?;
+    let doc: Value = serde_json::from_slice(&bytes).map_err(|e| CurseForgeError::Parse(e.to_string()))?;
+    Ok(doc
+        .get("data")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_search_query_pairs(
+    query: &str,
+    class_id: Option<u32>,
+    game_version: Option<&str>,
+    loaders: &[String],
+    category_ids: &[u32],
+    sort_field: u32,
+    limit: u32,
+) -> Vec<(String, String)> {
+    // Matches PrismLauncher FlameAPI.h search parameters & FlameAPI.cpp sortField IDs (1..=8; 11 legacy newest).
+    let effective_sort = if (1..=8).contains(&sort_field) || sort_field == 11 {
+        sort_field
+    } else {
+        1
+    };
+    let mut pairs = vec![
+        ("gameId".to_string(), MINECRAFT_GAME_ID.to_string()),
+        ("index".to_string(), "0".to_string()),
+        ("pageSize".to_string(), limit.clamp(1, 50).to_string()),
+        ("sortField".to_string(), effective_sort.to_string()),
+        ("sortOrder".to_string(), "desc".to_string()),
+    ];
+    if let Some(cid) = class_id {
+        pairs.push(("classId".to_string(), cid.to_string()));
+    }
+    let trimmed_q = query.trim();
+    if !trimmed_q.is_empty() {
+        pairs.push(("searchFilter".to_string(), trimmed_q.to_string()));
+    }
+    if let Some(gv) = game_version.map(str::trim).filter(|s| !s.is_empty()) {
+        pairs.push(("gameVersion".to_string(), gv.to_string()));
+    }
+    let mut loader_ids = Vec::new();
+    for l in loaders {
+        if let Some(lid) = curseforge_loader_id(l) {
+            if !loader_ids.contains(&lid) {
+                loader_ids.push(lid);
+            }
+        }
+    }
+    if !loader_ids.is_empty() {
+        let joined = loader_ids
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        pairs.push(("modLoaderTypes".to_string(), format!("[{joined}]")));
+    }
+    let mut cat_ids = Vec::new();
+    for &cid in category_ids {
+        if cid > 0 && !cat_ids.contains(&cid) {
+            cat_ids.push(cid);
+        }
+    }
+    if !cat_ids.is_empty() {
+        let joined = cat_ids
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        pairs.push(("categoryIds".to_string(), format!("[{joined}]")));
+    }
+    pairs
+}
+
 pub async fn search_mods(
     api_key: &str,
     query: &str,
@@ -164,7 +319,7 @@ pub async fn search_mods(
     game_version: Option<&str>,
     limit: u32,
 ) -> Result<Vec<CurseForgeModHit>, CurseForgeError> {
-    search_mods_filtered(api_key, query, class_id, game_version, None, None, limit).await
+    search_mods_advanced(api_key, query, class_id, game_version, &[], &[], 1, limit).await
 }
 
 pub async fn search_mods_filtered(
@@ -176,39 +331,61 @@ pub async fn search_mods_filtered(
     sort_by: Option<&str>,
     limit: u32,
 ) -> Result<Vec<CurseForgeModHit>, CurseForgeError> {
-    let client = http_client().map_err(|e| CurseForgeError::Http(e.to_string()))?;
-    let page_size = limit.clamp(1, 50).to_string();
-    let game_id = MINECRAFT_GAME_ID.to_string();
-    let sort_field = match sort_by.unwrap_or("relevance") {
-        "downloads" => "6",
-        "updated" => "3",
-        "follows" => "2",
-        "newest" => "11",
-        _ => "1",
+    let loaders: Vec<String> = loader
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| vec![s.to_string()])
+        .unwrap_or_default();
+    let sort_field = match sort_by.unwrap_or("featured") {
+        "downloads" => 6,
+        "updated" => 3,
+        "follows" | "popularity" => 2,
+        "name" => 4,
+        "author" => 5,
+        "category" => 7,
+        "game_version" => 8,
+        "newest" => 11,
+        _ => 1,
     };
-    let mut req = client
+    search_mods_advanced(
+        api_key,
+        query,
+        class_id,
+        game_version,
+        &loaders,
+        &[],
+        sort_field,
+        limit,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn search_mods_advanced(
+    api_key: &str,
+    query: &str,
+    class_id: Option<u32>,
+    game_version: Option<&str>,
+    loaders: &[String],
+    category_ids: &[u32],
+    sort_field: u32,
+    limit: u32,
+) -> Result<Vec<CurseForgeModHit>, CurseForgeError> {
+    let client = http_client().map_err(|e| CurseForgeError::Http(e.to_string()))?;
+    let pairs = build_search_query_pairs(
+        query,
+        class_id,
+        game_version,
+        loaders,
+        category_ids,
+        sort_field,
+        limit,
+    );
+    let bytes = client
         .get(format!("{CURSEFORGE_API_BASE}/mods/search"))
         .header("x-api-key", api_key)
         .header("Accept", "application/json")
-        .query(&[
-            ("gameId", game_id.as_str()),
-            ("searchFilter", query),
-            ("pageSize", page_size.as_str()),
-            ("sortField", sort_field),
-            ("sortOrder", "desc"),
-        ]);
-
-    if let Some(cid) = class_id {
-        req = req.query(&[("classId", cid.to_string())]);
-    }
-    if let Some(gv) = game_version.map(str::trim).filter(|s| !s.is_empty()) {
-        req = req.query(&[("gameVersion", gv)]);
-    }
-    if let Some(lid) = loader.and_then(curseforge_loader_id) {
-        req = req.query(&[("modLoaderType", lid.to_string())]);
-    }
-
-    let bytes = req
+        .query(&pairs)
         .send()
         .await
         .map_err(|e| CurseForgeError::Http(e.to_string()))?
@@ -472,5 +649,40 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, 123);
         assert_eq!(hits[0].download_count, 12345);
+    }
+
+    #[test]
+    fn parses_curseforge_categories_json_and_skips_root_class() {
+        let raw = br#"{
+            "data": [
+                { "id": 6, "name": "Mods", "isClass": true },
+                { "id": 420, "name": "Storage", "isClass": false },
+                { "id": 421, "name": "API and Library", "isClass": false },
+                { "id": 420, "name": "Storage Duplicate", "isClass": false }
+            ]
+        }"#;
+        let cats = parse_categories_response(raw).unwrap();
+        assert_eq!(cats.len(), 2);
+        assert_eq!(cats[0].id, 421);
+        assert_eq!(cats[0].name, "API and Library");
+        assert_eq!(cats[1].id, 420);
+        assert_eq!(cats[1].name, "Storage");
+    }
+
+    #[test]
+    fn builds_flame_search_query_arrays_and_sort_field() {
+        let loaders = vec!["fabric".to_string(), "quilt".to_string(), "ornithe".to_string(), "fabric".to_string()];
+        let pairs = build_search_query_pairs(" ", Some(6), Some("1.21.4"), &loaders, &[421, 420, 421, 0], 6, 30);
+        let map: HashMap<_, _> = pairs.into_iter().collect();
+        assert_eq!(map.get("gameId").map(String::as_str), Some("432"));
+        assert_eq!(map.get("classId").map(String::as_str), Some("6"));
+        assert_eq!(map.get("index").map(String::as_str), Some("0"));
+        assert_eq!(map.get("pageSize").map(String::as_str), Some("30"));
+        assert_eq!(map.get("sortField").map(String::as_str), Some("6"));
+        assert_eq!(map.get("sortOrder").map(String::as_str), Some("desc"));
+        assert!(!map.contains_key("searchFilter"));
+        assert_eq!(map.get("gameVersion").map(String::as_str), Some("1.21.4"));
+        assert_eq!(map.get("modLoaderTypes").map(String::as_str), Some("[4,5]"));
+        assert_eq!(map.get("categoryIds").map(String::as_str), Some("[421,420]"));
     }
 }

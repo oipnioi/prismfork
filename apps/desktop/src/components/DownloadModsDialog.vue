@@ -42,6 +42,11 @@ interface ModrinthDetails {
   categories: string[]
 }
 
+interface CurseForgeCategory {
+  id: number
+  name: string
+}
+
 interface CfHit {
   id: number
   slug: string
@@ -122,11 +127,15 @@ const EXTENDED_LOADERS = [
 
 const query = ref('')
 const sortBy = ref<'relevance' | 'downloads' | 'follows' | 'updated' | 'newest'>('relevance')
+// Exact PrismLauncher FlameAPI.cpp sortField IDs (1..=8)
+const cfSortField = ref<number>(1)
 const installDeps = ref(props.category === 'mods')
 
 // Exact PrismFork ModFilterWidget state
 const availableCategories = ref<ModrinthCategoryTag[]>([])
 const selectedCategories = ref<string[]>([])
+const cfCategories = ref<CurseForgeCategory[]>([])
+const selectedCfCategories = ref<number[]>([])
 const selectedLoaders = ref<string[]>(
   props.category === 'mods' && props.loader && props.loader.toLowerCase() !== 'vanilla'
     ? [props.loader.toLowerCase()]
@@ -160,6 +169,7 @@ const loadingDetails = ref(false)
 // CurseForge state
 const cfHits = ref<CfHit[]>([])
 const cfSelected = ref<CfHit | null>(null)
+const cfDescription = ref('')
 const cfFiles = ref<CfFile[]>([])
 const selectedCfFileId = ref<number | null>(null)
 const loadingCfFiles = ref(false)
@@ -256,12 +266,21 @@ const cfClassId = computed(() => {
 })
 
 const activeFilterCount = computed(() => {
-  let n = selectedCategories.value.length + selectedGameVersions.value.length
-  if (props.category === 'mods') n += selectedLoaders.value.length
-  if (envClient.value) n++
-  if (envServer.value) n++
+  let n =
+    (source.value === 'curseforge' ? selectedCfCategories.value.length : selectedCategories.value.length) +
+    selectedGameVersions.value.length
+  if (props.category === 'mods') {
+    n +=
+      source.value === 'curseforge'
+        ? selectedLoaders.value.filter((id) => PRIMARY_LOADERS.some((p) => p.id === id)).length
+        : selectedLoaders.value.length
+  }
+  if (source.value === 'modrinth') {
+    if (envClient.value) n++
+    if (envServer.value) n++
+    if (openSourceOnly.value) n++
+  }
   if (hideInstalled.value) n++
-  if (openSourceOnly.value) n++
   if (!relRelease.value || !relBeta.value || !relAlpha.value) n++
   return n
 })
@@ -281,16 +300,34 @@ const canQueueCurrent = computed(() => {
   return Boolean(cfSelected.value && selectedCfFileId.value !== null)
 })
 
+function stripHtmlToText(raw: string): string {
+  return raw
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6]|tr)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
 const readableBody = computed(() => {
   const raw = mrDetails.value?.body ?? ''
   if (!raw) return mrSelected.value?.description ?? ''
-  return raw
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/[#>*_`~]+/g, '')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
+  return stripHtmlToText(raw).replace(/[#>*_`~]+/g, '').trim()
+})
+
+const readableCfBody = computed(() => {
+  const raw = cfDescription.value
+  if (!raw) return cfSelected.value?.summary ?? ''
+  return stripHtmlToText(raw) || cfSelected.value?.summary || ''
 })
 
 function formatCategoryLabel(raw: string): string {
@@ -298,6 +335,10 @@ function formatCategoryLabel(raw: string): string {
 }
 
 function toggleArrayItem(arr: string[], value: string): string[] {
+  return arr.includes(value) ? arr.filter((x) => x !== value) : [...arr, value]
+}
+
+function toggleNumberItem(arr: number[], value: number): number[] {
   return arr.includes(value) ? arr.filter((x) => x !== value) : [...arr, value]
 }
 
@@ -311,6 +352,17 @@ async function checkCfKey() {
   }
 }
 
+async function loadCfCategories() {
+  if (!props.isTauri || !cfKeyConfigured.value) return
+  try {
+    cfCategories.value = await invoke<CurseForgeCategory[]>('fetch_curseforge_categories', {
+      classId: cfClassId.value,
+    })
+  } catch {
+    cfCategories.value = []
+  }
+}
+
 async function saveInlineCfKey() {
   const key = cfKeyInput.value.trim()
   if (!props.isTauri || !key) return
@@ -321,6 +373,7 @@ async function saveInlineCfKey() {
     cfKeyInput.value = ''
     await checkCfKey()
     if (cfKeyConfigured.value) {
+      void loadCfCategories()
       void runSearch()
     }
   } catch (e) {
@@ -384,15 +437,21 @@ async function runSearch() {
       return
     }
     cfSelected.value = null
+    cfDescription.value = ''
     cfFiles.value = []
     selectedCfFileId.value = null
     try {
+      const cfLoaders =
+        props.category === 'mods'
+          ? selectedLoaders.value.filter((id) => PRIMARY_LOADERS.some((p) => p.id === id))
+          : []
       cfHits.value = await invoke<CfHit[]>('search_curseforge', {
         query: query.value.trim(),
         classId: cfClassId.value,
         gameVersion: selectedGameVersions.value[0] ?? null,
-        loader: props.category === 'mods' ? (selectedLoaders.value[0] ?? null) : null,
-        sortBy: sortBy.value,
+        loaders: cfLoaders,
+        categoryIds: selectedCfCategories.value,
+        sortField: cfSortField.value,
         limit: 30,
       })
     } catch (e) {
@@ -437,21 +496,31 @@ async function selectMrHit(hit: ModrinthHit) {
 
 async function selectCfHit(hit: CfHit) {
   cfSelected.value = hit
+  cfDescription.value = ''
   cfFiles.value = []
   selectedCfFileId.value = null
   loadingCfFiles.value = true
   errorMsg.value = null
   try {
-    const files = await invoke<CfFile[]>('list_curseforge_files', {
-      modId: hit.id,
-      gameVersion: selectedGameVersions.value[0] ?? null,
-    })
+    const [files, desc] = await Promise.all([
+      invoke<CfFile[]>('list_curseforge_files', {
+        modId: hit.id,
+        gameVersion: selectedGameVersions.value[0] ?? null,
+      }),
+      invoke<string>('fetch_curseforge_description', {
+        modId: hit.id,
+      }).catch(() => ''),
+    ])
+    if (cfSelected.value?.id !== hit.id) return
     cfFiles.value = files
+    cfDescription.value = desc
     selectedCfFileId.value = filteredCfFiles.value[0]?.id ?? files[0]?.id ?? null
   } catch (e) {
     errorMsg.value = String(e)
   } finally {
-    loadingCfFiles.value = false
+    if (cfSelected.value?.id === hit.id) {
+      loadingCfFiles.value = false
+    }
   }
 }
 
@@ -493,6 +562,7 @@ function toggleSelectForDownload() {
 
 function clearAllFilters() {
   selectedCategories.value = []
+  selectedCfCategories.value = []
   selectedLoaders.value = []
   selectedGameVersions.value = []
   envClient.value = false
@@ -569,6 +639,9 @@ watch(source, async (src) => {
   errorMsg.value = null
   if (src === 'curseforge') {
     await checkCfKey()
+    if (cfKeyConfigured.value && cfCategories.value.length === 0) {
+      void loadCfCategories()
+    }
   }
   void runSearch()
 })
@@ -581,21 +654,44 @@ watch([relRelease, relBeta, relAlpha], () => {
   }
 })
 
+function scheduleSearch() {
+  if (!props.isTauri) return
+  if (searchTimer !== null) window.clearTimeout(searchTimer)
+  searchTimer = window.setTimeout(() => {
+    void runSearch()
+  }, 350)
+}
+
 watch(
-  [query, sortBy, selectedCategories, selectedLoaders, selectedGameVersions, envClient, envServer, openSourceOnly],
+  [query, selectedLoaders, selectedGameVersions],
   () => {
-    if (!props.isTauri) return
-    if (searchTimer !== null) window.clearTimeout(searchTimer)
-    searchTimer = window.setTimeout(() => {
-      void runSearch()
-    }, 350)
+    scheduleSearch()
   },
   { deep: true },
 )
 
-onMounted(() => {
-  void checkCfKey()
+watch(
+  [sortBy, selectedCategories, envClient, envServer, openSourceOnly],
+  () => {
+    if (source.value === 'modrinth') scheduleSearch()
+  },
+  { deep: true },
+)
+
+watch(
+  [cfSortField, selectedCfCategories],
+  () => {
+    if (source.value === 'curseforge') scheduleSearch()
+  },
+  { deep: true },
+)
+
+onMounted(async () => {
   void loadFilterMetadata()
+  await checkCfKey()
+  if (cfKeyConfigured.value) {
+    void loadCfCategories()
+  }
   void runSearch()
 })
 
@@ -781,7 +877,7 @@ onBeforeUnmount(() => {
                 </button>
               </div>
 
-              <!-- Categories (Modrinth dynamic tags) -->
+              <!-- Categories (Modrinth dynamic tags or CurseForge FlameAPI categories) -->
               <div v-if="source === 'modrinth' && availableCategories.length > 0" class="space-y-1.5">
                 <div class="font-semibold text-[#D4D4D8]">Categories</div>
                 <div class="max-h-40 space-y-1 overflow-y-auto pr-1">
@@ -799,6 +895,23 @@ onBeforeUnmount(() => {
                   </label>
                 </div>
               </div>
+              <div v-else-if="source === 'curseforge' && cfCategories.length > 0" class="space-y-1.5">
+                <div class="font-semibold text-[#D4D4D8]">Categories</div>
+                <div class="max-h-44 space-y-1 overflow-y-auto pr-1">
+                  <label
+                    v-for="cat in cfCategories"
+                    :key="cat.id"
+                    class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]"
+                  >
+                    <input
+                      type="checkbox"
+                      :checked="selectedCfCategories.includes(cat.id)"
+                      @change="selectedCfCategories = toggleNumberItem(selectedCfCategories, cat.id)"
+                    />
+                    <span>{{ cat.name }}</span>
+                  </label>
+                </div>
+              </div>
 
               <!-- Loaders -->
               <div v-if="category === 'mods'" class="space-y-1.5 border-t border-[#22222B] pt-2">
@@ -811,23 +924,25 @@ onBeforeUnmount(() => {
                   />
                   <span>{{ l.label }}</span>
                 </label>
-                <button
-                  type="button"
-                  class="mt-0.5 text-left text-[10px] text-[#34D399] hover:underline"
-                  @click="showMoreLoaders = !showMoreLoaders"
-                >
-                  {{ showMoreLoaders ? 'Show Less' : 'Show More' }}
-                </button>
-                <div v-if="showMoreLoaders" class="space-y-1 pt-0.5">
-                  <label v-for="l in EXTENDED_LOADERS" :key="l.id" class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]">
-                    <input
-                      type="checkbox"
-                      :checked="selectedLoaders.includes(l.id)"
-                      @change="selectedLoaders = toggleArrayItem(selectedLoaders, l.id)"
-                    />
-                    <span>{{ l.label }}</span>
-                  </label>
-                </div>
+                <template v-if="source === 'modrinth'">
+                  <button
+                    type="button"
+                    class="mt-0.5 text-left text-[10px] text-[#34D399] hover:underline"
+                    @click="showMoreLoaders = !showMoreLoaders"
+                  >
+                    {{ showMoreLoaders ? 'Show Less' : 'Show More' }}
+                  </button>
+                  <div v-if="showMoreLoaders" class="space-y-1 pt-0.5">
+                    <label v-for="l in EXTENDED_LOADERS" :key="l.id" class="flex cursor-pointer items-center gap-2 text-[#E4E4E7]">
+                      <input
+                        type="checkbox"
+                        :checked="selectedLoaders.includes(l.id)"
+                        @change="selectedLoaders = toggleArrayItem(selectedLoaders, l.id)"
+                      />
+                      <span>{{ l.label }}</span>
+                    </label>
+                  </div>
+                </template>
               </div>
 
               <!-- Versions -->
@@ -1062,8 +1177,8 @@ onBeforeUnmount(() => {
                     </button>
                   </div>
                 </div>
-                <div v-if="loadingCfFiles" class="text-[#71717A]">Loading CurseForge files...</div>
-                <div v-else class="text-[12px] leading-relaxed text-[#D4D4D8]">{{ cfSelected.summary }}</div>
+                <div v-if="loadingCfFiles" class="text-[#71717A]">Loading CurseForge description & files...</div>
+                <div v-else class="whitespace-pre-wrap text-[12px] leading-relaxed text-[#D4D4D8]">{{ readableCfBody }}</div>
               </template>
 
               <div v-else class="flex h-full items-center justify-center text-[#71717A]">
@@ -1075,6 +1190,7 @@ onBeforeUnmount(() => {
           <!-- Bottom Control Row: Sort | Version selected | Select mod for download -->
           <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 pt-1">
             <select
+              v-if="source === 'modrinth'"
               v-model="sortBy"
               class="rounded-[8px] border border-[#262632] bg-[#111116] px-3 py-1.5 text-[12px] text-[#FAFAFA]"
             >
@@ -1083,6 +1199,20 @@ onBeforeUnmount(() => {
               <option value="follows">Sort by Follows</option>
               <option value="updated">Sort by Last Updated</option>
               <option value="newest">Sort by Newest</option>
+            </select>
+            <select
+              v-else
+              v-model.number="cfSortField"
+              class="rounded-[8px] border border-[#262632] bg-[#111116] px-3 py-1.5 text-[12px] text-[#FAFAFA]"
+            >
+              <option :value="1">Sort by Featured</option>
+              <option :value="2">Sort by Popularity</option>
+              <option :value="3">Sort by Last Updated</option>
+              <option :value="4">Sort by Name</option>
+              <option :value="5">Sort by Author</option>
+              <option :value="6">Sort by Downloads</option>
+              <option :value="7">Sort by Category</option>
+              <option :value="8">Sort by Game Version</option>
             </select>
 
             <div class="flex min-w-0 flex-1 items-center justify-end gap-2">
