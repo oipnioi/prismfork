@@ -714,7 +714,7 @@ fn view_create_custom(app: &App, p: Palette) -> Element<'_, Message> {
             .text_size(13),
         ]
         .spacing(16)
-        .align_y(Alignment::Bottom),
+        .align_y(Alignment::End),
         Space::with_height(10),
         row![
             button(
