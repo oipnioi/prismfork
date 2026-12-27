@@ -12,8 +12,9 @@ mod views;
 
 use app_state::{
     cf_class_id_for_tab, modrinth_project_type_for_tab, ActiveModal, App, AppCore, BedrockEditTab,
-    BedrockPackTab, CreateSource, CurseForgeSortOption, EditTab, EditionFilter, IconCategory,
-    Message, ModProvider, ModrinthSortOption, NavTab, RunningServerHandle, SettingsTab, SortMode,
+    BedrockPackTab, CreateProgressState, CreateSource, CurseForgeSortOption, EditTab,
+    EditionFilter, IconCategory, Message, ModProvider, ModrinthSortOption, NavTab,
+    RunningServerHandle, SettingsTab, SortMode,
 };
 use iced::widget::{image, text_editor};
 use iced::window;
