@@ -1182,8 +1182,8 @@ fn view_create_custom(app: &App, p: Palette) -> Element<'_, Message> {
     } else if app.loader_versions.is_empty() {
         container(
             text(app.tr(
-                "No loader versions available yet (select Fabric/Quilt or click Refresh).",
-                "Chưa có phiên bản loader (chọn Fabric/Quilt hoặc nhấn Làm mới)."
+                "No loader versions available yet (select Fabric/Quilt/Forge/NeoForge or click Refresh).",
+                "Chưa có phiên bản loader (chọn Fabric/Quilt/Forge/NeoForge hoặc nhấn Làm mới)."
             ))
             .size(13)
             .color(p.text_muted),
@@ -1321,6 +1321,14 @@ fn view_create_external(app: &App, p: Palette) -> Element<'_, Message> {
                         ]
                         .spacing(3)
                         .width(Length::Fill),
+                        button(text(app.tr("Install", "Cài đặt")).size(12).color(Color::WHITE))
+                            .on_press_maybe((!app.creating).then_some(Message::InstallExternalPack {
+                                source: app.create_source,
+                                pack_id: hit.id.clone(),
+                                name: hit.name.clone(),
+                            }))
+                            .padding([7, 12])
+                            .style(theme::primary_btn(p)),
                         button(text(app.tr("Open Page", "Mở trang")).size(12))
                             .on_press_maybe(hit.url.clone().map(Message::OpenExternalUrl))
                             .padding([7, 12])
@@ -2302,30 +2310,7 @@ fn view_edit_instance(app: &App, p: Palette) -> Element<'_, Message> {
     }
 
     let center: Element<'_, Message> = match app.edit_tab {
-        EditTab::Version => column![
-            text(app.tr("Instance Details", "Thông tin bản chơi")).size(16).color(p.text),
-            text(format!("ID: {}", inst.id)).size(13).color(p.text_muted),
-            text(format!("Edition: {}", inst.edition)).size(13).color(p.text_soft),
-            text(format!("Minecraft: {}", inst.game_version)).size(13).color(p.text_soft),
-            text(format!(
-                "Loader: {} {}",
-                inst.loader,
-                inst.loader_version.as_deref().unwrap_or("")
-            ))
-            .size(13)
-            .color(p.text_soft),
-            text(format!("Directory: {}", inst.instance_dir.as_deref().unwrap_or("(none)")))
-                .size(12)
-                .color(p.text_muted),
-            button(text(app.tr("Change Icon...", "Đổi biểu tượng...")).size(13))
-                .on_press(Message::OpenIconPicker {
-                    target_create: false,
-                })
-                .padding([8, 14])
-                .style(theme::ghost_btn(p, false)),
-        ]
-        .spacing(10)
-        .into(),
+        EditTab::Version => view_edit_version_tab(app, p, inst),
         EditTab::Mods | EditTab::ResourcePacks | EditTab::ShaderPacks | EditTab::DataPacks => {
             let mut list = column![].spacing(6);
             if app.edit_tab == EditTab::Mods && !app.edit_mod_updates.is_empty() {
@@ -2897,16 +2882,7 @@ fn view_settings(app: &App, p: Palette) -> Element<'_, Message> {
         SettingsTab::Accounts => view_settings_accounts(app, p),
         SettingsTab::Services => view_settings_services(app, p),
         SettingsTab::Tools => view_settings_tools(app, p),
-        SettingsTab::Proxy => view_settings_kv(
-            app,
-            p,
-            &[
-                ("proxy_type", "Proxy Type (none / http / socks5)", "none"),
-                ("proxy_host", "Proxy Host", ""),
-                ("proxy_port", "Proxy Port", ""),
-                ("proxy_user", "Proxy Username", ""),
-            ],
-        ),
+        SettingsTab::Proxy => view_settings_proxy(app, p),
         SettingsTab::About => n2_views::view_settings_about(app, p),
     };
 
@@ -3417,6 +3393,12 @@ fn view_modal_overlay(app: &App, p: Palette) -> Element<'_, Message> {
         ActiveModal::CoopInfo => view_coop_modal(app, p),
         ActiveModal::NewServer => n2_views::view_new_server_modal(app, p),
         ActiveModal::RenameInstance { draft, .. } => n2_views::view_rename_modal(app, p, draft),
+        ActiveModal::ExportOptions { name, .. } => view_export_modal(app, p, name),
+        ActiveModal::CfBlockedSummary {
+            pack_name,
+            downloaded,
+            blocked_files,
+        } => view_cf_blocked_modal(app, p, pack_name, *downloaded, blocked_files),
     };
 
     let backdrop = mouse_area(
@@ -4315,6 +4297,390 @@ fn view_coop_modal(app: &App, p: Palette) -> Element<'_, Message> {
     )
     .padding(20)
     .width(460)
+    .style(theme::panel_style(p))
+    .into()
+}
+
+fn view_edit_version_tab<'a>(
+    app: &'a App,
+    p: Palette,
+    inst: &'a InstanceRecord,
+) -> Element<'a, Message> {
+    let mut mc_options: Vec<String> = Vec::new();
+    if !app.edit_game_version.is_empty() {
+        mc_options.push(app.edit_game_version.clone());
+    }
+    for v in &app.mojang_versions {
+        if v.version_type == "release" && !mc_options.iter().any(|x| x == &v.id) {
+            mc_options.push(v.id.clone());
+        }
+    }
+
+    let loader_options = [
+        ("vanilla", "Vanilla"),
+        ("fabric", "Fabric"),
+        ("quilt", "Quilt"),
+        ("forge", "Forge"),
+        ("neoforge", "NeoForge"),
+    ];
+    let mut loader_row = row![].spacing(6);
+    for (id, label) in loader_options {
+        let active = app.edit_loader.eq_ignore_ascii_case(id);
+        loader_row = loader_row.push(
+            button(text(label).size(12))
+                .on_press(Message::EditLoaderChanged(id.to_string()))
+                .padding([6, 12])
+                .style(theme::ghost_btn(p, active)),
+        );
+    }
+
+    let mut loader_ver_options: Vec<String> = Vec::new();
+    if !app.edit_loader_version.is_empty() {
+        loader_ver_options.push(app.edit_loader_version.clone());
+    }
+    for lv in &app.edit_loader_versions {
+        if !loader_ver_options.iter().any(|x| x == &lv.version) {
+            loader_ver_options.push(lv.version.clone());
+        }
+    }
+
+    let loader_ver_section: Element<'_, Message> = if app.edit_loader == "vanilla" {
+        text(app.tr(
+            "Vanilla uses no mod loader.",
+            "Vanilla không sử dụng mod loader.",
+        ))
+        .size(12)
+        .color(p.text_muted)
+        .into()
+    } else {
+        row![
+            pick_list(
+                loader_ver_options,
+                (!app.edit_loader_version.is_empty()).then(|| app.edit_loader_version.clone()),
+                Message::EditLoaderVersionChanged,
+            )
+            .placeholder(if app.edit_loader_loading {
+                app.tr("Loading versions...", "Đang tải phiên bản...")
+            } else {
+                app.tr("Select loader version", "Chọn phiên bản loader")
+            })
+            .text_size(12)
+            .padding([7, 10])
+            .width(260)
+            .style(theme::pick_style(p)),
+            text_input(
+                app.tr("Or type loader version...", "Hoặc nhập phiên bản..."),
+                &app.edit_loader_version,
+            )
+            .on_input(Message::EditLoaderVersionChanged)
+            .size(12)
+            .padding([7, 10])
+            .width(200)
+            .style(theme::input_style(p)),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into()
+    };
+
+    column![
+        text(app.tr("Version & Mod Loader", "Phiên bản & Mod Loader"))
+            .size(16)
+            .color(p.text),
+        container(
+            column![
+                text(app.tr("Minecraft Version", "Phiên bản Minecraft"))
+                    .size(12)
+                    .color(p.text_muted),
+                row![
+                    pick_list(
+                        mc_options,
+                        (!app.edit_game_version.is_empty()).then(|| app.edit_game_version.clone()),
+                        Message::EditGameVersionChanged,
+                    )
+                    .placeholder(app.tr("Select MC version", "Chọn phiên bản MC"))
+                    .text_size(12)
+                    .padding([7, 10])
+                    .width(200)
+                    .style(theme::pick_style(p)),
+                    text_input("1.21.4", &app.edit_game_version)
+                        .on_input(Message::EditGameVersionChanged)
+                        .size(12)
+                        .padding([7, 10])
+                        .width(150)
+                        .style(theme::input_style(p)),
+                    button(text(app.tr("Refresh", "Làm mới")).size(12))
+                        .on_press(Message::RefreshEditVersions)
+                        .padding([7, 12])
+                        .style(theme::dock_action_btn(p)),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+                text(app.tr("Mod Loader", "Bộ nạp Mod"))
+                    .size(12)
+                    .color(p.text_muted),
+                loader_row,
+                text(app.tr("Loader Version", "Phiên bản Loader"))
+                    .size(12)
+                    .color(p.text_muted),
+                loader_ver_section,
+                row![
+                    button(
+                        text(app.tr("Add Local Mod JAR...", "Thêm Mod JAR..."))
+                            .size(12),
+                    )
+                    .on_press(Message::AddLocalModJar)
+                    .padding([7, 14])
+                    .style(theme::dock_action_btn(p)),
+                    button(
+                        text(app.tr("Save Version Changes", "Lưu thay đổi phiên bản"))
+                            .size(12)
+                            .color(Color::WHITE),
+                    )
+                    .on_press(Message::SaveEditInstance)
+                    .padding([7, 14])
+                    .style(theme::primary_btn(p)),
+                ]
+                .spacing(8),
+            ]
+            .spacing(10),
+        )
+        .padding(14)
+        .width(Length::Fill)
+        .style(theme::card_style(p, false)),
+        text(format!("ID: {}", inst.id)).size(12).color(p.text_muted),
+        text(format!(
+            "Edition: {} · Directory: {}",
+            inst.edition,
+            inst.instance_dir.as_deref().unwrap_or("(none)")
+        ))
+        .size(12)
+        .color(p.text_muted),
+        button(text(app.tr("Change Icon...", "Đổi biểu tượng...")).size(13))
+            .on_press(Message::OpenIconPicker {
+                target_create: false,
+            })
+            .padding([8, 14])
+            .style(theme::ghost_btn(p, false)),
+    ]
+    .spacing(10)
+    .into()
+}
+
+fn view_settings_proxy(app: &App, p: Palette) -> Element<'_, Message> {
+    let pw_badge = if app.proxy_password_configured {
+        app.tr(
+            "Proxy Password: Stored in OS keyring",
+            "Mật khẩu Proxy: Đã lưu trong OS keyring",
+        )
+    } else {
+        app.tr("Proxy Password: Not set", "Mật khẩu Proxy: Chưa đặt")
+    };
+    column![
+        view_settings_kv(
+            app,
+            p,
+            &[
+                (
+                    "proxy_type",
+                    "Proxy Type (none / http / https; SOCKS5 unavailable)",
+                    "none",
+                ),
+                ("proxy_host", "Proxy Host", ""),
+                ("proxy_port", "Proxy Port", ""),
+                ("proxy_user", "Proxy Username", ""),
+            ],
+        ),
+        Space::with_height(4),
+        container(text(pw_badge).size(12).color(if app.proxy_password_configured {
+            p.accent_text
+        } else {
+            p.text_muted
+        }))
+        .padding([5, 10])
+        .style(theme::badge_style(
+            if app.proxy_password_configured {
+                p.accent_soft
+            } else {
+                p.surface_hover
+            },
+            if app.proxy_password_configured {
+                p.accent_border
+            } else {
+                p.rail_border
+            },
+            if app.proxy_password_configured {
+                p.accent_text
+            } else {
+                p.text_muted
+            },
+        )),
+        column![
+            text(app.tr(
+                "Proxy Password (OS keyring only, never stored in SQLite)",
+                "Mật khẩu Proxy (chỉ lưu trong OS keyring, không lưu SQLite)",
+            ))
+            .size(13)
+            .color(p.text_muted),
+            row![
+                text_input(
+                    app.tr(
+                        "Leave empty to keep saved password...",
+                        "Để trống để giữ mật khẩu đã lưu...",
+                    ),
+                    &app.proxy_password_draft,
+                )
+                .on_input(Message::ProxyPasswordDraftChanged)
+                .secure(true)
+                .size(13)
+                .padding([8, 12])
+                .width(340)
+                .style(theme::input_style(p)),
+                button(text(app.tr("Clear Saved", "Xoá mật khẩu")).size(12))
+                    .on_press_maybe(
+                        app.proxy_password_configured
+                            .then_some(Message::ClearProxyPassword),
+                    )
+                    .padding([8, 12])
+                    .style(theme::danger_btn(p)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(4),
+        text(app.tr(
+            "Click Apply above to validate and apply proxy settings immediately.",
+            "Nhấn Áp dụng ở trên để kiểm tra và áp dụng proxy ngay lập tức.",
+        ))
+        .size(12)
+        .color(p.text_muted),
+    ]
+    .spacing(10)
+    .into()
+}
+
+fn view_export_modal<'a>(app: &'a App, p: Palette, name: &str) -> Element<'a, Message> {
+    let opts = &app.export_opts;
+    container(
+        column![
+            row![
+                text(format!("{} — {}", app.tr("Export ZIP", "Xuất ZIP"), truncate(name, 26)))
+                    .size(17)
+                    .color(p.text)
+                    .width(Length::Fill),
+                button(ui_icon(ui_icons::UI_CLOSE, 12.0, p.text_soft))
+                    .on_press(Message::CloseModal)
+                    .padding([4, 6])
+                    .style(theme::ghost_btn(p, false)),
+            ]
+            .align_y(Alignment::Center),
+            text(app.tr(
+                "Choose which folders and files to include:",
+                "Chọn thư mục và tệp muốn đưa vào tệp ZIP:",
+            ))
+            .size(13)
+            .color(p.text_muted),
+            checkbox("Mods", opts.include_mods)
+                .on_toggle(Message::ExportOptModsToggled)
+                .text_size(13),
+            checkbox("Config", opts.include_config)
+                .on_toggle(Message::ExportOptConfigToggled)
+                .text_size(13),
+            checkbox(
+                app.tr("Resource / Shader / Data Packs", "Gói tài nguyên / Shader / Dữ liệu"),
+                opts.include_packs,
+            )
+            .on_toggle(Message::ExportOptPacksToggled)
+            .text_size(13),
+            checkbox(
+                app.tr("Saves (Worlds)", "Thế giới (Saves)"),
+                opts.include_saves,
+            )
+            .on_toggle(Message::ExportOptSavesToggled)
+            .text_size(13),
+            checkbox(
+                app.tr("Screenshots", "Ảnh chụp màn hình"),
+                opts.include_screenshots,
+            )
+            .on_toggle(Message::ExportOptScreenshotsToggled)
+            .text_size(13),
+            checkbox("options.txt", opts.include_options_txt)
+                .on_toggle(Message::ExportOptOptionsTxtToggled)
+                .text_size(13),
+            row![
+                Space::with_width(Length::Fill),
+                button(text(app.tr("Cancel", "Huỷ")).size(13))
+                    .on_press(Message::CloseModal)
+                    .padding([8, 16])
+                    .style(theme::ghost_btn(p, false)),
+                button(text(app.tr("Export ZIP", "Xuất ZIP")).size(13).color(Color::WHITE))
+                    .on_press(Message::ConfirmExportInstance)
+                    .padding([8, 16])
+                    .style(theme::primary_btn(p)),
+            ]
+            .spacing(10),
+        ]
+        .spacing(10),
+    )
+    .padding(20)
+    .width(420)
+    .style(theme::panel_style(p))
+    .into()
+}
+
+fn view_cf_blocked_modal<'a>(
+    app: &'a App,
+    p: Palette,
+    pack_name: &str,
+    downloaded: usize,
+    blocked_files: &'a [String],
+) -> Element<'a, Message> {
+    let mut list = column![].spacing(6);
+    for entry in blocked_files {
+        list = list.push(
+            container(text(entry.clone()).size(12).color(p.text_soft))
+                .padding([6, 10])
+                .width(Length::Fill)
+                .style(theme::card_style(p, false)),
+        );
+    }
+
+    container(
+        column![
+            row![
+                text(app.tr(
+                    "CurseForge Blocked Files",
+                    "Tệp CurseForge bị chặn tải",
+                ))
+                .size(17)
+                .color(p.warning)
+                .width(Length::Fill),
+                button(ui_icon(ui_icons::UI_CLOSE, 12.0, p.text_soft))
+                    .on_press(Message::CloseModal)
+                    .padding([4, 6])
+                    .style(theme::ghost_btn(p, false)),
+            ]
+            .align_y(Alignment::Center),
+            text(format!(
+                "\"{}\" installed {downloaded} mod(s), but {} file(s) have third-party downloads disabled on CurseForge:",
+                truncate(pack_name, 30),
+                blocked_files.len()
+            ))
+            .size(13)
+            .color(p.text_soft),
+            scrollable(list).height(220),
+            row![
+                Space::with_width(Length::Fill),
+                button(text(app.tr("Close", "Đóng")).size(13).color(Color::WHITE))
+                    .on_press(Message::CloseModal)
+                    .padding([8, 16])
+                    .style(theme::primary_btn(p)),
+            ],
+        ]
+        .spacing(12),
+    )
+    .padding(20)
+    .width(540)
     .style(theme::panel_style(p))
     .into()
 }

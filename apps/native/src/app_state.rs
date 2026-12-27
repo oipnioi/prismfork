@@ -8,7 +8,7 @@ use prismfork_core::auth_msa::DeviceCodeResponse;
 use prismfork_core::bedrock_runtime::BedrockCatalogEntry;
 use prismfork_core::curseforge::{CurseForgeCategory, CurseForgeFileEntry, CurseForgeModHit};
 use prismfork_core::db::{AccountRecord, InstanceRecord, JavaInstallRecord, PlaytimeStats};
-use prismfork_core::instance_ops::ContentItem;
+use prismfork_core::instance_ops::{ContentItem, ExportOptions};
 use prismfork_core::loaders::LoaderVersionEntry;
 use prismfork_core::meta::MojangVersionSummary;
 use prismfork_core::mod_bisect::ModBisectState;
@@ -363,6 +363,15 @@ pub enum ActiveModal {
         instance_id: String,
         draft: String,
     },
+    ExportOptions {
+        instance_id: String,
+        name: String,
+    },
+    CfBlockedSummary {
+        pack_name: String,
+        downloaded: usize,
+        blocked_files: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -411,6 +420,8 @@ pub enum Message {
         stats: PlaytimeStats,
         servers: Vec<LocalServerRecord>,
         cf_key_configured: bool,
+        proxy_password: Option<String>,
+        proxy_password_configured: bool,
     },
     InstancesReloaded(Result<Vec<InstanceRecord>, String>),
     AccountsReloaded(Result<Vec<AccountRecord>, String>),
@@ -440,6 +451,13 @@ pub enum Message {
     CopyInstance(String),
     CopyResult(Result<InstanceRecord, String>),
     ExportInstance(String),
+    ExportOptModsToggled(bool),
+    ExportOptConfigToggled(bool),
+    ExportOptPacksToggled(bool),
+    ExportOptSavesToggled(bool),
+    ExportOptScreenshotsToggled(bool),
+    ExportOptOptionsTxtToggled(bool),
+    ConfirmExportInstance,
     ExportResult(Result<String, String>),
     PromptChangeGroup(String),
     ChangeGroupDraft(String),
@@ -510,6 +528,12 @@ pub enum Message {
     PackTypeBetaToggled(bool),
     PackTypeAlphaToggled(bool),
     InstallSelectedModpack,
+    CfModpackFinished(Result<(InstanceRecord, usize, Vec<String>), String>),
+    InstallExternalPack {
+        source: CreateSource,
+        pack_id: String,
+        name: String,
+    },
 
     // Import modpack
     ImportPathChanged(String),
@@ -525,6 +549,13 @@ pub enum Message {
     EditGroupChanged(String),
     EditMemoryChanged(String),
     EditJavaPathChanged(String),
+    EditGameVersionChanged(String),
+    EditLoaderChanged(String),
+    EditLoaderVersionChanged(String),
+    RefreshEditVersions,
+    EditLoaderVersionsLoaded(Result<Vec<LoaderVersionEntry>, String>),
+    AddLocalModJar,
+    LocalModJarPicked(Result<Option<String>, String>),
     EditNotesAction(text_editor::Action),
     SaveEditInstance,
     SaveEditFinished(Result<InstanceRecord, String>),
@@ -610,7 +641,10 @@ pub enum Message {
     SetRadius(f32),
     SettingDraftChanged(String, String),
     SaveAllSettings,
-    SettingsSaved(Result<(), String>),
+    SettingsSaved(Result<bool, String>),
+    ProxyPasswordDraftChanged(String),
+    ClearProxyPassword,
+    ProxyPasswordCleared(Result<(), String>),
     ResetAppearance,
 
     // Java
@@ -761,6 +795,13 @@ pub enum Message {
     ClearEditLog,
     CopyEditLog,
     EditLogSearchChanged(String),
+
+    // Keyboard shortcuts matching context menu hints
+    ShortcutKillSelected,
+    ShortcutEditSelected,
+    ShortcutGroupSelected,
+    ShortcutCopySelected,
+    ShortcutDeleteSelected,
 }
 
 pub struct App {
@@ -852,6 +893,11 @@ pub struct App {
     pub edit_group: String,
     pub edit_memory: String,
     pub edit_java_path: String,
+    pub edit_game_version: String,
+    pub edit_loader: String,
+    pub edit_loader_version: String,
+    pub edit_loader_versions: Vec<LoaderVersionEntry>,
+    pub edit_loader_loading: bool,
     pub edit_notes_content: text_editor::Content,
     pub edit_icon_key: String,
     pub edit_content: Vec<ContentItem>,
@@ -900,6 +946,9 @@ pub struct App {
     pub settings_search: String,
     pub offline_username: String,
     pub cf_key_draft: String,
+    pub proxy_password_draft: String,
+    pub proxy_password_configured: bool,
+    pub export_opts: ExportOptions,
     pub msa_device: Option<DeviceCodeResponse>,
     pub msa_polling: bool,
     pub msa_ticks: u32,

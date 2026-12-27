@@ -16,17 +16,20 @@ use app_state::{
     EditionFilter, IconCategory, Message, ModProvider, ModrinthSortOption, NavTab,
     RunningServerHandle, SettingsTab, SortMode,
 };
+use iced::event::{self, Event, Status};
+use iced::keyboard;
 use iced::widget::{image, text_editor};
 use iced::window;
 use iced::{Element, Subscription, Task, Theme};
 use icons::IconCache;
+use prismfork_core::archive_path;
 use prismfork_core::auth_msa::{self, DevicePollResult};
 use prismfork_core::bedrock_runtime::{self, BedrockInstanceMeta};
 use prismfork_core::curseforge;
 use prismfork_core::db::{self, InstanceUpdateParams, NewInstanceParams};
 use prismfork_core::instance_ops;
 use prismfork_core::java;
-use prismfork_core::launch::{self, QuickPlayTarget};
+use prismfork_core::launch::{self, ExtraLaunchOptions, QuickPlayTarget};
 use prismfork_core::loaders;
 use prismfork_core::mc_runtime::{self, LaunchAuthContext};
 use prismfork_core::meta;
@@ -42,12 +45,14 @@ use prismfork_core::thirdparty_packs;
 use prismfork_core::updater;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use theme::{Palette, UiMode};
 use tokio::sync::{mpsc, oneshot};
 
 const CURSEFORGE_KEYRING_NAME: &str = "curseforge_api_key";
+const PROXY_PASSWORD_KEYRING_NAME: &str = "proxy_password";
 const PAGE_LIMIT: u32 = 24;
 const APP_ICON_PNG: &[u8] = include_bytes!("../../desktop/src-tauri/icons/64x64.png");
 
@@ -190,6 +195,11 @@ fn init_app(core: Arc<AppCore>) -> (App, Task<Message>) {
         edit_group: String::new(),
         edit_memory: "2048".to_string(),
         edit_java_path: String::new(),
+        edit_game_version: String::new(),
+        edit_loader: "vanilla".to_string(),
+        edit_loader_version: String::new(),
+        edit_loader_versions: Vec::new(),
+        edit_loader_loading: false,
         edit_notes_content: text_editor::Content::new(),
         edit_icon_key: "grass".to_string(),
         edit_content: Vec::new(),
@@ -228,6 +238,9 @@ fn init_app(core: Arc<AppCore>) -> (App, Task<Message>) {
         settings_search: String::new(),
         offline_username: String::new(),
         cf_key_draft: String::new(),
+        proxy_password_draft: String::new(),
+        proxy_password_configured: false,
+        export_opts: instance_ops::ExportOptions::default(),
         msa_device: None,
         msa_polling: false,
         msa_ticks: 0,
@@ -298,6 +311,12 @@ fn init_app(core: Arc<AppCore>) -> (App, Task<Message>) {
                 .ok()
                 .flatten();
             let cf_key_configured = curseforge::resolve_api_key(stored_cf.as_deref()).is_some();
+            let proxy_password = secrets::load_named_secret(PROXY_PASSWORD_KEYRING_NAME)
+                .await
+                .ok()
+                .flatten();
+            let proxy_password_configured =
+                proxy_password.as_deref().is_some_and(|s| !s.is_empty());
             Message::InitialLoaded {
                 instances,
                 accounts,
@@ -306,6 +325,8 @@ fn init_app(core: Arc<AppCore>) -> (App, Task<Message>) {
                 stats,
                 servers,
                 cf_key_configured,
+                proxy_password,
+                proxy_password_configured,
             }
         },
         std::convert::identity,
@@ -319,7 +340,7 @@ fn theme_of(app: &App) -> Theme {
 }
 
 fn subscription(app: &App) -> Subscription<Message> {
-    if app.creating {
+    let timer = if app.creating {
         iced::time::every(Duration::from_millis(100)).map(|_| Message::Tick)
     } else if !app.running_ids.is_empty()
         || !app.running_server_ids.is_empty()
@@ -329,7 +350,47 @@ fn subscription(app: &App) -> Subscription<Message> {
         iced::time::every(Duration::from_millis(400)).map(|_| Message::Tick)
     } else {
         Subscription::none()
-    }
+    };
+    let keys = event::listen_with(|ev, status, _id| {
+        if status != Status::Ignored {
+            return None;
+        }
+        let Event::Keyboard(keyboard::Event::KeyPressed {
+            key,
+            modifiers,
+            repeat,
+            ..
+        }) = ev
+        else {
+            return None;
+        };
+        if repeat {
+            return None;
+        }
+        let ctrl = modifiers.control() || modifiers.command();
+        match key {
+            keyboard::Key::Character(c) if ctrl && !modifiers.alt() => {
+                if c.as_str().eq_ignore_ascii_case("k") {
+                    Some(Message::ShortcutKillSelected)
+                } else if c.as_str().eq_ignore_ascii_case("i") {
+                    Some(Message::ShortcutEditSelected)
+                } else if c.as_str().eq_ignore_ascii_case("g") {
+                    Some(Message::ShortcutGroupSelected)
+                } else if c.as_str().eq_ignore_ascii_case("d") {
+                    Some(Message::ShortcutCopySelected)
+                } else {
+                    None
+                }
+            }
+            keyboard::Key::Named(keyboard::key::Named::Delete | keyboard::key::Named::Backspace)
+                if !ctrl && !modifiers.alt() && !modifiers.shift() =>
+            {
+                Some(Message::ShortcutDeleteSelected)
+            }
+            _ => None,
+        }
+    });
+    Subscription::batch([timer, keys])
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -534,6 +595,102 @@ fn load_loader_versions_task(loader: String, mc_version: String) -> Task<Message
         },
         Message::LoaderVersionsLoaded,
     )
+}
+
+fn load_edit_loader_versions_task(loader: String, mc_version: String) -> Task<Message> {
+    if loader == "vanilla" || mc_version.is_empty() {
+        return Task::none();
+    }
+    Task::perform(
+        async move {
+            loaders::fetch_loader_versions(&loader, &mc_version)
+                .await
+                .map_err(|e| e.to_string())
+        },
+        Message::EditLoaderVersionsLoaded,
+    )
+}
+
+fn default_memory_mb(settings: &BTreeMap<String, String>) -> i64 {
+    settings
+        .get("default_memory_mb")
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(2048)
+        .clamp(512, 32768)
+}
+
+fn extra_launch_options_from_settings(settings: &BTreeMap<String, String>) -> ExtraLaunchOptions {
+    let window_width = settings
+        .get("window_width")
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .filter(|&w| w > 0);
+    let window_height = settings
+        .get("window_height")
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .filter(|&h| h > 0);
+    let extra_jvm_args = settings
+        .get("extra_jvm_args")
+        .map(|s| s.split_whitespace().map(ToString::to_string).collect())
+        .unwrap_or_default();
+    ExtraLaunchOptions {
+        window_width,
+        window_height,
+        extra_jvm_args,
+    }
+}
+
+fn build_proxy_config(
+    settings: &BTreeMap<String, String>,
+    password: Option<String>,
+) -> Option<meta::ProxyConfig> {
+    let kind = settings
+        .get("proxy_type")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    if kind.is_empty() || kind == "none" {
+        return None;
+    }
+    let host = settings
+        .get("proxy_host")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let port = settings
+        .get("proxy_port")
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .unwrap_or(0);
+    let username = settings
+        .get("proxy_user")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    Some(meta::ProxyConfig {
+        kind,
+        host,
+        port,
+        username,
+        password: password.filter(|p| !p.is_empty()),
+    })
+}
+
+fn normalize_pack_loader(raw: Option<&str>) -> &'static str {
+    match raw.unwrap_or("").trim().to_ascii_lowercase().as_str() {
+        "fabric" => "fabric",
+        "quilt" => "quilt",
+        "neoforge" => "neoforge",
+        "forge" => "forge",
+        _ => "vanilla",
+    }
+}
+
+fn shortcut_target(app: &App) -> Option<String> {
+    if app.active_nav == NavTab::Instances
+        && app.editing_instance_id.is_none()
+        && !app.creating
+        && matches!(app.modal, ActiveModal::None | ActiveModal::ContextMenu { .. })
+    {
+        app.selected_instance_id.clone()
+    } else {
+        None
+    }
 }
 
 fn load_edit_content_task(app: &App, tab: EditTab) -> Task<Message> {
@@ -1198,11 +1355,14 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             instances,
             accounts,
             java_installs,
-            settings,
+            mut settings,
             stats,
             servers,
             cf_key_configured,
+            proxy_password,
+            proxy_password_configured,
         } => {
+            settings.remove("proxy_password");
             if let Some(m) = settings.get("ui_mode")
                 && m == "light"
             {
@@ -1227,6 +1387,11 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             if let Some(op) = settings.get("wallpaper_opacity").and_then(|s| s.parse::<f32>().ok()) {
                 app.wallpaper_opacity = op.clamp(0.15, 0.95);
             }
+            app.create_memory = default_memory_mb(&settings).to_string();
+            let proxy_cfg = build_proxy_config(&settings, proxy_password);
+            if let Err(e) = meta::set_global_proxy(proxy_cfg) {
+                app.set_status(format!("Proxy not applied: {e}"), true);
+            }
             rebuild_palette(app);
             app.selected_instance_id = instances.first().map(|i| i.id.clone());
             app.selected_server_id = servers.first().map(|s| s.id.clone());
@@ -1237,6 +1402,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             app.stats = stats;
             app.servers = servers;
             app.cf_key_configured = cf_key_configured;
+            app.proxy_password_configured = proxy_password_configured;
             Task::none()
         }
         Message::InstancesReloaded(res) => {
@@ -1309,7 +1475,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             quick_play_server,
         } => {
             app.modal = ActiveModal::None;
-            if app.running_ids.contains(&id) {
+            if app.running_ids.contains(&id) || app.creating {
                 return Task::none();
             }
             let Some(inst) = app.instances.iter().find(|i| i.id == id).cloned() else {
@@ -1336,27 +1502,44 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             }
 
             app.running_ids.insert(id.clone());
-            app.set_status(format!("Preparing & launching {}...", inst.name), false);
+            begin_create_progress(
+                app,
+                format!("Preparing {}", inst.name),
+                "Checking Java & runtime metadata...",
+            );
             let quick_play = if let Some(w) = quick_play_world {
                 Some(QuickPlayTarget::Singleplayer(w))
             } else {
                 quick_play_server.map(QuickPlayTarget::Multiplayer)
             };
+            let extra_opts = extra_launch_options_from_settings(&app.settings);
 
             Task::perform(
                 async move {
-                    let result = launch_java_instance(core, inst, account, quick_play).await;
+                    let result =
+                        launch_java_instance(core, inst, account, quick_play, extra_opts).await;
                     (id, result)
                 },
                 |(id, result)| Message::LaunchResult { id, result },
             )
         }
         Message::LaunchResult { id, result } => {
+            if app.running_ids.contains(&id) {
+                finish_create_progress(app);
+            }
             match result {
                 Ok(msg) => app.set_status(msg, false),
                 Err(e) => {
                     app.running_ids.remove(&id);
-                    app.set_status(e, true);
+                    let is_abort = e.contains("Aborted");
+                    app.set_status(
+                        if is_abort {
+                            "Launch aborted.".to_string()
+                        } else {
+                            e
+                        },
+                        !is_abort,
+                    );
                 }
             }
             Task::none()
@@ -1424,10 +1607,47 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             }
         },
         Message::ExportInstance(id) => {
-            app.modal = ActiveModal::None;
-            let Some(inst) = app.instances.iter().find(|i| i.id == id).cloned() else {
+            if let Some(inst) = app.instances.iter().find(|i| i.id == id) {
+                app.modal = ActiveModal::ExportOptions {
+                    instance_id: inst.id.clone(),
+                    name: inst.name.clone(),
+                };
+            }
+            Task::none()
+        }
+        Message::ExportOptModsToggled(on) => {
+            app.export_opts.include_mods = on;
+            Task::none()
+        }
+        Message::ExportOptConfigToggled(on) => {
+            app.export_opts.include_config = on;
+            Task::none()
+        }
+        Message::ExportOptPacksToggled(on) => {
+            app.export_opts.include_packs = on;
+            Task::none()
+        }
+        Message::ExportOptSavesToggled(on) => {
+            app.export_opts.include_saves = on;
+            Task::none()
+        }
+        Message::ExportOptScreenshotsToggled(on) => {
+            app.export_opts.include_screenshots = on;
+            Task::none()
+        }
+        Message::ExportOptOptionsTxtToggled(on) => {
+            app.export_opts.include_options_txt = on;
+            Task::none()
+        }
+        Message::ConfirmExportInstance => {
+            let ActiveModal::ExportOptions { instance_id, .. } = app.modal.clone() else {
                 return Task::none();
             };
+            app.modal = ActiveModal::None;
+            let Some(inst) = app.instances.iter().find(|i| i.id == instance_id).cloned() else {
+                return Task::none();
+            };
+            let opts = app.export_opts.clone();
             let out_dir = app.core.data_dir.join("exports");
             Task::perform(
                 async move {
@@ -1439,7 +1659,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                     let slug = db::safe_instance_slug(&inst.name);
                     let out_zip = out_dir.join(format!("{slug}.zip"));
                     let saved = tokio::task::spawn_blocking(move || {
-                        instance_ops::export_instance_zip(&src_dir, &out_zip)
+                        instance_ops::export_instance_zip_with_options(&src_dir, &out_zip, &opts)
                     })
                     .await
                     .map_err(|e| e.to_string())
@@ -1688,7 +1908,11 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             let loader = app.create_loader.clone();
             let loader_version = (!app.create_loader_version.is_empty())
                 .then_some(app.create_loader_version.clone());
-            let memory_mb = app.create_memory.parse::<i64>().unwrap_or(2048).clamp(512, 32768);
+            let memory_mb = app
+                .create_memory
+                .parse::<i64>()
+                .unwrap_or_else(|_| default_memory_mb(&app.settings))
+                .clamp(512, 32768);
             let group_name = app.create_group.clone();
             let icon_key = app.create_icon_key.clone();
             let core = app.core.clone();
@@ -1805,6 +2029,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 format!("Preparing Bedrock {}", entry.version),
                 "Checking installed packages...",
             );
+            let default_mem = default_memory_mb(&app.settings);
             let core = app.core.clone();
             Task::perform(
                 async move {
@@ -1814,9 +2039,10 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                     } else {
                         let core_cb = core.clone();
                         let ver_label = entry.version.clone();
-                        bedrock_runtime::install_bedrock_package(
+                        bedrock_runtime::install_bedrock_package_cancellable(
                             &core.data_dir,
                             &entry,
+                            Some(&core.create_cancel),
                             move |stage, msg, cur, total| {
                                 let frac = if total > 0 {
                                     cur as f32 / total as f32
@@ -1874,7 +2100,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                             game_version: &entry.version,
                             loader,
                             loader_version: None,
-                            memory_mb: 2048,
+                            memory_mb: default_mem,
                             group_name: "",
                             icon_key: Some("bedrock"),
                         },
@@ -2112,6 +2338,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             }
             let group_name = app.create_group.trim().to_string();
             let chosen_ver = app.pack_selected_version_id.clone();
+            let default_mem = default_memory_mb(&app.settings);
             match app.create_source {
                 CreateSource::Modrinth => {
                     let Some(project_id) = app.pack_selected_mr_id.clone() else {
@@ -2243,7 +2470,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                                     game_version: &summary.game_version,
                                     loader: &summary.loader,
                                     loader_version: summary.loader_version.as_deref(),
-                                    memory_mb: 4096,
+                                    memory_mb: default_mem,
                                     group_name: &group_name,
                                     icon_key: Some(&icon_key),
                                 },
@@ -2252,24 +2479,29 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                             let dir = PathBuf::from(inst.instance_dir.clone().unwrap_or_default());
                             let core_mod = core.clone();
                             let title_mod = title.clone();
-                            modpacks::install_mrpack_into_instance(&tmp_path, &dir, move |prog| {
-                                let frac = if prog.total > 0 {
-                                    prog.current as f32 / prog.total as f32
-                                } else {
-                                    0.0
-                                };
-                                update_create_progress(
-                                    &core_mod,
-                                    format!("Installing modpack:\n{title_mod}"),
-                                    0.58 + frac * 0.42,
-                                    prog.message,
-                                    frac,
-                                    0,
-                                    0,
-                                    0,
-                                    None,
-                                );
-                            })
+                            modpacks::install_mrpack_into_instance_cancellable(
+                                &tmp_path,
+                                &dir,
+                                Some(&core.create_cancel),
+                                move |prog| {
+                                    let frac = if prog.total > 0 {
+                                        prog.current as f32 / prog.total as f32
+                                    } else {
+                                        0.0
+                                    };
+                                    update_create_progress(
+                                        &core_mod,
+                                        format!("Installing modpack:\n{title_mod}"),
+                                        0.58 + frac * 0.42,
+                                        prog.message,
+                                        frac,
+                                        0,
+                                        0,
+                                        0,
+                                        None,
+                                    );
+                                },
+                            )
                             .await
                             .map_err(|e| e.to_string())?;
                             Ok(inst)
@@ -2306,10 +2538,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                             let files = curseforge::list_mod_files(&key, mod_id, None)
                                 .await
                                 .map_err(|e| e.to_string())?;
-                            if core
-                                .create_cancel
-                                .load(std::sync::atomic::Ordering::Relaxed)
-                            {
+                            if core.create_cancel.load(Ordering::Relaxed) {
                                 return Err("Aborted by user.".to_string());
                             }
                             let file = target_file_id
@@ -2318,44 +2547,85 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                                 .ok_or_else(|| {
                                     "No files available for this modpack.".to_string()
                                 })?;
+                            if !instance_ops::is_safe_single_segment_name(&file.file_name) {
+                                return Err(format!(
+                                    "Unsafe CurseForge modpack file name: {}",
+                                    file.file_name
+                                ));
+                            }
+                            let dl_url = file.download_url.clone().ok_or_else(|| {
+                                format!(
+                                    "CurseForge blocked direct download for '{}' (third-party downloads disabled).",
+                                    file.file_name
+                                )
+                            })?;
+                            let tmp_path = core.data_dir.join("cache").join(&file.file_name);
+                            if let Some(parent) = tmp_path.parent() {
+                                let _ = tokio::fs::create_dir_all(parent).await;
+                            }
+                            let client = meta::http_client().map_err(|e| e.to_string())?;
+                            let dl_name = file.file_name.clone();
+                            let dl_disp = file.display_name.clone();
+                            let dl_started = std::time::Instant::now();
+                            let core_cb = core.clone();
                             update_create_progress(
                                 &core,
-                                format!("Downloading modpack:\n{}", file.display_name),
-                                0.30,
-                                format!("Preparing {}", file.file_name),
-                                0.30,
+                                format!("Downloading modpack:\n{dl_disp}"),
+                                0.04,
+                                format!("Requesting {dl_name}"),
+                                0.0,
                                 0,
                                 0,
                                 0,
                                 None,
                             );
-                            let mc_ver = file
-                                .game_versions
-                                .iter()
-                                .find(|g| g.chars().next().is_some_and(|c| c.is_ascii_digit()))
-                                .cloned()
-                                .unwrap_or_else(|| "1.20.1".to_string());
-                            let loader = if file
-                                .game_versions
-                                .iter()
-                                .any(|g| g.eq_ignore_ascii_case("neoforge"))
-                            {
-                                "neoforge"
-                            } else if file
-                                .game_versions
-                                .iter()
-                                .any(|g| g.eq_ignore_ascii_case("fabric"))
-                            {
-                                "fabric"
-                            } else if file
-                                .game_versions
-                                .iter()
-                                .any(|g| g.eq_ignore_ascii_case("quilt"))
-                            {
-                                "quilt"
-                            } else {
-                                "forge"
-                            };
+                            mc_runtime::download_file_verified_with_progress(
+                                &client,
+                                &dl_url,
+                                &tmp_path,
+                                file.sha1.as_deref(),
+                                Some(&core.create_cancel),
+                                move |done, total| {
+                                    let frac = if total > 0 {
+                                        done as f32 / total as f32
+                                    } else {
+                                        0.0
+                                    };
+                                    let elapsed = dl_started.elapsed().as_secs_f64().max(0.05);
+                                    let speed = (done as f64 / elapsed) as u64;
+                                    let eta = (total > done && speed > 0)
+                                        .then_some((total - done) / speed);
+                                    update_create_progress(
+                                        &core_cb,
+                                        format!("Downloading modpack:\n{dl_disp}"),
+                                        0.04 + frac * 0.40,
+                                        format!("Downloading {dl_name}"),
+                                        frac,
+                                        done,
+                                        total,
+                                        speed,
+                                        eta,
+                                    );
+                                },
+                            )
+                            .await
+                            .map_err(|e| e.to_string())?;
+                            if core.create_cancel.load(Ordering::Relaxed) {
+                                return Err("Aborted by user.".to_string());
+                            }
+                            update_create_progress(
+                                &core,
+                                format!("Inspecting modpack:\n{title}"),
+                                0.46,
+                                "Reading manifest.json & icon...",
+                                0.5,
+                                0,
+                                0,
+                                0,
+                                None,
+                            );
+                            let summary = modpacks::inspect_cf_modpack_zip(&tmp_path)
+                                .map_err(|e| e.to_string())?;
                             let icon_key = save_modpack_icon(
                                 &core.icons_dir,
                                 "curseforge",
@@ -2364,10 +2634,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                             )
                             .await
                             .unwrap_or_else(|| "flame".to_string());
-                            if core
-                                .create_cancel
-                                .load(std::sync::atomic::Ordering::Relaxed)
-                            {
+                            if core.create_cancel.load(Ordering::Relaxed) {
                                 return Err("Aborted by user.".to_string());
                             }
                             let inst = db::create_instance_with_dir(
@@ -2376,39 +2643,276 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                                 NewInstanceParams {
                                     name: &title,
                                     edition: "java",
-                                    game_version: &mc_ver,
-                                    loader,
-                                    loader_version: None,
-                                    memory_mb: 4096,
+                                    game_version: &summary.game_version,
+                                    loader: &summary.loader,
+                                    loader_version: summary.loader_version.as_deref(),
+                                    memory_mb: default_mem,
                                     group_name: &group_name,
                                     icon_key: Some(&icon_key),
                                 },
                             )
                             .await?;
+                            let dir = PathBuf::from(inst.instance_dir.clone().unwrap_or_default());
+                            let core_mod = core.clone();
+                            let title_mod = title.clone();
+                            let install_res = modpacks::install_cf_modpack_into_instance(
+                                &key,
+                                &tmp_path,
+                                &dir,
+                                Some(&core.create_cancel),
+                                move |prog| {
+                                    let frac = if prog.total > 0 {
+                                        prog.current as f32 / prog.total as f32
+                                    } else {
+                                        0.0
+                                    };
+                                    update_create_progress(
+                                        &core_mod,
+                                        format!("Installing modpack:\n{title_mod}"),
+                                        0.50 + frac * 0.50,
+                                        prog.message,
+                                        frac,
+                                        0,
+                                        0,
+                                        0,
+                                        None,
+                                    );
+                                },
+                            )
+                            .await
+                            .map_err(|e| e.to_string())?;
+                            Ok((inst, install_res.downloaded, install_res.blocked_files))
+                        },
+                        Message::CfModpackFinished,
+                    )
+                }
+                _ => Task::none(),
+            }
+        }
+        Message::CfModpackFinished(res) => {
+            finish_create_progress(app);
+            match res {
+                Ok((inst, downloaded, blocked_files)) => {
+                    app.icons.load_custom_dir(&app.core.icons_dir);
+                    app.selected_instance_id = Some(inst.id.clone());
+                    app.active_nav = NavTab::Instances;
+                    app.create_name.clear();
+                    if blocked_files.is_empty() {
+                        app.set_status(
+                            format!("Installed '{}' ({downloaded} mod(s)).", inst.name),
+                            false,
+                        );
+                    } else {
+                        let count = blocked_files.len();
+                        app.set_status(
+                            format!(
+                                "Installed '{}' ({downloaded} mod(s); {count} blocked).",
+                                inst.name
+                            ),
+                            true,
+                        );
+                        app.modal = ActiveModal::CfBlockedSummary {
+                            pack_name: inst.name.clone(),
+                            downloaded,
+                            blocked_files,
+                        };
+                    }
+                    reload_instances_task(app.core.clone())
+                }
+                Err(e) => {
+                    let is_abort = e.contains("Aborted");
+                    app.set_status(
+                        if is_abort {
+                            "Download aborted.".to_string()
+                        } else {
+                            e
+                        },
+                        !is_abort,
+                    );
+                    Task::none()
+                }
+            }
+        }
+        Message::InstallExternalPack {
+            source,
+            pack_id,
+            name,
+        } => {
+            if app.creating {
+                return Task::none();
+            }
+            let title = if app.create_name.trim().is_empty() {
+                name
+            } else {
+                app.create_name.trim().to_string()
+            };
+            let group_name = app.create_group.trim().to_string();
+            let default_mem = default_memory_mb(&app.settings);
+            let icon_key = match source {
+                CreateSource::ATLauncher => "atlauncher",
+                CreateSource::Ftb => "ftb",
+                _ => "technic",
+            }
+            .to_string();
+            begin_create_progress(
+                app,
+                format!("Resolving modpack:\n{title}"),
+                "Fetching version manifest...",
+            );
+            let core = app.core.clone();
+            Task::perform(
+                async move {
+                    let versions = match source {
+                        CreateSource::ATLauncher => {
+                            thirdparty_packs::list_atlauncher_versions(&pack_id).await?
+                        }
+                        CreateSource::Ftb => thirdparty_packs::list_ftb_versions(&pack_id).await?,
+                        _ => thirdparty_packs::list_technic_versions(&pack_id).await?,
+                    };
+                    if core.create_cancel.load(Ordering::Relaxed) {
+                        return Err("Aborted by user.".to_string());
+                    }
+                    let ver = if matches!(source, CreateSource::Ftb) {
+                        versions
+                            .into_iter()
+                            .find(|v| !v.files.is_empty())
+                            .ok_or_else(|| {
+                                "No downloadable file list returned by FTB. Use Open Page.".to_string()
+                            })?
+                    } else {
+                        versions
+                            .into_iter()
+                            .find(|v| v.download_url.is_some())
+                            .ok_or_else(|| {
+                                "No direct download URL provided by this catalog. Use Open Page."
+                                    .to_string()
+                            })?
+                    };
+                    let mc_ver = ver
+                        .mc_version
+                        .clone()
+                        .unwrap_or_else(|| "1.20.1".to_string());
+                    let loader = normalize_pack_loader(ver.loader.as_deref());
+                    let client = meta::http_client().map_err(|e| e.to_string())?;
+                    let inst = db::create_instance_with_dir(
+                        &core.pool,
+                        &core.instances_root,
+                        NewInstanceParams {
+                            name: &title,
+                            edition: "java",
+                            game_version: &mc_ver,
+                            loader,
+                            loader_version: None,
+                            memory_mb: default_mem,
+                            group_name: &group_name,
+                            icon_key: Some(&icon_key),
+                        },
+                    )
+                    .await?;
+                    let dir = PathBuf::from(inst.instance_dir.clone().unwrap_or_default());
+                    if let Some(dl_url) = ver.download_url.clone() {
+                        let cache_name = format!(
+                            "{}-{}.zip",
+                            db::safe_instance_slug(&pack_id),
+                            db::safe_instance_slug(&ver.id)
+                        );
+                        let tmp_path = core.data_dir.join("cache").join(cache_name);
+                        if let Some(parent) = tmp_path.parent() {
+                            let _ = tokio::fs::create_dir_all(parent).await;
+                        }
+                        let started = std::time::Instant::now();
+                        let core_cb = core.clone();
+                        let title_cb = title.clone();
+                        mc_runtime::download_file_verified_with_progress(
+                            &client,
+                            &dl_url,
+                            &tmp_path,
+                            None,
+                            Some(&core.create_cancel),
+                            move |done, total| {
+                                let frac = if total > 0 {
+                                    done as f32 / total as f32
+                                } else {
+                                    0.0
+                                };
+                                let elapsed = started.elapsed().as_secs_f64().max(0.05);
+                                let speed = (done as f64 / elapsed) as u64;
+                                let eta = (total > done && speed > 0)
+                                    .then_some((total - done) / speed);
+                                update_create_progress(
+                                    &core_cb,
+                                    format!("Downloading modpack:\n{title_cb}"),
+                                    frac * 0.85,
+                                    format!("Downloading {title_cb}"),
+                                    frac,
+                                    done,
+                                    total,
+                                    speed,
+                                    eta,
+                                );
+                            },
+                        )
+                        .await
+                        .map_err(|e| e.to_string())?;
+                        if core.create_cancel.load(Ordering::Relaxed) {
+                            return Err("Aborted by user.".to_string());
+                        }
+                        update_create_progress(
+                            &core,
+                            format!("Extracting modpack:\n{title}"),
+                            0.9,
+                            "Unpacking archive...",
+                            0.9,
+                            0,
+                            0,
+                            0,
+                            None,
+                        );
+                        tokio::task::spawn_blocking(move || {
+                            modpacks::import_generic_zip(&tmp_path, &dir)
+                                .map_err(|e| e.to_string())
+                        })
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r)?;
+                    } else {
+                        let total = ver.files.len();
+                        for (idx, f) in ver.files.iter().enumerate() {
+                            if core.create_cancel.load(Ordering::Relaxed) {
+                                return Err("Aborted by user.".to_string());
+                            }
+                            if !archive_path::is_safe_relative_archive_path(&f.path) {
+                                continue;
+                            }
+                            let dest = dir.join(&f.path);
+                            let frac = idx as f32 / total.max(1) as f32;
                             update_create_progress(
                                 &core,
-                                format!("Downloading modpack:\n{}", file.display_name),
-                                0.65,
-                                format!("Downloading {}", file.file_name),
-                                0.60,
+                                format!("Installing FTB modpack:\n{title}"),
+                                frac,
+                                format!("Downloading {}/{} ({})", idx + 1, total, f.path),
+                                frac,
                                 0,
                                 0,
                                 0,
                                 None,
                             );
-                            let dir = PathBuf::from(inst.instance_dir.clone().unwrap_or_default());
-                            let _ = curseforge::install_mod_file_into_instance(
-                                &key, mod_id, file.id, &dir, "mods",
+                            mc_runtime::download_file_verified_with_progress(
+                                &client,
+                                &f.url,
+                                &dest,
+                                f.sha1.as_deref(),
+                                Some(&core.create_cancel),
+                                |_, _| {},
                             )
                             .await
                             .map_err(|e| e.to_string())?;
-                            Ok(inst)
-                        },
-                        Message::CreateInstanceFinished,
-                    )
-                }
-                _ => Task::none(),
-            }
+                        }
+                    }
+                    Ok(inst)
+                },
+                Message::CreateInstanceFinished,
+            )
         }
         Message::ImportPathChanged(p) => {
             app.import_path = p;
@@ -2442,6 +2946,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 format!("Importing modpack:\n{}", path.display()),
                 "Inspecting archive...",
             );
+            let default_mem = default_memory_mb(&app.settings);
             let core = app.core.clone();
             Task::perform(
                 async move {
@@ -2451,10 +2956,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                         .is_some_and(|e| e.eq_ignore_ascii_case("mrpack"));
                     if is_mrpack {
                         let summary = modpacks::inspect_mrpack(&path).map_err(|e| e.to_string())?;
-                        if core
-                            .create_cancel
-                            .load(std::sync::atomic::Ordering::Relaxed)
-                        {
+                        if core.create_cancel.load(Ordering::Relaxed) {
                             return Err("Aborted by user.".to_string());
                         }
                         let inst = db::create_instance_with_dir(
@@ -2466,7 +2968,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                                 game_version: &summary.game_version,
                                 loader: &summary.loader,
                                 loader_version: summary.loader_version.as_deref(),
-                                memory_mb: 4096,
+                                memory_mb: default_mem,
                                 group_name: "",
                                 icon_key: Some("modrinth"),
                             },
@@ -2475,24 +2977,29 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                         let dir = PathBuf::from(inst.instance_dir.clone().unwrap_or_default());
                         let core_mod = core.clone();
                         let pack_name = summary.name.clone();
-                        modpacks::install_mrpack_into_instance(&path, &dir, move |prog| {
-                            let frac = if prog.total > 0 {
-                                prog.current as f32 / prog.total as f32
-                            } else {
-                                0.0
-                            };
-                            update_create_progress(
-                                &core_mod,
-                                format!("Importing modpack:\n{pack_name}"),
-                                0.1 + frac * 0.9,
-                                prog.message,
-                                frac,
-                                0,
-                                0,
-                                0,
-                                None,
-                            );
-                        })
+                        modpacks::install_mrpack_into_instance_cancellable(
+                            &path,
+                            &dir,
+                            Some(&core.create_cancel),
+                            move |prog| {
+                                let frac = if prog.total > 0 {
+                                    prog.current as f32 / prog.total as f32
+                                } else {
+                                    0.0
+                                };
+                                update_create_progress(
+                                    &core_mod,
+                                    format!("Importing modpack:\n{pack_name}"),
+                                    0.1 + frac * 0.9,
+                                    prog.message,
+                                    frac,
+                                    0,
+                                    0,
+                                    0,
+                                    None,
+                                );
+                            },
+                        )
                         .await
                         .map_err(|e| e.to_string())?;
                         Ok(inst)
@@ -2511,7 +3018,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                                 game_version: "1.21.4",
                                 loader: "vanilla",
                                 loader_version: None,
-                                memory_mb: 2048,
+                                memory_mb: default_mem,
                                 group_name: "",
                                 icon_key: Some("grass"),
                             },
@@ -2538,6 +3045,11 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 app.edit_group = inst.group_name;
                 app.edit_memory = inst.memory_mb.to_string();
                 app.edit_java_path = inst.java_path.unwrap_or_default();
+                app.edit_game_version = inst.game_version.clone();
+                app.edit_loader = inst.loader.clone();
+                app.edit_loader_version = inst.loader_version.clone().unwrap_or_default();
+                app.edit_loader_versions.clear();
+                app.edit_loader_loading = false;
                 app.edit_notes_content = text_editor::Content::with_text(&inst.notes);
                 app.edit_icon_key = inst.icon_key;
                 app.edit_tab = EditTab::Mods;
@@ -2654,6 +3166,20 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                     },
                     Message::OtherLogsLoaded,
                 ),
+                EditTab::Version => {
+                    let mut tasks = Vec::new();
+                    if app.mojang_versions.is_empty() {
+                        tasks.push(load_mojang_versions_task(app.core.clone(), true));
+                    }
+                    if app.edit_loader != "vanilla" && app.edit_loader_versions.is_empty() {
+                        app.edit_loader_loading = true;
+                        tasks.push(load_edit_loader_versions_task(
+                            app.edit_loader.clone(),
+                            app.edit_game_version.clone(),
+                        ));
+                    }
+                    Task::batch(tasks)
+                }
                 _ => load_edit_content_task(app, tab),
             }
         }
@@ -2673,6 +3199,97 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             app.edit_java_path = v;
             Task::none()
         }
+        Message::EditGameVersionChanged(v) => {
+            app.edit_game_version = v.clone();
+            app.edit_loader_version.clear();
+            app.edit_loader_versions.clear();
+            if app.edit_loader != "vanilla" && !v.is_empty() {
+                app.edit_loader_loading = true;
+                load_edit_loader_versions_task(app.edit_loader.clone(), v)
+            } else {
+                app.edit_loader_loading = false;
+                Task::none()
+            }
+        }
+        Message::EditLoaderChanged(l) => {
+            app.edit_loader = l.clone();
+            app.edit_loader_version.clear();
+            app.edit_loader_versions.clear();
+            if l != "vanilla" && !app.edit_game_version.is_empty() {
+                app.edit_loader_loading = true;
+                load_edit_loader_versions_task(l, app.edit_game_version.clone())
+            } else {
+                app.edit_loader_loading = false;
+                Task::none()
+            }
+        }
+        Message::EditLoaderVersionChanged(v) => {
+            app.edit_loader_version = v;
+            Task::none()
+        }
+        Message::RefreshEditVersions => {
+            let mut tasks = vec![load_mojang_versions_task(app.core.clone(), true)];
+            if app.edit_loader != "vanilla" && !app.edit_game_version.is_empty() {
+                app.edit_loader_loading = true;
+                tasks.push(load_edit_loader_versions_task(
+                    app.edit_loader.clone(),
+                    app.edit_game_version.clone(),
+                ));
+            }
+            Task::batch(tasks)
+        }
+        Message::EditLoaderVersionsLoaded(res) => {
+            app.edit_loader_loading = false;
+            match res {
+                Ok(list) => {
+                    if app.edit_loader_version.is_empty()
+                        && let Some(first) =
+                            list.iter().find(|v| v.stable).or_else(|| list.first())
+                    {
+                        app.edit_loader_version = first.version.clone();
+                    }
+                    app.edit_loader_versions = list;
+                }
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::AddLocalModJar => Task::perform(
+            async {
+                tokio::task::spawn_blocking(|| instance_ops::pick_local_file_native("jar"))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+            },
+            Message::LocalModJarPicked,
+        ),
+        Message::LocalModJarPicked(res) => match res {
+            Ok(Some(path_str)) => {
+                let Some(dir) = app.editing_instance().and_then(|i| i.instance_dir.clone()) else {
+                    return Task::none();
+                };
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            instance_ops::copy_local_content_file(
+                                &PathBuf::from(dir),
+                                "mods",
+                                &PathBuf::from(path_str),
+                            )
+                        })
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r)
+                    },
+                    Message::ContentOpFinished,
+                )
+            }
+            Ok(None) => Task::none(),
+            Err(e) => {
+                app.set_status(e, true);
+                Task::none()
+            }
+        },
         Message::EditNotesAction(action) => {
             app.edit_notes_content.perform(action);
             Task::none()
@@ -2691,6 +3308,31 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 .clamp(512, 32768);
             let java_path = (!app.edit_java_path.trim().is_empty())
                 .then_some(app.edit_java_path.trim().to_string());
+            let (game_version, loader, loader_version) = if inst.edition == "java" {
+                let gv = if app.edit_game_version.trim().is_empty() {
+                    inst.game_version.clone()
+                } else {
+                    app.edit_game_version.trim().to_string()
+                };
+                let ld = if app.edit_loader.trim().is_empty() {
+                    inst.loader.clone()
+                } else {
+                    app.edit_loader.trim().to_string()
+                };
+                let lv = if ld == "vanilla" {
+                    None
+                } else {
+                    (!app.edit_loader_version.trim().is_empty())
+                        .then_some(app.edit_loader_version.trim().to_string())
+                };
+                (gv, ld, lv)
+            } else {
+                (
+                    inst.game_version.clone(),
+                    inst.loader.clone(),
+                    inst.loader_version.clone(),
+                )
+            };
             let notes = app.edit_notes_content.text();
             let icon_key = app.edit_icon_key.clone();
             if inst.edition == "bedrock"
@@ -2713,9 +3355,9 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                         InstanceUpdateParams {
                             id: &inst.id,
                             name: &name,
-                            game_version: &inst.game_version,
-                            loader: &inst.loader,
-                            loader_version: inst.loader_version.as_deref(),
+                            game_version: &game_version,
+                            loader: &loader,
+                            loader_version: loader_version.as_deref(),
                             java_path: java_path.as_deref(),
                             memory_mb,
                             group_name: &group,
@@ -2731,6 +3373,9 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
         }
         Message::SaveEditFinished(res) => match res {
             Ok(inst) => {
+                app.edit_game_version = inst.game_version.clone();
+                app.edit_loader = inst.loader.clone();
+                app.edit_loader_version = inst.loader_version.clone().unwrap_or_default();
                 app.set_status(format!("Saved '{}'.", inst.name), false);
                 reload_instances_task(app.core.clone())
             }
@@ -3457,31 +4102,82 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             Task::none()
         }
         Message::SettingDraftChanged(k, v) => {
-            app.settings.insert(k, v);
+            if k != "proxy_password" {
+                app.settings.insert(k, v);
+            }
+            Task::none()
+        }
+        Message::ProxyPasswordDraftChanged(v) => {
+            app.proxy_password_draft = v;
+            Task::none()
+        }
+        Message::ClearProxyPassword => {
+            let settings_snap = app.settings.clone();
+            Task::perform(
+                async move {
+                    secrets::delete_named_secret(PROXY_PASSWORD_KEYRING_NAME)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    meta::set_global_proxy(build_proxy_config(&settings_snap, None))?;
+                    Ok(())
+                },
+                Message::ProxyPasswordCleared,
+            )
+        }
+        Message::ProxyPasswordCleared(res) => {
+            match res {
+                Ok(()) => {
+                    app.proxy_password_draft.clear();
+                    app.proxy_password_configured = false;
+                    app.set_status("Proxy password removed from OS keyring.", false);
+                }
+                Err(e) => app.set_status(e, true),
+            }
             Task::none()
         }
         Message::SaveAllSettings => {
             let pool = app.core.pool.clone();
-            let items: Vec<(String, String)> = app
-                .settings
+            let pw_draft = app.proxy_password_draft.clone();
+            let mut settings_snap = app.settings.clone();
+            settings_snap.remove("proxy_password");
+            let items: Vec<(String, String)> = settings_snap
                 .iter()
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
             Task::perform(
                 async move {
+                    let trimmed_pw = pw_draft.trim();
+                    let effective_pw = if !trimmed_pw.is_empty() {
+                        secrets::store_named_secret(PROXY_PASSWORD_KEYRING_NAME, trimmed_pw)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        Some(trimmed_pw.to_string())
+                    } else {
+                        secrets::load_named_secret(PROXY_PASSWORD_KEYRING_NAME)
+                            .await
+                            .ok()
+                            .flatten()
+                    };
+                    let pw_configured = effective_pw.as_deref().is_some_and(|s| !s.is_empty());
+                    meta::set_global_proxy(build_proxy_config(&settings_snap, effective_pw))?;
                     for (k, v) in items {
                         db::set_setting(&pool, &k, &v)
                             .await
                             .map_err(|e| e.to_string())?;
                     }
-                    Ok(())
+                    Ok(pw_configured)
                 },
                 Message::SettingsSaved,
             )
         }
         Message::SettingsSaved(res) => {
             match res {
-                Ok(()) => app.set_status("Settings saved.", false),
+                Ok(pw_configured) => {
+                    app.proxy_password_draft.clear();
+                    app.proxy_password_configured = pw_configured;
+                    app.create_memory = default_memory_mb(&app.settings).to_string();
+                    app.set_status("Settings saved.", false);
+                }
                 Err(e) => app.set_status(e, true),
             }
             Task::none()
@@ -4747,6 +5443,38 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             app.bedrock_log_search = v;
             Task::none()
         }
+        Message::ShortcutKillSelected => {
+            if let Some(id) = shortcut_target(app)
+                && app.running_ids.contains(&id)
+            {
+                return update(app, Message::KillInstance(id));
+            }
+            Task::none()
+        }
+        Message::ShortcutEditSelected => {
+            if let Some(id) = shortcut_target(app) {
+                return update(app, Message::OpenEditInstance(id));
+            }
+            Task::none()
+        }
+        Message::ShortcutGroupSelected => {
+            if let Some(id) = shortcut_target(app) {
+                return update(app, Message::PromptChangeGroup(id));
+            }
+            Task::none()
+        }
+        Message::ShortcutCopySelected => {
+            if let Some(id) = shortcut_target(app) {
+                return update(app, Message::CopyInstance(id));
+            }
+            Task::none()
+        }
+        Message::ShortcutDeleteSelected => {
+            if let Some(id) = shortcut_target(app) {
+                return update(app, Message::PromptDeleteInstance(id));
+            }
+            Task::none()
+        }
     }
 }
 
@@ -4755,6 +5483,7 @@ async fn launch_java_instance(
     inst: db::InstanceRecord,
     account: Option<db::AccountRecord>,
     quick_play: Option<QuickPlayTarget>,
+    extra_opts: ExtraLaunchOptions,
 ) -> Result<String, String> {
     let dir_str = inst
         .instance_dir
@@ -4799,7 +5528,9 @@ async fn launch_java_instance(
     let java_installs = java::discover_java_installs_with_root(Some(&core.java_root)).await;
     let _ = db::persist_java_installs(&core.pool, &java_installs).await;
 
-    let prepared = mc_runtime::prepare_java_launch(
+    let core_cb = core.clone();
+    let inst_name_cb = inst.name.clone();
+    let mut prepared = mc_runtime::prepare_java_launch(
         &core.meta_root,
         &instance_dir,
         &inst.game_version,
@@ -4810,10 +5541,31 @@ async fn launch_java_instance(
         inst.java_path.as_deref(),
         &auth,
         quick_play.as_ref(),
-        |_| {},
+        move |prog| {
+            let frac = if prog.total > 0 {
+                prog.current as f32 / prog.total as f32
+            } else {
+                0.0
+            };
+            update_create_progress(
+                &core_cb,
+                format!("Preparing {inst_name_cb}\n{}", prog.stage),
+                frac,
+                prog.message,
+                frac,
+                0,
+                0,
+                0,
+                None,
+            );
+        },
     )
     .await
     .map_err(|e| e.to_string())?;
+    if core.create_cancel.load(Ordering::Relaxed) {
+        return Err("Aborted by user.".to_string());
+    }
+    launch::apply_extra_launch_options(&mut prepared.jvm_args, &mut prepared.game_args, &extra_opts);
 
     let (kill_tx, kill_rx) = oneshot::channel::<()>();
     if let Ok(mut map) = core.running_games.lock() {
