@@ -4,6 +4,12 @@
 
 :root {
   color-scheme: dark;
+  --pf-accent: #10B981;
+  --pf-accent-rgb: 16, 185, 129;
+  --pf-accent-text: #34D399;
+  --pf-accent-soft: rgba(16, 185, 129, 0.16);
+  --pf-accent-border: rgba(16, 185, 129, 0.42);
+  --pf-radius-card: 12px;
 }
 
 body {
@@ -23,8 +29,104 @@ select {
 }
 
 input[type='checkbox'],
-input[type='radio'] {
-  accent-color: #10B981;
+input[type='radio'],
+input[type='range'] {
+  accent-color: var(--pf-accent);
+}
+
+/* Live custom accent override across emerald utility classes */
+html[data-custom-accent='1'] .bg-\[\#10B981\] {
+  background-color: var(--pf-accent) !important;
+}
+html[data-custom-accent='1'] .hover\:bg-\[\#34D399\]:hover {
+  background-color: var(--pf-accent-text) !important;
+}
+html[data-custom-accent='1'] .text-\[\#34D399\],
+html[data-custom-accent='1'] .text-\[\#10B981\] {
+  color: var(--pf-accent-text) !important;
+}
+html[data-custom-accent='1'] .border-\[\#10B981\],
+html[data-custom-accent='1'] .border-l-\[\#10B981\],
+html[data-custom-accent='1'] .focus\:border-\[\#10B981\]:focus,
+html[data-custom-accent='1'] .hover\:border-\[\#10B981\]:hover {
+  border-color: var(--pf-accent) !important;
+}
+html[data-custom-accent='1'] .bg-\[\#10B981\]\/10,
+html[data-custom-accent='1'] .bg-\[\#10B981\]\/15,
+html[data-custom-accent='1'] .bg-\[\#10B981\]\/20,
+html[data-custom-accent='1'] .bg-\[\#10B981\]\/\[0\.12\],
+html[data-custom-accent='1'] .bg-\[\#10B981\]\/\[0\.14\],
+html[data-custom-accent='1'] .bg-\[\#10B981\]\/\[0\.16\],
+html[data-custom-accent='1'] .bg-\[\#10B981\]\/\[0\.18\],
+html[data-custom-accent='1'] .bg-\[\#10B981\]\/\[0\.22\] {
+  background-color: var(--pf-accent-soft) !important;
+}
+html[data-custom-accent='1'] .border-\[\#10B981\]\/28,
+html[data-custom-accent='1'] .border-\[\#10B981\]\/35,
+html[data-custom-accent='1'] .border-\[\#10B981\]\/40 {
+  border-color: var(--pf-accent-border) !important;
+}
+
+/* Light mode palette override */
+html[data-theme='light'] body {
+  background-color: #F4F5F8;
+  color: #111827;
+}
+html[data-theme='light'] .bg-\[\#0B0B0F\] { background-color: #F4F5F8 !important; }
+html[data-theme='light'] .bg-\[\#0E0E13\] { background-color: #EEF0F5 !important; }
+html[data-theme='light'] .bg-\[\#0F0F14\] { background-color: #ECEFF4 !important; }
+html[data-theme='light'] .bg-\[\#111116\] { background-color: #FFFFFF !important; }
+html[data-theme='light'] .bg-\[\#14141A\],
+html[data-theme='light'] .bg-\[\#14141C\] { background-color: #F8F9FC !important; }
+html[data-theme='light'] .bg-\[\#16161D\],
+html[data-theme='light'] .bg-\[\#16161E\] { background-color: #FFFFFF !important; }
+html[data-theme='light'] .bg-\[\#181820\],
+html[data-theme='light'] .bg-\[\#181822\] { background-color: #F1F3F8 !important; }
+html[data-theme='light'] .bg-\[\#1C1C24\],
+html[data-theme='light'] .bg-\[\#1E1E28\] { background-color: #E7EBF2 !important; }
+html[data-theme='light'] .border-\[\#1C1C24\],
+html[data-theme='light'] .border-\[\#22222B\],
+html[data-theme='light'] .border-\[\#24242E\],
+html[data-theme='light'] .border-\[\#24242F\],
+html[data-theme='light'] .border-\[\#262632\],
+html[data-theme='light'] .border-\[\#262634\],
+html[data-theme='light'] .border-\[\#2A2A35\],
+html[data-theme='light'] .border-\[\#2A2A38\],
+html[data-theme='light'] .border-\[\#2C2C3A\],
+html[data-theme='light'] .border-\[\#2E2E3B\] {
+  border-color: #D7DCE6 !important;
+}
+html[data-theme='light'] .text-\[\#FAFAFA\] { color: #0F172A !important; }
+html[data-theme='light'] .text-\[\#E4E4E7\] { color: #1E293B !important; }
+html[data-theme='light'] .text-\[\#D4D4D8\] { color: #334155 !important; }
+html[data-theme='light'] .text-\[\#A1A1AA\],
+html[data-theme='light'] .text-\[\#9CA3AF\] { color: #475569 !important; }
+html[data-theme='light'] .text-\[\#71717A\] { color: #64748B !important; }
+html[data-theme='light'] .text-\[\#34D399\] { color: var(--pf-accent-text) !important; }
+
+/* Wallpaper translucency so the image shows softly behind cards */
+html[data-wallpaper='1'] main {
+  background-color: transparent !important;
+}
+html[data-wallpaper='1'][data-theme='dark'] header,
+html[data-wallpaper='1'][data-theme='dark'] aside,
+html[data-wallpaper='1'][data-theme='dark'] .bg-\[\#111116\] {
+  background-color: rgba(17, 17, 22, 0.80) !important;
+  backdrop-filter: blur(10px);
+}
+html[data-wallpaper='1'][data-theme='light'] header,
+html[data-wallpaper='1'][data-theme='light'] aside,
+html[data-wallpaper='1'][data-theme='light'] .bg-\[\#111116\] {
+  background-color: rgba(255, 255, 255, 0.82) !important;
+  backdrop-filter: blur(10px);
+}
+
+/* Reduced motion & compact density */
+html[data-motion='reduced'] *,
+html[data-motion='reduced'] *::before,
+html[data-motion='reduced'] *::after {
+  transition-duration: 0ms !important;
+  animation-duration: 0ms !important;
 }
 
 .pf-ui-icon {

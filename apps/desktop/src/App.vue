@@ -9,6 +9,7 @@ import ServersHubView from './views/ServersHubView.vue'
 import PlayHubView from './views/PlayHubView.vue'
 import SettingsView from './views/SettingsView.vue'
 import { loadCustomIcons, resolveInstanceIcon } from './icons'
+import { applyThemeToDocument, extractThemeSettings, type ThemeSettings } from './theme'
 
 type NavKey = 'instances' | 'editInstance' | 'playHub' | 'servers' | 'create' | 'settings' | 'accounts'
 type EditionFilter = 'all' | 'java' | 'bedrock'
@@ -382,11 +383,27 @@ async function loadCachedJavaOrDiscover() {
   }
 }
 
+const activeTheme = ref<ThemeSettings>(extractThemeSettings({}))
+
+const wallpaperBaseOverlay = computed(() => {
+  if (!activeTheme.value.wallpaperDataUrl) return 'transparent'
+  if (activeTheme.value.baseMode === 'theme') return activeTheme.value.accentColor
+  if (activeTheme.value.baseMode === 'custom') return activeTheme.value.baseCustomColor
+  return 'transparent'
+})
+
+function handleThemePreview(next: ThemeSettings) {
+  activeTheme.value = next
+  applyThemeToDocument(next)
+}
+
 async function loadSettings() {
   if (!isTauri.value) return
   try {
     const map = await invoke<Record<string, string>>('get_all_settings')
     savedSettings.value = map
+    activeTheme.value = extractThemeSettings(map)
+    applyThemeToDocument(activeTheme.value)
     if (map.locale === 'en' || map.locale === 'vi') {
       locale.value = map.locale
     }
@@ -400,10 +417,11 @@ async function loadSettings() {
 
 function handleSettingsApplied(next: Record<string, string>) {
   savedSettings.value = { ...savedSettings.value, ...next }
+  activeTheme.value = extractThemeSettings(savedSettings.value)
+  applyThemeToDocument(activeTheme.value)
   if (next.instanceSorting === 'name' || next.instanceSorting === 'lastPlayed' || next.instanceSorting === 'playtime') {
     sortMode.value = next.instanceSorting
   }
-  activeNav.value = 'instances'
 }
 
 function openSettings(category: string) {
@@ -712,9 +730,31 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="flex h-screen w-screen flex-col overflow-hidden bg-[#0B0B0F] text-[#FAFAFA]">
+  <div class="relative flex h-screen w-screen flex-col overflow-hidden bg-[#0B0B0F] text-[#FAFAFA]">
+    <!-- Personalization Wallpaper Backdrop -->
+    <div
+      v-if="activeTheme.wallpaperDataUrl"
+      class="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+      aria-hidden="true"
+    >
+      <img
+        :src="activeTheme.wallpaperDataUrl"
+        alt=""
+        class="h-full w-full scale-105 object-cover"
+        :style="{
+          opacity: activeTheme.wallpaperOpacity / 100,
+          filter: `blur(${activeTheme.wallpaperBlur}px)`,
+        }"
+      />
+      <div
+        v-if="activeTheme.baseMode !== 'none'"
+        class="absolute inset-0 opacity-25"
+        :style="{ backgroundColor: wallpaperBaseOverlay }"
+      />
+    </div>
+
     <!-- Top Header Bar (mainToolBar) -->
-    <header class="flex h-12 shrink-0 items-center justify-between border-b border-[#22222B] bg-[#111116] px-[14px] py-[6px]">
+    <header class="relative z-10 flex h-12 shrink-0 items-center justify-between border-b border-[#22222B] bg-[#111116] px-[14px] py-[6px]">
       <div class="flex items-center gap-2.5">
         <div class="flex items-center gap-2">
           <svg class="h-6 w-6 shrink-0" viewBox="0 0 32 32" fill="none" aria-hidden="true">
@@ -781,7 +821,7 @@ onBeforeUnmount(() => {
     </header>
 
     <!-- Body: 56px Left Rail + Main Workspace + 228px Right Dock -->
-    <div class="flex min-h-0 flex-1 overflow-hidden">
+    <div class="relative z-10 flex min-h-0 flex-1 overflow-hidden">
       <!-- Left Nav Rail (pfNavRail, 56px) -->
       <aside class="flex w-[56px] shrink-0 flex-col items-center justify-between border-r border-[#22222B] bg-[#0F0F14] py-3">
         <nav class="flex flex-col items-center gap-1.5">
@@ -1314,6 +1354,7 @@ onBeforeUnmount(() => {
           :saved-settings="savedSettings"
           @back="activeNav = 'instances'"
           @settings-applied="handleSettingsApplied"
+          @theme-preview="handleThemePreview"
           @refresh-java="runDiscoverJava"
           @java-updated="handleJavaUpdated"
           @add-offline="handleAddOfflineFromView"
@@ -1322,8 +1363,11 @@ onBeforeUnmount(() => {
         />
       </main>
 
-      <!-- Right Dock (instanceToolBar, 228px) -->
-      <aside class="hidden w-[228px] shrink-0 flex-col border-l border-[#22222B] bg-[#111116] p-[10px] lg:flex">
+      <!-- Right Dock (instanceToolBar, 228px — shown only on Instances tab) -->
+      <aside
+        v-if="activeNav === 'instances'"
+        class="hidden w-[228px] shrink-0 flex-col border-l border-[#22222B] bg-[#111116] p-[10px] lg:flex"
+      >
         <!-- Subtle Grip Indicator -->
         <div class="mb-2 flex justify-center text-[10px] tracking-[2px] text-[#52525B]" aria-hidden="true">⋮⋮⋮</div>
 
