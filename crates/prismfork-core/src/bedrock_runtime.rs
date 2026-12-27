@@ -208,10 +208,8 @@ fn inspect_install_dir(dir: &Path) -> Option<BedrockCatalogEntry> {
     let appx_xml = find_file_case_insensitive(dir, "AppxManifest.xml");
     let (is_gdk, is_uwp, xml_path) = if let Some(p) = gdk_cfg {
         (true, false, p)
-    } else if let Some(p) = appx_xml {
-        (false, true, p)
     } else {
-        return None;
+        (false, true, appx_xml?)
     };
     let xml = std::fs::read_to_string(&xml_path).ok()?;
     let (id_name, version) = parse_identity_from_xml(&xml)?;
@@ -242,8 +240,7 @@ fn inspect_install_dir(dir: &Path) -> Option<BedrockCatalogEntry> {
 }
 
 fn collect_local_candidate_dirs(data_dir: &Path) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    let mut push_subdirs = |parent: PathBuf| {
+    fn push_subdirs(dirs: &mut Vec<PathBuf>, parent: PathBuf) {
         if let Ok(entries) = std::fs::read_dir(&parent) {
             for e in entries.flatten() {
                 let p = e.path();
@@ -252,9 +249,10 @@ fn collect_local_candidate_dirs(data_dir: &Path) -> Vec<PathBuf> {
                 }
             }
         }
-    };
+    }
 
-    push_subdirs(data_dir.join("bedrock").join("versions"));
+    let mut dirs = Vec::new();
+    push_subdirs(&mut dirs, data_dir.join("bedrock").join("versions"));
 
     #[cfg(windows)]
     {
@@ -278,19 +276,22 @@ fn collect_local_candidate_dirs(data_dir: &Path) -> Vec<PathBuf> {
             }
         }
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            push_subdirs(PathBuf::from(local).join("LeviLauncher").join("Instances"));
+            push_subdirs(
+                &mut dirs,
+                PathBuf::from(local).join("LeviLauncher").join("Instances"),
+            );
         }
         if let Some(roaming) = std::env::var_os("APPDATA") {
             let r = PathBuf::from(roaming);
-            push_subdirs(r.join("LeviLauncher").join("versions"));
-            push_subdirs(r.join(".minecraft_bedrock").join("versions"));
+            push_subdirs(&mut dirs, r.join("LeviLauncher").join("versions"));
+            push_subdirs(&mut dirs, r.join(".minecraft_bedrock").join("versions"));
             if let Ok(bytes) = std::fs::read(r.join("LeviLauncher").join("config.json"))
                 && let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&bytes)
                 && let Some(base) = doc.get("base_root").and_then(serde_json::Value::as_str)
             {
                 let b = PathBuf::from(base.trim());
-                push_subdirs(b.join("Instances"));
-                push_subdirs(b.join("versions"));
+                push_subdirs(&mut dirs, b.join("Instances"));
+                push_subdirs(&mut dirs, b.join("versions"));
             }
         }
     }
@@ -299,8 +300,11 @@ fn collect_local_candidate_dirs(data_dir: &Path) -> Vec<PathBuf> {
     {
         if let Some(home) = std::env::var_os("HOME") {
             let sup = PathBuf::from(home).join("Library").join("Application Support");
-            push_subdirs(sup.join("LeviLauncher").join("versions"));
-            push_subdirs(sup.join("LeviLauncher").join("minecraft").join("versions"));
+            push_subdirs(&mut dirs, sup.join("LeviLauncher").join("versions"));
+            push_subdirs(
+                &mut dirs,
+                sup.join("LeviLauncher").join("minecraft").join("versions"),
+            );
         }
     }
 
