@@ -13,7 +13,8 @@ use prismfork_core::loaders::LoaderVersionEntry;
 use prismfork_core::meta::MojangVersionSummary;
 use prismfork_core::mod_bisect::ModBisectState;
 use prismfork_core::modrinth::{
-    ModUpdateCandidate, ModrinthCategoryTag, ModrinthProjectHit, ModrinthVersion,
+    ModUpdateCandidate, ModrinthCategoryTag, ModrinthProjectDetails, ModrinthProjectHit,
+    ModrinthVersion,
 };
 use prismfork_core::news::NewsEntry;
 use prismfork_core::play_hub::PlayHubSnapshot;
@@ -456,8 +457,15 @@ pub enum Message {
     CreateBedrockInstance(usize),
     BedrockCreateFinished(Result<InstanceRecord, String>),
 
-    // Modpack search (Modrinth + CurseForge) with infinite scroll
+    // Modpack search (Modrinth + CurseForge) with filters, split pane, and version types
     PackQueryChanged(String),
+    PackToggleFilters,
+    PackFilterLoaderChanged(String),
+    PackFilterVersionChanged(String),
+    PackFilterCategoryChanged(String),
+    PackResetFilters,
+    PackMrCatsLoaded(Vec<ModrinthCategoryTag>),
+    PackCfCatsLoaded(Vec<CurseForgeCategory>),
     PackSortMrChanged(ModrinthSortOption),
     PackSortCfChanged(CurseForgeSortOption),
     PackSearchSubmit,
@@ -470,16 +478,22 @@ pub enum Message {
         append: bool,
         result: Result<Vec<CurseForgeModHit>, String>,
     },
-    InstallMrModpack {
+    SelectMrModpack(String),
+    SelectCfModpack(u64),
+    PackMrDetailsLoaded {
         project_id: String,
-        title: String,
-        icon_url: Option<String>,
+        details: Option<ModrinthProjectDetails>,
+        versions: Result<Vec<ModrinthVersion>, String>,
     },
-    InstallCfModpack {
+    PackCfFilesLoaded {
         mod_id: u64,
-        title: String,
-        icon_url: Option<String>,
+        files: Result<Vec<CurseForgeFileEntry>, String>,
     },
+    PackSelectVersion(String),
+    PackTypeReleaseToggled(bool),
+    PackTypeBetaToggled(bool),
+    PackTypeAlphaToggled(bool),
+    InstallSelectedModpack,
 
     // Import modpack
     ImportPathChanged(String),
@@ -788,12 +802,28 @@ pub struct App {
 
     // Modpack search (Create view)
     pub pack_query: String,
+    pub pack_show_filters: bool,
+    pub pack_filter_loader: String,
+    pub pack_filter_version: String,
+    pub pack_filter_category: String,
+    pub pack_mr_cats: Vec<ModrinthCategoryTag>,
+    pub pack_cf_cats: Vec<CurseForgeCategory>,
     pub pack_mr_sort: ModrinthSortOption,
     pub pack_cf_sort: CurseForgeSortOption,
     pub pack_mr_hits: Vec<ModrinthProjectHit>,
     pub pack_cf_hits: Vec<CurseForgeModHit>,
     pub pack_loading: bool,
     pub pack_has_more: bool,
+    pub pack_selected_mr_id: Option<String>,
+    pub pack_selected_cf_id: Option<u64>,
+    pub pack_selected_details: Option<ModrinthProjectDetails>,
+    pub pack_mr_versions: Vec<ModrinthVersion>,
+    pub pack_cf_files: Vec<CurseForgeFileEntry>,
+    pub pack_versions_loading: bool,
+    pub pack_selected_version_id: Option<String>,
+    pub pack_type_release: bool,
+    pub pack_type_beta: bool,
+    pub pack_type_alpha: bool,
 
     // Import
     pub import_path: String,
@@ -1002,6 +1032,56 @@ impl App {
             map.entry(key).or_default().push(inst);
         }
         map.into_iter().collect()
+    }
+
+    pub fn pack_active_filter_count(&self) -> usize {
+        usize::from(self.pack_filter_loader != "All")
+            + usize::from(self.pack_filter_version != "All")
+            + usize::from(self.pack_filter_category != "All")
+    }
+
+    pub fn selected_pack_icon_url(&self) -> Option<&str> {
+        match self.create_source {
+            CreateSource::Modrinth => {
+                let id = self.pack_selected_mr_id.as_deref()?;
+                self.pack_mr_hits
+                    .iter()
+                    .find(|h| h.project_id == id)
+                    .and_then(|h| h.icon_url.as_deref())
+            }
+            CreateSource::CurseForge => {
+                let id = self.pack_selected_cf_id?;
+                self.pack_cf_hits
+                    .iter()
+                    .find(|h| h.id == id)
+                    .and_then(|h| h.logo_url.as_deref())
+            }
+            _ => None,
+        }
+    }
+
+    pub fn filtered_mr_pack_versions(&self) -> Vec<&ModrinthVersion> {
+        self.pack_mr_versions
+            .iter()
+            .filter(|v| match v.version_type.to_ascii_lowercase().as_str() {
+                "release" => self.pack_type_release,
+                "beta" => self.pack_type_beta,
+                "alpha" => self.pack_type_alpha,
+                _ => self.pack_type_release,
+            })
+            .collect()
+    }
+
+    pub fn filtered_cf_pack_files(&self) -> Vec<&CurseForgeFileEntry> {
+        self.pack_cf_files
+            .iter()
+            .filter(|f| match f.release_type {
+                1 => self.pack_type_release,
+                2 => self.pack_type_beta,
+                3 => self.pack_type_alpha,
+                _ => self.pack_type_release,
+            })
+            .collect()
     }
 }
 

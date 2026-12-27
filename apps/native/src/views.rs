@@ -894,9 +894,20 @@ fn view_create(app: &App, p: Palette) -> Element<'_, Message> {
         );
     }
 
+    let create_icon_el: Element<'_, Message> = if let Some(url) = app.selected_pack_icon_url() {
+        let fb = if app.create_source == CreateSource::Modrinth {
+            "modrinth"
+        } else {
+            "curseforge"
+        };
+        render_remote_icon(app, Some(url), fb, 48.0)
+    } else {
+        app.icons.render_icon(&app.create_icon_key, 48.0)
+    };
+
     let top_header = container(
         row![
-            button(app.icons.render_icon(&app.create_icon_key, 48.0))
+            button(create_icon_el)
                 .on_press(Message::OpenIconPicker {
                     target_create: true,
                 })
@@ -961,6 +972,21 @@ fn view_create(app: &App, p: Palette) -> Element<'_, Message> {
         CreateSource::Import => view_create_import(app, p),
     };
 
+    let ok_msg: Option<Message> = if app.creating {
+        None
+    } else {
+        match app.create_source {
+            CreateSource::Custom => Some(Message::CreateJavaInstance),
+            CreateSource::Modrinth if app.pack_selected_mr_id.is_some() => {
+                Some(Message::InstallSelectedModpack)
+            }
+            CreateSource::CurseForge if app.pack_selected_cf_id.is_some() => {
+                Some(Message::InstallSelectedModpack)
+            }
+            _ => None,
+        }
+    };
+
     let footer = container(
         row![
             Space::with_width(Length::Fill),
@@ -973,10 +999,7 @@ fn view_create(app: &App, p: Palette) -> Element<'_, Message> {
                 .size(13)
                 .color(Color::WHITE),
             )
-            .on_press_maybe(
-                (app.create_source == CreateSource::Custom && !app.creating)
-                    .then_some(Message::CreateJavaInstance),
-            )
+            .on_press_maybe(ok_msg)
             .padding([7, 22])
             .style(theme::primary_btn(p)),
             button(text(app.tr("Cancel", "Huỷ")).size(13))
@@ -1443,34 +1466,57 @@ fn view_create_bedrock(app: &App, p: Palette) -> Element<'_, Message> {
         .into()
 }
 
+fn clean_pack_body(raw: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("![") || trimmed.starts_with("[![") {
+            continue;
+        }
+        let mut clean_line = String::new();
+        for ch in trimmed.chars() {
+            match ch {
+                '<' => in_tag = true,
+                '>' => in_tag = false,
+                _ if !in_tag => clean_line.push(ch),
+                _ => {}
+            }
+        }
+        let clean_line = clean_line.trim().trim_start_matches('#').trim();
+        if !clean_line.is_empty() {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(clean_line);
+            if out.chars().count() >= 520 {
+                break;
+            }
+        }
+    }
+    truncate(&out, 520)
+}
+
 fn view_create_modpacks(app: &App, p: Palette) -> Element<'_, Message> {
     let is_mr = app.create_source == CreateSource::Modrinth;
-
-    let sort_widget: Element<'_, Message> = if is_mr {
-        pick_list(
-            ModrinthSortOption::ALL,
-            Some(app.pack_mr_sort),
-            Message::PackSortMrChanged,
+    let source_title = if is_mr { "Modrinth" } else { "CurseForge" };
+    let active_filters = app.pack_active_filter_count();
+    let filter_label = if active_filters > 0 {
+        format!(
+            "{} ({active_filters})",
+            app.tr("Filter options", "Bộ lọc")
         )
-        .text_size(13)
-        .padding([7, 12])
-        .style(theme::pick_style(p))
-        .into()
     } else {
-        pick_list(
-            CurseForgeSortOption::ALL,
-            Some(app.pack_cf_sort),
-            Message::PackSortCfChanged,
-        )
-        .text_size(13)
-        .padding([7, 12])
-        .style(theme::pick_style(p))
-        .into()
+        app.tr("Filter options", "Bộ lọc").to_string()
     };
 
     let search_bar = row![
+        button(text(filter_label).size(12))
+            .on_press(Message::PackToggleFilters)
+            .padding([7, 12])
+            .style(theme::ghost_btn(p, app.pack_show_filters || active_filters > 0)),
         text_input(
-            app.tr("Search modpacks...", "Tìm modpack..."),
+            app.tr("Search and filter...", "Tìm và lọc modpack..."),
             &app.pack_query,
         )
         .on_input(Message::PackQueryChanged)
@@ -1479,125 +1525,661 @@ fn view_create_modpacks(app: &App, p: Palette) -> Element<'_, Message> {
         .padding([7, 12])
         .width(Length::Fill)
         .style(theme::input_style(p)),
-        sort_widget,
-        button(text(app.tr("Search", "Tìm")).size(13).color(Color::WHITE))
+        button(text(app.tr("Search", "Tìm")).size(12).color(Color::WHITE))
             .on_press(Message::PackSearchSubmit)
-            .padding([7, 16])
+            .padding([7, 14])
             .style(theme::primary_btn(p)),
     ]
-    .spacing(10)
+    .spacing(8)
     .align_y(Alignment::Center);
 
-    let mut list = column![].spacing(10);
+    let mut top_col = column![
+        text(source_title).size(16).color(p.text),
+        search_bar,
+    ]
+    .spacing(8);
+
+    if app.pack_show_filters {
+        let loaders = vec![
+            "All".to_string(),
+            "fabric".to_string(),
+            "forge".to_string(),
+            "neoforge".to_string(),
+            "quilt".to_string(),
+        ];
+        let mut versions = vec!["All".to_string()];
+        for v in app
+            .mojang_versions
+            .iter()
+            .filter(|v| v.version_type == "release")
+            .take(40)
+        {
+            versions.push(v.id.clone());
+        }
+        if app.pack_filter_version != "All" && !versions.contains(&app.pack_filter_version) {
+            versions.push(app.pack_filter_version.clone());
+        }
+        let mut categories = vec!["All".to_string()];
+        if is_mr {
+            for c in &app.pack_mr_cats {
+                categories.push(c.name.clone());
+            }
+        } else {
+            for c in &app.pack_cf_cats {
+                categories.push(format!("{} ({})", c.name, c.id));
+            }
+        }
+        if app.pack_filter_category != "All" && !categories.contains(&app.pack_filter_category) {
+            categories.push(app.pack_filter_category.clone());
+        }
+
+        let filter_panel = container(
+            row![
+                text(app.tr("MC Version:", "Phiên bản MC:")).size(12).color(p.text_muted),
+                pick_list(
+                    versions,
+                    Some(app.pack_filter_version.clone()),
+                    Message::PackFilterVersionChanged,
+                )
+                .text_size(12)
+                .padding([5, 10])
+                .style(theme::pick_style(p)),
+                text(app.tr("Loader:", "Loader:")).size(12).color(p.text_muted),
+                pick_list(
+                    loaders,
+                    Some(app.pack_filter_loader.clone()),
+                    Message::PackFilterLoaderChanged,
+                )
+                .text_size(12)
+                .padding([5, 10])
+                .style(theme::pick_style(p)),
+                text(app.tr("Category:", "Thể loại:")).size(12).color(p.text_muted),
+                pick_list(
+                    categories,
+                    Some(app.pack_filter_category.clone()),
+                    Message::PackFilterCategoryChanged,
+                )
+                .text_size(12)
+                .padding([5, 10])
+                .style(theme::pick_style(p)),
+                Space::with_width(Length::Fill),
+                button(text(app.tr("Reset", "Đặt lại")).size(12))
+                    .on_press(Message::PackResetFilters)
+                    .padding([5, 10])
+                    .style(theme::dock_action_btn(p)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([8, 12])
+        .width(Length::Fill)
+        .style(theme::panel_style(p));
+
+        top_col = top_col.push(filter_panel);
+    }
+
+    // Left column: selectable modpack list + bottom Sort dropdown
+    let mut left_list = column![].spacing(4);
     if is_mr {
         for hit in &app.pack_mr_hits {
-            list = list.push(
-                container(
-                    row![
-                        render_remote_icon(app, hit.icon_url.as_deref(), "modrinth", 42.0),
-                        column![
-                            text(hit.title.clone()).size(15).color(p.text),
-                            text(truncate(&hit.description, 110))
-                                .size(13)
-                                .color(p.text_muted),
-                            text(format!(
-                                "{} downloads · {}",
-                                fmt_downloads(hit.downloads),
-                                hit.author.as_deref().unwrap_or("Unknown")
-                            ))
-                            .size(12)
-                            .color(p.text_muted),
-                        ]
-                        .spacing(3)
-                        .width(Length::Fill),
-                        button(text(app.tr("Install", "Cài đặt")).size(13).color(Color::WHITE))
-                            .on_press_maybe((!app.creating).then_some(Message::InstallMrModpack {
-                                project_id: hit.project_id.clone(),
-                                title: hit.title.clone(),
-                                icon_url: hit.icon_url.clone(),
-                            }))
-                            .padding([8, 16])
-                            .style(theme::primary_btn(p)),
+            let selected = app.pack_selected_mr_id.as_deref() == Some(hit.project_id.as_str());
+            let card = container(
+                row![
+                    render_remote_icon(app, hit.icon_url.as_deref(), "modrinth", 38.0),
+                    column![
+                        text(hit.title.clone())
+                            .size(13)
+                            .color(if selected { Color::WHITE } else { p.text }),
+                        text(truncate(&hit.description, 88))
+                            .size(11)
+                            .color(if selected {
+                                Color { a: 0.9, ..Color::WHITE }
+                            } else {
+                                p.text_muted
+                            }),
+                        text(format!(
+                            "{} downloads · {}",
+                            fmt_downloads(hit.downloads),
+                            hit.author.as_deref().unwrap_or("Unknown")
+                        ))
+                        .size(11)
+                        .color(if selected {
+                            Color { a: 0.82, ..Color::WHITE }
+                        } else {
+                            p.text_muted
+                        }),
                     ]
-                    .spacing(12)
-                    .align_y(Alignment::Center),
-                )
-                .padding(12)
-                .width(Length::Fill)
-                .style(theme::card_style(p, false)),
+                    .spacing(2)
+                    .width(Length::Fill),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .padding([8, 10])
+            .width(Length::Fill)
+            .style(move |_| {
+                if selected {
+                    container::Style {
+                        background: Some(Background::Color(p.accent)),
+                        border: Border {
+                            color: p.accent_text,
+                            width: 1.0,
+                            radius: 8.0.into(),
+                        },
+                        ..Default::default()
+                    }
+                } else {
+                    container::Style {
+                        background: Some(Background::Color(p.surface)),
+                        border: Border {
+                            color: p.border,
+                            width: 1.0,
+                            radius: 8.0.into(),
+                        },
+                        ..Default::default()
+                    }
+                }
+            });
+            left_list = left_list.push(
+                mouse_area(card).on_press(Message::SelectMrModpack(hit.project_id.clone())),
             );
         }
     } else if !app.cf_key_configured {
-        list = list.push(
-            column![
-                text(app.tr(
-                    "CurseForge API key is not configured yet. Add it in Settings → Services.",
-                    "Chưa có CurseForge API key. Hãy thêm tại Cài đặt → Dịch vụ."
-                ))
-                .size(14)
-                .color(p.warning),
-                button(text(app.tr("Open Settings → Services", "Mở Cài đặt → Dịch vụ")).size(13))
-                    .on_press(Message::SettingsTabChanged(SettingsTab::Services))
-                    .padding([8, 14])
-                    .style(theme::ghost_btn(p, false)),
-            ]
-            .spacing(10),
+        left_list = left_list.push(
+            container(
+                column![
+                    text(app.tr(
+                        "CurseForge API key is not configured yet. Add it in Settings -> Services.",
+                        "Chưa có CurseForge API key. Hãy thêm tại Cài đặt -> Dịch vụ."
+                    ))
+                    .size(13)
+                    .color(p.warning),
+                    button(text(app.tr("Open Settings -> Services", "Mở Cài đặt -> Dịch vụ")).size(12))
+                        .on_press(Message::SettingsTabChanged(SettingsTab::Services))
+                        .padding([7, 12])
+                        .style(theme::ghost_btn(p, false)),
+                ]
+                .spacing(8),
+            )
+            .padding(12),
         );
     } else {
         for hit in &app.pack_cf_hits {
-            list = list.push(
-                container(
-                    row![
-                        render_remote_icon(app, hit.logo_url.as_deref(), "curseforge", 42.0),
-                        column![
-                            text(hit.name.clone()).size(15).color(p.text),
-                            text(truncate(&hit.summary, 110))
-                                .size(13)
-                                .color(p.text_muted),
-                            text(format!(
-                                "{} downloads · {}",
-                                fmt_downloads(hit.download_count),
-                                hit.author.as_deref().unwrap_or("Unknown")
-                            ))
-                            .size(12)
-                            .color(p.text_muted),
-                        ]
-                        .spacing(3)
-                        .width(Length::Fill),
-                        button(text(app.tr("Install", "Cài đặt")).size(13).color(Color::WHITE))
-                            .on_press_maybe((!app.creating).then_some(Message::InstallCfModpack {
-                                mod_id: hit.id,
-                                title: hit.name.clone(),
-                                icon_url: hit.logo_url.clone(),
-                            }))
-                            .padding([8, 16])
-                            .style(theme::primary_btn(p)),
+            let selected = app.pack_selected_cf_id == Some(hit.id);
+            let card = container(
+                row![
+                    render_remote_icon(app, hit.logo_url.as_deref(), "curseforge", 38.0),
+                    column![
+                        text(hit.name.clone())
+                            .size(13)
+                            .color(if selected { Color::WHITE } else { p.text }),
+                        text(truncate(&hit.summary, 88))
+                            .size(11)
+                            .color(if selected {
+                                Color { a: 0.9, ..Color::WHITE }
+                            } else {
+                                p.text_muted
+                            }),
+                        text(format!(
+                            "{} downloads · {}",
+                            fmt_downloads(hit.download_count),
+                            hit.author.as_deref().unwrap_or("Unknown")
+                        ))
+                        .size(11)
+                        .color(if selected {
+                            Color { a: 0.82, ..Color::WHITE }
+                        } else {
+                            p.text_muted
+                        }),
                     ]
-                    .spacing(12)
-                    .align_y(Alignment::Center),
-                )
-                .padding(12)
-                .width(Length::Fill)
-                .style(theme::card_style(p, false)),
-            );
+                    .spacing(2)
+                    .width(Length::Fill),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .padding([8, 10])
+            .width(Length::Fill)
+            .style(move |_| {
+                if selected {
+                    container::Style {
+                        background: Some(Background::Color(p.accent)),
+                        border: Border {
+                            color: p.accent_text,
+                            width: 1.0,
+                            radius: 8.0.into(),
+                        },
+                        ..Default::default()
+                    }
+                } else {
+                    container::Style {
+                        background: Some(Background::Color(p.surface)),
+                        border: Border {
+                            color: p.border,
+                            width: 1.0,
+                            radius: 8.0.into(),
+                        },
+                        ..Default::default()
+                    }
+                }
+            });
+            left_list =
+                left_list.push(mouse_area(card).on_press(Message::SelectCfModpack(hit.id)));
         }
     }
 
     if app.pack_loading {
-        list = list.push(
+        left_list = left_list.push(
             text(app.tr("Loading more results...", "Đang tải thêm kết quả..."))
-                .size(13)
+                .size(12)
                 .color(p.accent_text),
         );
     }
 
-    column![
-        search_bar,
-        scrollable(list)
-            .on_scroll(Message::PackScrolled)
-            .height(Length::Fill),
+    let sort_widget: Element<'_, Message> = if is_mr {
+        pick_list(
+            ModrinthSortOption::ALL,
+            Some(app.pack_mr_sort),
+            Message::PackSortMrChanged,
+        )
+        .text_size(12)
+        .padding([6, 12])
+        .width(210)
+        .style(theme::pick_style(p))
+        .into()
+    } else {
+        pick_list(
+            CurseForgeSortOption::ALL,
+            Some(app.pack_cf_sort),
+            Message::PackSortCfChanged,
+        )
+        .text_size(12)
+        .padding([6, 12])
+        .width(210)
+        .style(theme::pick_style(p))
+        .into()
+    };
+
+    let left_pane = column![
+        container(
+            scrollable(left_list)
+                .on_scroll(Message::PackScrolled)
+                .height(Length::Fill),
+        )
+        .padding(6)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(theme::panel_style(p)),
+        row![
+            text(app.tr("Sort:", "Sắp xếp:")).size(12).color(p.text_muted),
+            sort_widget,
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
     ]
-    .spacing(12)
+    .spacing(8)
+    .width(Length::FillPortion(5))
+    .height(Length::Fill);
+
+    // Right column: details + Release/Beta/Alpha filter + clickable versions list
+    let type_badge = |kind: &str| -> Element<'_, Message> {
+        let (lbl, bg, fg) = match kind {
+            "beta" => ("BETA", p.info_soft, p.warning),
+            "alpha" => ("ALPHA", p.danger_soft, p.danger),
+            _ => ("RELEASE", p.accent_soft, p.accent_text),
+        };
+        container(text(lbl).size(10).color(fg))
+            .padding([2, 6])
+            .style(theme::badge_style(bg, fg, fg))
+            .into()
+    };
+
+    let mut version_selected_label = app.tr("None", "Chưa chọn").to_string();
+    let right_pane: Element<'_, Message> = if is_mr {
+        if let Some(pid) = app.pack_selected_mr_id.as_deref()
+            && let Some(hit) = app.pack_mr_hits.iter().find(|h| h.project_id == pid)
+        {
+            let mut links = row![
+                button(text(app.tr("Modrinth Page", "Trang Modrinth")).size(11))
+                    .on_press(Message::OpenExternalUrl(format!(
+                        "https://modrinth.com/modpack/{}",
+                        hit.slug
+                    )))
+                    .padding([4, 9])
+                    .style(theme::dock_action_btn(p)),
+            ]
+            .spacing(6);
+            if let Some(d) = &app.pack_selected_details {
+                if let Some(u) = d.source_url.as_deref().filter(|s| s.starts_with("https://")) {
+                    links = links.push(
+                        button(text("Source").size(11))
+                            .on_press(Message::OpenExternalUrl(u.to_string()))
+                            .padding([4, 9])
+                            .style(theme::dock_action_btn(p)),
+                    );
+                }
+                if let Some(u) = d.wiki_url.as_deref().filter(|s| s.starts_with("https://")) {
+                    links = links.push(
+                        button(text("Wiki").size(11))
+                            .on_press(Message::OpenExternalUrl(u.to_string()))
+                            .padding([4, 9])
+                            .style(theme::dock_action_btn(p)),
+                    );
+                }
+                if let Some(u) = d.issues_url.as_deref().filter(|s| s.starts_with("https://")) {
+                    links = links.push(
+                        button(text("Issues").size(11))
+                            .on_press(Message::OpenExternalUrl(u.to_string()))
+                            .padding([4, 9])
+                            .style(theme::dock_action_btn(p)),
+                    );
+                }
+            }
+
+            let desc = app
+                .pack_selected_details
+                .as_ref()
+                .map(|d| clean_pack_body(&d.body))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| hit.description.clone());
+
+            let filtered_vers = app.filtered_mr_pack_versions();
+            let mut ver_list = column![].spacing(4);
+            if app.pack_versions_loading {
+                ver_list = ver_list.push(
+                    text(app.tr("Loading versions...", "Đang tải phiên bản..."))
+                        .size(12)
+                        .color(p.accent_text),
+                );
+            } else if filtered_vers.is_empty() {
+                ver_list = ver_list.push(
+                    text(app.tr(
+                        "No versions match selected type filter.",
+                        "Không có phiên bản khớp bộ lọc Release/Beta/Alpha."
+                    ))
+                    .size(12)
+                    .color(p.text_muted),
+                );
+            } else {
+                for v in filtered_vers {
+                    let vtype = v.version_type.to_ascii_lowercase();
+                    let selected = app.pack_selected_version_id.as_deref() == Some(v.id.as_str());
+                    let mc_ver = v.game_versions.first().map(String::as_str).unwrap_or("-");
+                    let loader_txt = v.loaders.join(", ");
+                    if selected {
+                        version_selected_label =
+                            format!("{} for {} - [{}]", v.version_number, mc_ver, vtype);
+                    }
+                    let vrow = button(
+                        row![
+                            column![
+                                text(truncate(&v.name, 42)).size(12).color(p.text),
+                                text(format!(
+                                    "{} · MC {} · {}",
+                                    v.version_number,
+                                    mc_ver,
+                                    if loader_txt.is_empty() { "-" } else { &loader_txt }
+                                ))
+                                .size(11)
+                                .color(p.text_muted),
+                            ]
+                            .spacing(2)
+                            .width(Length::Fill),
+                            type_badge(&vtype),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                    )
+                    .on_press(Message::PackSelectVersion(v.id.clone()))
+                    .width(Length::Fill)
+                    .padding([6, 10])
+                    .style(theme::nav_btn(p, selected));
+                    ver_list = ver_list.push(vrow);
+                }
+            }
+
+            let header = row![
+                render_remote_icon(app, hit.icon_url.as_deref(), "modrinth", 42.0),
+                column![
+                    text(hit.title.clone()).size(15).color(p.text),
+                    text(format!(
+                        "by {} · {} downloads",
+                        hit.author.as_deref().unwrap_or("Unknown"),
+                        fmt_downloads(hit.downloads)
+                    ))
+                    .size(11)
+                    .color(p.text_muted),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+                button(text(app.tr("Install", "Cài đặt")).size(12).color(Color::WHITE))
+                    .on_press_maybe((!app.creating).then_some(Message::InstallSelectedModpack))
+                    .padding([7, 14])
+                    .style(theme::primary_btn(p)),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center);
+
+            let type_row = row![
+                text(app.tr("Version type:", "Loại phiên bản:")).size(12).color(p.text_muted),
+                checkbox("Release", app.pack_type_release)
+                    .on_toggle(Message::PackTypeReleaseToggled)
+                    .text_size(12),
+                checkbox("Beta", app.pack_type_beta)
+                    .on_toggle(Message::PackTypeBetaToggled)
+                    .text_size(12),
+                checkbox("Alpha", app.pack_type_alpha)
+                    .on_toggle(Message::PackTypeAlphaToggled)
+                    .text_size(12),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center);
+
+            container(
+                column![
+                    header,
+                    links,
+                    scrollable(text(desc).size(12).color(p.text_soft))
+                        .height(Length::Fixed(86.0)),
+                    container(Space::new(Length::Fill, 1)).style(move |_| container::Style {
+                        background: Some(Background::Color(p.rail_border)),
+                        ..Default::default()
+                    }),
+                    type_row,
+                    scrollable(ver_list).height(Length::Fill),
+                ]
+                .spacing(8)
+                .height(Length::Fill),
+            )
+            .padding(12)
+            .width(Length::FillPortion(5))
+            .height(Length::Fill)
+            .style(theme::panel_style(p))
+            .into()
+        } else {
+            container(
+                text(app.tr(
+                    "Select a Modrinth modpack on the left to view details & versions.",
+                    "Chọn modpack Modrinth bên trái để xem mô tả và chọn phiên bản."
+                ))
+                .size(13)
+                .color(p.text_muted),
+            )
+            .padding(20)
+            .width(Length::FillPortion(5))
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .style(theme::panel_style(p))
+            .into()
+        }
+    } else if let Some(mid) = app.pack_selected_cf_id
+        && let Some(hit) = app.pack_cf_hits.iter().find(|h| h.id == mid)
+    {
+        let mut links = row![].spacing(6);
+        if let Some(u) = hit.homepage_url.as_deref().filter(|s| s.starts_with("https://")) {
+            links = links.push(
+                button(text(app.tr("CurseForge Page", "Trang CurseForge")).size(11))
+                    .on_press(Message::OpenExternalUrl(u.to_string()))
+                    .padding([4, 9])
+                    .style(theme::dock_action_btn(p)),
+            );
+        }
+
+        let filtered_files = app.filtered_cf_pack_files();
+        let mut ver_list = column![].spacing(4);
+        if app.pack_versions_loading {
+            ver_list = ver_list.push(
+                text(app.tr("Loading versions...", "Đang tải phiên bản..."))
+                    .size(12)
+                    .color(p.accent_text),
+            );
+        } else if filtered_files.is_empty() {
+            ver_list = ver_list.push(
+                text(app.tr(
+                    "No versions match selected type filter.",
+                    "Không có phiên bản khớp bộ lọc Release/Beta/Alpha."
+                ))
+                .size(12)
+                .color(p.text_muted),
+            );
+        } else {
+            for f in filtered_files {
+                let kind = match f.release_type {
+                    2 => "beta",
+                    3 => "alpha",
+                    _ => "release",
+                };
+                let fid_str = f.id.to_string();
+                let selected = app.pack_selected_version_id.as_deref() == Some(fid_str.as_str());
+                let mc_ver = f
+                    .game_versions
+                    .iter()
+                    .find(|g| g.chars().next().is_some_and(|c| c.is_ascii_digit()))
+                    .map(String::as_str)
+                    .unwrap_or("-");
+                if selected {
+                    version_selected_label =
+                        format!("{} for {} - [{}]", f.display_name, mc_ver, kind);
+                }
+                let vrow = button(
+                    row![
+                        column![
+                            text(truncate(&f.display_name, 42)).size(12).color(p.text),
+                            text(format!("{} · MC {}", truncate(&f.file_name, 34), mc_ver))
+                                .size(11)
+                                .color(p.text_muted),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                        type_badge(kind),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .on_press(Message::PackSelectVersion(fid_str))
+                .width(Length::Fill)
+                .padding([6, 10])
+                .style(theme::nav_btn(p, selected));
+                ver_list = ver_list.push(vrow);
+            }
+        }
+
+        let header = row![
+            render_remote_icon(app, hit.logo_url.as_deref(), "curseforge", 42.0),
+            column![
+                text(hit.name.clone()).size(15).color(p.text),
+                text(format!(
+                    "by {} · {} downloads",
+                    hit.author.as_deref().unwrap_or("Unknown"),
+                    fmt_downloads(hit.download_count)
+                ))
+                .size(11)
+                .color(p.text_muted),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            button(text(app.tr("Install", "Cài đặt")).size(12).color(Color::WHITE))
+                .on_press_maybe((!app.creating).then_some(Message::InstallSelectedModpack))
+                .padding([7, 14])
+                .style(theme::primary_btn(p)),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+
+        let type_row = row![
+            text(app.tr("Version type:", "Loại phiên bản:")).size(12).color(p.text_muted),
+            checkbox("Release", app.pack_type_release)
+                .on_toggle(Message::PackTypeReleaseToggled)
+                .text_size(12),
+            checkbox("Beta", app.pack_type_beta)
+                .on_toggle(Message::PackTypeBetaToggled)
+                .text_size(12),
+            checkbox("Alpha", app.pack_type_alpha)
+                .on_toggle(Message::PackTypeAlphaToggled)
+                .text_size(12),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center);
+
+        container(
+            column![
+                header,
+                links,
+                scrollable(text(hit.summary.clone()).size(12).color(p.text_soft))
+                    .height(Length::Fixed(72.0)),
+                container(Space::new(Length::Fill, 1)).style(move |_| container::Style {
+                    background: Some(Background::Color(p.rail_border)),
+                    ..Default::default()
+                }),
+                type_row,
+                scrollable(ver_list).height(Length::Fill),
+            ]
+            .spacing(8)
+            .height(Length::Fill),
+        )
+        .padding(12)
+        .width(Length::FillPortion(5))
+        .height(Length::Fill)
+        .style(theme::panel_style(p))
+        .into()
+    } else {
+        container(
+            text(app.tr(
+                "Select a CurseForge modpack on the left to view details & versions.",
+                "Chọn modpack CurseForge bên trái để xem mô tả và chọn phiên bản."
+            ))
+            .size(13)
+            .color(p.text_muted),
+        )
+        .padding(20)
+        .width(Length::FillPortion(5))
+        .height(Length::Fill)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .style(theme::panel_style(p))
+        .into()
+    };
+
+    let selected_bar = row![
+        Space::with_width(Length::Fill),
+        text(format!(
+            "{}  {}",
+            app.tr("Version selected:", "Phiên bản đã chọn:"),
+            version_selected_label
+        ))
+        .size(12)
+        .color(p.text_soft),
+    ];
+
+    column![
+        top_col,
+        row![left_pane, right_pane]
+            .spacing(10)
+            .height(Length::Fill),
+        selected_bar,
+    ]
+    .spacing(8)
     .height(Length::Fill)
     .into()
 }

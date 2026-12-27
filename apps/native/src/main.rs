@@ -157,12 +157,28 @@ fn init_app(core: Arc<AppCore>) -> (App, Task<Message>) {
         bedrock_status: "All".to_string(),
         bedrock_search: String::new(),
         pack_query: String::new(),
+        pack_show_filters: false,
+        pack_filter_loader: "All".to_string(),
+        pack_filter_version: "All".to_string(),
+        pack_filter_category: "All".to_string(),
+        pack_mr_cats: Vec::new(),
+        pack_cf_cats: Vec::new(),
         pack_mr_sort: ModrinthSortOption::Relevance,
         pack_cf_sort: CurseForgeSortOption::Popularity,
         pack_mr_hits: Vec::new(),
         pack_cf_hits: Vec::new(),
         pack_loading: false,
         pack_has_more: true,
+        pack_selected_mr_id: None,
+        pack_selected_cf_id: None,
+        pack_selected_details: None,
+        pack_mr_versions: Vec::new(),
+        pack_cf_files: Vec::new(),
+        pack_versions_loading: false,
+        pack_selected_version_id: None,
+        pack_type_release: true,
+        pack_type_beta: true,
+        pack_type_alpha: true,
         import_path: String::new(),
         editing_instance_id: None,
         edit_tab: EditTab::Mods,
@@ -582,21 +598,150 @@ async fn save_modpack_icon(
     Some(stem)
 }
 
+fn sync_selected_pack_version(app: &mut App) {
+    match app.create_source {
+        CreateSource::Modrinth => {
+            let valid = app
+                .pack_selected_version_id
+                .as_deref()
+                .is_some_and(|id| app.filtered_mr_pack_versions().iter().any(|v| v.id == id));
+            if !valid {
+                app.pack_selected_version_id = app
+                    .filtered_mr_pack_versions()
+                    .first()
+                    .map(|v| v.id.clone());
+            }
+        }
+        CreateSource::CurseForge => {
+            let valid = app
+                .pack_selected_version_id
+                .as_deref()
+                .is_some_and(|id| {
+                    app.filtered_cf_pack_files()
+                        .iter()
+                        .any(|f| f.id.to_string() == id)
+                });
+            if !valid {
+                app.pack_selected_version_id = app
+                    .filtered_cf_pack_files()
+                    .first()
+                    .map(|f| f.id.to_string());
+            }
+        }
+        _ => {}
+    }
+}
+
+fn load_pack_categories(app: &App) -> Task<Message> {
+    match app.create_source {
+        CreateSource::Modrinth if app.pack_mr_cats.is_empty() => Task::perform(
+            async { modrinth::fetch_categories("modpack").await.unwrap_or_default() },
+            Message::PackMrCatsLoaded,
+        ),
+        CreateSource::CurseForge if app.pack_cf_cats.is_empty() => Task::perform(
+            async {
+                let Some(key) = fetch_curseforge_key_opt().await else {
+                    return Vec::new();
+                };
+                curseforge::fetch_categories(&key, 4471)
+                    .await
+                    .unwrap_or_default()
+            },
+            Message::PackCfCatsLoaded,
+        ),
+        _ => Task::none(),
+    }
+}
+
+fn select_mr_modpack_task(app: &mut App, project_id: String, set_name: bool) -> Task<Message> {
+    if set_name
+        && let Some(hit) = app.pack_mr_hits.iter().find(|h| h.project_id == project_id)
+    {
+        app.create_name = hit.title.clone();
+    }
+    app.pack_selected_mr_id = Some(project_id.clone());
+    app.pack_selected_cf_id = None;
+    app.pack_selected_details = None;
+    app.pack_mr_versions.clear();
+    app.pack_selected_version_id = None;
+    app.pack_versions_loading = true;
+    Task::perform(
+        async move {
+            let (details_res, versions_res) = tokio::join!(
+                modrinth::fetch_project(&project_id),
+                modrinth::list_project_versions(&project_id, None, None),
+            );
+            Message::PackMrDetailsLoaded {
+                project_id,
+                details: details_res.ok(),
+                versions: versions_res.map_err(|e| e.to_string()),
+            }
+        },
+        std::convert::identity,
+    )
+}
+
+fn select_cf_modpack_task(app: &mut App, mod_id: u64, set_name: bool) -> Task<Message> {
+    if set_name && let Some(hit) = app.pack_cf_hits.iter().find(|h| h.id == mod_id) {
+        app.create_name = hit.name.clone();
+    }
+    app.pack_selected_cf_id = Some(mod_id);
+    app.pack_selected_mr_id = None;
+    app.pack_selected_details = None;
+    app.pack_cf_files.clear();
+    app.pack_selected_version_id = None;
+    app.pack_versions_loading = true;
+    Task::perform(
+        async move {
+            let files = async {
+                let key = fetch_curseforge_key_opt()
+                    .await
+                    .ok_or_else(|| "Missing CurseForge API key.".to_string())?;
+                curseforge::list_mod_files(&key, mod_id, None)
+                    .await
+                    .map_err(|e| e.to_string())
+            }
+            .await;
+            Message::PackCfFilesLoaded { mod_id, files }
+        },
+        std::convert::identity,
+    )
+}
+
 fn start_pack_search(app: &mut App, append: bool) -> Task<Message> {
     if app.pack_loading || (append && !app.pack_has_more) {
         return Task::none();
     }
     app.pack_loading = true;
     let query = app.pack_query.trim().to_string();
+    let loader_filter = if app.pack_filter_loader == "All" {
+        Vec::new()
+    } else {
+        vec![app.pack_filter_loader.clone()]
+    };
+    let version_filter = if app.pack_filter_version == "All" {
+        Vec::new()
+    } else {
+        vec![app.pack_filter_version.clone()]
+    };
+    let cat_raw = app.pack_filter_category.clone();
     match app.create_source {
         CreateSource::Modrinth => {
             let offset = if append { app.pack_mr_hits.len() as u32 } else { 0 };
             let index = app.pack_mr_sort.api_index().to_string();
+            let categories = if cat_raw == "All" || cat_raw.is_empty() {
+                Vec::new()
+            } else {
+                vec![cat_raw]
+            };
             Task::perform(
                 async move {
                     let filters = ModrinthSearchFilters {
                         query,
                         project_type: Some("modpack".to_string()),
+                        loaders: loader_filter,
+                        game_versions: version_filter,
+                        categories,
                         index,
                         limit: PAGE_LIMIT,
                         offset,
@@ -613,6 +758,15 @@ fn start_pack_search(app: &mut App, append: bool) -> Task<Message> {
         CreateSource::CurseForge => {
             let offset = if append { app.pack_cf_hits.len() as u32 } else { 0 };
             let sort_field = app.pack_cf_sort.field_id();
+            let game_version = version_filter.into_iter().next();
+            let category_ids: Vec<u32> = if cat_raw == "All" || cat_raw.is_empty() {
+                Vec::new()
+            } else {
+                parse_paren_id(&cat_raw)
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .into_iter()
+                    .collect()
+            };
             Task::perform(
                 async move {
                     let Some(key) = fetch_curseforge_key_opt().await else {
@@ -622,9 +776,9 @@ fn start_pack_search(app: &mut App, append: bool) -> Task<Message> {
                         &key,
                         &query,
                         Some(4471), // modpacks
-                        None,
-                        &[],
-                        &[],
+                        game_version.as_deref(),
+                        &loader_filter,
+                        &category_ids,
                         sort_field,
                         PAGE_LIMIT,
                         offset,
@@ -1312,12 +1466,30 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 CreateSource::Modrinth => {
                     app.pack_mr_hits.clear();
                     app.pack_has_more = true;
-                    start_pack_search(app, false)
+                    app.pack_filter_category = "All".to_string();
+                    app.pack_selected_mr_id = None;
+                    app.pack_selected_details = None;
+                    app.pack_mr_versions.clear();
+                    app.pack_selected_version_id = None;
+                    let mut tasks = vec![start_pack_search(app, false), load_pack_categories(app)];
+                    if app.mojang_versions.is_empty() {
+                        tasks.push(load_mojang_versions_task(app.core.clone(), false));
+                    }
+                    Task::batch(tasks)
                 }
                 CreateSource::CurseForge => {
                     app.pack_cf_hits.clear();
                     app.pack_has_more = true;
-                    start_pack_search(app, false)
+                    app.pack_filter_category = "All".to_string();
+                    app.pack_selected_cf_id = None;
+                    app.pack_selected_details = None;
+                    app.pack_cf_files.clear();
+                    app.pack_selected_version_id = None;
+                    let mut tasks = vec![start_pack_search(app, false), load_pack_categories(app)];
+                    if app.mojang_versions.is_empty() {
+                        tasks.push(load_mojang_versions_task(app.core.clone(), false));
+                    }
+                    Task::batch(tasks)
                 }
                 CreateSource::ATLauncher | CreateSource::Ftb | CreateSource::Technic => {
                     app.ext_pack_hits.clear();
@@ -1562,6 +1734,40 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             app.pack_query = q;
             Task::none()
         }
+        Message::PackToggleFilters => {
+            app.pack_show_filters = !app.pack_show_filters;
+            Task::none()
+        }
+        Message::PackFilterLoaderChanged(v) => {
+            app.pack_filter_loader = v;
+            app.pack_has_more = true;
+            start_pack_search(app, false)
+        }
+        Message::PackFilterVersionChanged(v) => {
+            app.pack_filter_version = v;
+            app.pack_has_more = true;
+            start_pack_search(app, false)
+        }
+        Message::PackFilterCategoryChanged(v) => {
+            app.pack_filter_category = v;
+            app.pack_has_more = true;
+            start_pack_search(app, false)
+        }
+        Message::PackResetFilters => {
+            app.pack_filter_loader = "All".to_string();
+            app.pack_filter_version = "All".to_string();
+            app.pack_filter_category = "All".to_string();
+            app.pack_has_more = true;
+            start_pack_search(app, false)
+        }
+        Message::PackMrCatsLoaded(cats) => {
+            app.pack_mr_cats = cats;
+            Task::none()
+        }
+        Message::PackCfCatsLoaded(cats) => {
+            app.pack_cf_cats = cats;
+            Task::none()
+        }
         Message::PackSortMrChanged(s) => {
             app.pack_mr_sort = s;
             app.pack_has_more = true;
@@ -1603,7 +1809,18 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                     } else {
                         app.pack_mr_hits = hits;
                     }
-                    queue_remote_icons(app, urls)
+                    let mut tasks = vec![queue_remote_icons(app, urls)];
+                    if !append {
+                        let keep_sel = app.pack_selected_mr_id.as_deref().is_some_and(|id| {
+                            app.pack_mr_hits.iter().any(|h| h.project_id == id)
+                        });
+                        if !keep_sel && let Some(first) = app.pack_mr_hits.first() {
+                            let fid = first.project_id.clone();
+                            let set_name = app.create_name.trim().is_empty();
+                            tasks.push(select_mr_modpack_task(app, fid, set_name));
+                        }
+                    }
+                    Task::batch(tasks)
                 }
                 Err(e) => {
                     app.set_status(e, true);
@@ -1623,7 +1840,18 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                     } else {
                         app.pack_cf_hits = hits;
                     }
-                    queue_remote_icons(app, urls)
+                    let mut tasks = vec![queue_remote_icons(app, urls)];
+                    if !append {
+                        let keep_sel = app
+                            .pack_selected_cf_id
+                            .is_some_and(|id| app.pack_cf_hits.iter().any(|h| h.id == id));
+                        if !keep_sel && let Some(first) = app.pack_cf_hits.first() {
+                            let fid = first.id;
+                            let set_name = app.create_name.trim().is_empty();
+                            tasks.push(select_cf_modpack_task(app, fid, set_name));
+                        }
+                    }
+                    Task::batch(tasks)
                 }
                 Err(e) => {
                     app.set_status(e, true);
@@ -1631,129 +1859,243 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 }
             }
         }
-        Message::InstallMrModpack {
+        Message::SelectMrModpack(project_id) => select_mr_modpack_task(app, project_id, true),
+        Message::SelectCfModpack(mod_id) => select_cf_modpack_task(app, mod_id, true),
+        Message::PackMrDetailsLoaded {
             project_id,
-            title,
-            icon_url,
+            details,
+            versions,
         } => {
-            app.creating = true;
-            app.set_status(format!("Installing Modrinth modpack '{title}'..."), false);
-            let core = app.core.clone();
-            Task::perform(
-                async move {
-                    let versions = modrinth::list_project_versions(&project_id, None, None)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    let ver = versions
-                        .first()
-                        .ok_or_else(|| "No versions found for this modpack.".to_string())?;
-                    let file = modrinth::pick_primary_file(ver)
-                        .ok_or_else(|| "Modpack version has no primary file.".to_string())?;
-                    let tmp_path = core.data_dir.join("cache").join(&file.filename);
-                    if let Some(parent) = tmp_path.parent() {
-                        let _ = tokio::fs::create_dir_all(parent).await;
-                    }
-                    let client = meta::http_client().map_err(|e| e.to_string())?;
-                    mc_runtime::download_file_verified(
-                        &client,
-                        &file.url,
-                        &tmp_path,
-                        file.hashes.sha1.as_deref(),
-                    )
-                    .await
-                    .map_err(|e| e.to_string())?;
-                    let summary = modpacks::inspect_mrpack(&tmp_path).map_err(|e| e.to_string())?;
-                    let icon_key = save_modpack_icon(
-                        &core.icons_dir,
-                        "modrinth",
-                        &project_id,
-                        icon_url.as_deref(),
-                    )
-                    .await
-                    .unwrap_or_else(|| "modrinth".to_string());
-                    let inst = db::create_instance_with_dir(
-                        &core.pool,
-                        &core.instances_root,
-                        NewInstanceParams {
-                            name: &title,
-                            edition: "java",
-                            game_version: &summary.game_version,
-                            loader: &summary.loader,
-                            loader_version: summary.loader_version.as_deref(),
-                            memory_mb: 4096,
-                            group_name: "",
-                            icon_key: Some(&icon_key),
-                        },
-                    )
-                    .await?;
-                    let dir = PathBuf::from(inst.instance_dir.clone().unwrap_or_default());
-                    modpacks::install_mrpack_into_instance(&tmp_path, &dir, |_| {})
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    Ok(inst)
-                },
-                Message::CreateInstanceFinished,
-            )
+            if app.pack_selected_mr_id.as_deref() != Some(project_id.as_str()) {
+                return Task::none();
+            }
+            app.pack_versions_loading = false;
+            app.pack_selected_details = details;
+            match versions {
+                Ok(list) => {
+                    app.pack_mr_versions = list;
+                    sync_selected_pack_version(app);
+                }
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
         }
-        Message::InstallCfModpack {
-            mod_id,
-            title,
-            icon_url,
-        } => {
-            app.creating = true;
-            app.set_status(format!("Fetching CurseForge modpack '{title}'..."), false);
-            let core = app.core.clone();
-            Task::perform(
-                async move {
-                    let key = fetch_curseforge_key_opt()
-                        .await
-                        .ok_or_else(|| "Missing CurseForge API key.".to_string())?;
-                    let files = curseforge::list_mod_files(&key, mod_id, None)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    let file = files
-                        .first()
-                        .ok_or_else(|| "No files available for this modpack.".to_string())?;
-                    let mc_ver = file
-                        .game_versions
-                        .iter()
-                        .find(|g| g.chars().next().is_some_and(|c| c.is_ascii_digit()))
-                        .cloned()
-                        .unwrap_or_else(|| "1.20.1".to_string());
-                    let icon_key = save_modpack_icon(
-                        &core.icons_dir,
-                        "curseforge",
-                        &mod_id.to_string(),
-                        icon_url.as_deref(),
-                    )
-                    .await
-                    .unwrap_or_else(|| "flame".to_string());
-                    let inst = db::create_instance_with_dir(
-                        &core.pool,
-                        &core.instances_root,
-                        NewInstanceParams {
-                            name: &title,
-                            edition: "java",
-                            game_version: &mc_ver,
-                            loader: "forge",
-                            loader_version: None,
-                            memory_mb: 4096,
-                            group_name: "",
-                            icon_key: Some(&icon_key),
+        Message::PackCfFilesLoaded { mod_id, files } => {
+            if app.pack_selected_cf_id != Some(mod_id) {
+                return Task::none();
+            }
+            app.pack_versions_loading = false;
+            match files {
+                Ok(list) => {
+                    app.pack_cf_files = list;
+                    sync_selected_pack_version(app);
+                }
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::PackSelectVersion(vid) => {
+            app.pack_selected_version_id = Some(vid);
+            Task::none()
+        }
+        Message::PackTypeReleaseToggled(on) => {
+            app.pack_type_release = on;
+            sync_selected_pack_version(app);
+            Task::none()
+        }
+        Message::PackTypeBetaToggled(on) => {
+            app.pack_type_beta = on;
+            sync_selected_pack_version(app);
+            Task::none()
+        }
+        Message::PackTypeAlphaToggled(on) => {
+            app.pack_type_alpha = on;
+            sync_selected_pack_version(app);
+            Task::none()
+        }
+        Message::InstallSelectedModpack => {
+            if app.creating {
+                return Task::none();
+            }
+            let group_name = app.create_group.trim().to_string();
+            let chosen_ver = app.pack_selected_version_id.clone();
+            match app.create_source {
+                CreateSource::Modrinth => {
+                    let Some(project_id) = app.pack_selected_mr_id.clone() else {
+                        return Task::none();
+                    };
+                    let hit = app.pack_mr_hits.iter().find(|h| h.project_id == project_id);
+                    let default_title = hit
+                        .map(|h| h.title.clone())
+                        .unwrap_or_else(|| project_id.clone());
+                    let title = if app.create_name.trim().is_empty() {
+                        default_title
+                    } else {
+                        app.create_name.trim().to_string()
+                    };
+                    let icon_url = hit.and_then(|h| h.icon_url.clone());
+                    app.creating = true;
+                    app.set_status(format!("Installing Modrinth modpack '{title}'..."), false);
+                    let core = app.core.clone();
+                    Task::perform(
+                        async move {
+                            let ver = if let Some(vid) = chosen_ver {
+                                modrinth::fetch_version(&vid)
+                                    .await
+                                    .map_err(|e| e.to_string())?
+                            } else {
+                                let versions =
+                                    modrinth::list_project_versions(&project_id, None, None)
+                                        .await
+                                        .map_err(|e| e.to_string())?;
+                                versions.into_iter().next().ok_or_else(|| {
+                                    "No versions found for this modpack.".to_string()
+                                })?
+                            };
+                            let file = modrinth::pick_primary_file(&ver)
+                                .ok_or_else(|| "Modpack version has no primary file.".to_string())?;
+                            let tmp_path = core.data_dir.join("cache").join(&file.filename);
+                            if let Some(parent) = tmp_path.parent() {
+                                let _ = tokio::fs::create_dir_all(parent).await;
+                            }
+                            let client = meta::http_client().map_err(|e| e.to_string())?;
+                            mc_runtime::download_file_verified(
+                                &client,
+                                &file.url,
+                                &tmp_path,
+                                file.hashes.sha1.as_deref(),
+                            )
+                            .await
+                            .map_err(|e| e.to_string())?;
+                            let summary =
+                                modpacks::inspect_mrpack(&tmp_path).map_err(|e| e.to_string())?;
+                            let icon_key = save_modpack_icon(
+                                &core.icons_dir,
+                                "modrinth",
+                                &project_id,
+                                icon_url.as_deref(),
+                            )
+                            .await
+                            .unwrap_or_else(|| "modrinth".to_string());
+                            let inst = db::create_instance_with_dir(
+                                &core.pool,
+                                &core.instances_root,
+                                NewInstanceParams {
+                                    name: &title,
+                                    edition: "java",
+                                    game_version: &summary.game_version,
+                                    loader: &summary.loader,
+                                    loader_version: summary.loader_version.as_deref(),
+                                    memory_mb: 4096,
+                                    group_name: &group_name,
+                                    icon_key: Some(&icon_key),
+                                },
+                            )
+                            .await?;
+                            let dir = PathBuf::from(inst.instance_dir.clone().unwrap_or_default());
+                            modpacks::install_mrpack_into_instance(&tmp_path, &dir, |_| {})
+                                .await
+                                .map_err(|e| e.to_string())?;
+                            Ok(inst)
                         },
+                        Message::CreateInstanceFinished,
                     )
-                    .await?;
-                    let dir = PathBuf::from(inst.instance_dir.clone().unwrap_or_default());
-                    let saved = curseforge::install_mod_file_into_instance(
-                        &key, mod_id, file.id, &dir, "mods",
+                }
+                CreateSource::CurseForge => {
+                    let Some(mod_id) = app.pack_selected_cf_id else {
+                        return Task::none();
+                    };
+                    let hit = app.pack_cf_hits.iter().find(|h| h.id == mod_id);
+                    let default_title = hit
+                        .map(|h| h.name.clone())
+                        .unwrap_or_else(|| format!("CF-{mod_id}"));
+                    let title = if app.create_name.trim().is_empty() {
+                        default_title
+                    } else {
+                        app.create_name.trim().to_string()
+                    };
+                    let icon_url = hit.and_then(|h| h.logo_url.clone());
+                    let target_file_id = chosen_ver.and_then(|s| s.parse::<u64>().ok());
+                    app.creating = true;
+                    app.set_status(format!("Fetching CurseForge modpack '{title}'..."), false);
+                    let core = app.core.clone();
+                    Task::perform(
+                        async move {
+                            let key = fetch_curseforge_key_opt()
+                                .await
+                                .ok_or_else(|| "Missing CurseForge API key.".to_string())?;
+                            let files = curseforge::list_mod_files(&key, mod_id, None)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                            let file = target_file_id
+                                .and_then(|fid| files.iter().find(|f| f.id == fid))
+                                .or_else(|| files.first())
+                                .ok_or_else(|| {
+                                    "No files available for this modpack.".to_string()
+                                })?;
+                            let mc_ver = file
+                                .game_versions
+                                .iter()
+                                .find(|g| g.chars().next().is_some_and(|c| c.is_ascii_digit()))
+                                .cloned()
+                                .unwrap_or_else(|| "1.20.1".to_string());
+                            let loader = if file
+                                .game_versions
+                                .iter()
+                                .any(|g| g.eq_ignore_ascii_case("neoforge"))
+                            {
+                                "neoforge"
+                            } else if file
+                                .game_versions
+                                .iter()
+                                .any(|g| g.eq_ignore_ascii_case("fabric"))
+                            {
+                                "fabric"
+                            } else if file
+                                .game_versions
+                                .iter()
+                                .any(|g| g.eq_ignore_ascii_case("quilt"))
+                            {
+                                "quilt"
+                            } else {
+                                "forge"
+                            };
+                            let icon_key = save_modpack_icon(
+                                &core.icons_dir,
+                                "curseforge",
+                                &mod_id.to_string(),
+                                icon_url.as_deref(),
+                            )
+                            .await
+                            .unwrap_or_else(|| "flame".to_string());
+                            let inst = db::create_instance_with_dir(
+                                &core.pool,
+                                &core.instances_root,
+                                NewInstanceParams {
+                                    name: &title,
+                                    edition: "java",
+                                    game_version: &mc_ver,
+                                    loader,
+                                    loader_version: None,
+                                    memory_mb: 4096,
+                                    group_name: &group_name,
+                                    icon_key: Some(&icon_key),
+                                },
+                            )
+                            .await?;
+                            let dir = PathBuf::from(inst.instance_dir.clone().unwrap_or_default());
+                            let _ = curseforge::install_mod_file_into_instance(
+                                &key, mod_id, file.id, &dir, "mods",
+                            )
+                            .await
+                            .map_err(|e| e.to_string())?;
+                            Ok(inst)
+                        },
+                        Message::CreateInstanceFinished,
                     )
-                    .await
-                    .map_err(|e| e.to_string())?;
-                    let _ = saved;
-                    Ok(inst)
-                },
-                Message::CreateInstanceFinished,
-            )
+                }
+                _ => Task::none(),
+            }
         }
         Message::ImportPathChanged(p) => {
             app.import_path = p;
