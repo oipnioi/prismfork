@@ -227,7 +227,7 @@ fn init_app(core: Arc<AppCore>) -> (App, Task<Message>) {
                 cf_key_configured,
             }
         },
-        |m| m,
+        std::convert::identity,
     );
 
     (app, init_task)

@@ -167,8 +167,12 @@ jobs:
         run: |
           set -o pipefail
           cargo clippy -p prismfork-native --all-targets --message-format=short -- -D warnings 2>&1 | tee clippy.out || {
-            grep -E ':(error|warning)|^(error|warning)|: (error|warning)' clippy.out | head -n 30 | while IFS= read -r line; do
+            echo "=== CLIPPY DIAGNOSTICS ==="
+            grep -E 'error(\[|:)|warning(\[|:)' clippy.out | grep -v 'thiserror' | head -n 25 | while IFS= read -r line; do
               echo "::error::${line}"
+            done
+            tail -n 15 clippy.out | while IFS= read -r line; do
+              echo "::error::TAIL: ${line}"
             done
             exit 1
           }
