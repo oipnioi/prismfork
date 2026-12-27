@@ -241,7 +241,7 @@ onMounted(() => {
             </button>
             <button
               type="button"
-              class="rounded bg-[#10B981] px-2.5 py-1 text-[11px] font-bold text-[#022C22]"
+              class="rounded bg-[#10B981] px-2.5 py-1 text-[11px] font-bold text-white"
               @click="emit('quick-play', { instanceId: s.instanceId, target: { multiplayer: s.ip } })"
             >
               Join

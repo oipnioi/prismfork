@@ -907,7 +907,7 @@ function formatModified(secs: number | null): string {
                   <button
                     type="button"
                     :disabled="applyingUpdates"
-                    class="rounded bg-[#10B981] px-2.5 py-0.5 font-bold text-[#022C22] disabled:opacity-40"
+                    class="rounded bg-[#10B981] px-2.5 py-0.5 font-bold text-white disabled:opacity-40"
                     @click="applyUpdates(modUpdates)"
                   >
                     {{ applyingUpdates ? 'Updating...' : 'Update All' }}
@@ -923,7 +923,7 @@ function formatModified(secs: number | null): string {
                     <button
                       type="button"
                       :disabled="applyingUpdates"
-                      class="shrink-0 rounded bg-[#181822] px-2 py-0.5 text-[#34D399] hover:bg-[#10B981] hover:text-[#022C22]"
+                      class="shrink-0 rounded bg-[#181822] px-2 py-0.5 text-[#34D399] hover:bg-[#10B981] hover:text-white"
                       @click="applyUpdates([u])"
                     >
                       Update
@@ -952,7 +952,7 @@ function formatModified(secs: number | null): string {
                   <span class="text-[#A1A1AA]">Pin required dependencies (e.g. fabric-api) in the Pin column, then start bisect.</span>
                   <button
                     type="button"
-                    class="rounded-[7px] bg-[#10B981] px-3 py-1 font-bold text-[#022C22]"
+                    class="rounded-[7px] bg-[#10B981] px-3 py-1 font-bold text-white"
                     @click="startBisect"
                   >
                     Start Bisect
@@ -968,7 +968,7 @@ function formatModified(secs: number | null): string {
                     </span>
                     <template v-else-if="bisectState.outcome === 'inProgress'">
                       <button type="button" class="rounded bg-rose-500 px-2.5 py-0.5 font-bold text-white" @click="stepBisect(true)">Crashed</button>
-                      <button type="button" class="rounded bg-[#10B981] px-2.5 py-0.5 font-bold text-[#022C22]" @click="stepBisect(false)">Worked</button>
+                      <button type="button" class="rounded bg-[#10B981] px-2.5 py-0.5 font-bold text-white" @click="stepBisect(false)">Worked</button>
                     </template>
                     <button type="button" class="rounded border border-[#2A2A38] bg-[#181822] px-2 py-0.5 text-[#FAFAFA]" @click="restoreBisect">
                       Restore All
@@ -1324,7 +1324,7 @@ function formatModified(secs: number | null): string {
               placeholder="play.example.com:25565"
               class="min-w-[200px] flex-1 rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 font-mono text-[#FAFAFA] placeholder-[#71717A] focus:border-[#10B981] focus:outline-none"
             />
-            <button type="submit" :disabled="!isTauri" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-[#022C22] disabled:opacity-40">
+            <button type="submit" :disabled="!isTauri" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-white disabled:opacity-40">
               Add Server
             </button>
             <button type="button" :disabled="loadingServers" class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 text-[#FAFAFA]" @click="loadInstanceServers">
@@ -1350,7 +1350,7 @@ function formatModified(secs: number | null): string {
                       <button
                         v-if="instance.edition === 'java'"
                         type="button"
-                        class="rounded bg-[#10B981] px-2.5 py-0.5 text-[11px] font-bold text-[#022C22]"
+                        class="rounded bg-[#10B981] px-2.5 py-0.5 text-[11px] font-bold text-white"
                         @click="emit('quick-play', { instanceId: instance.id, target: { multiplayer: srv.ip } })"
                       >
                         Join
@@ -1475,7 +1475,7 @@ function formatModified(secs: number | null): string {
         <button
           type="button"
           :disabled="!isTauri || launchState === 'preparing' || launchState === 'running'"
-          class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-[#022C22] hover:bg-[#34D399] disabled:bg-[#1E1E28] disabled:text-[#71717A]"
+          class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-white hover:bg-[#059669] disabled:bg-[#1E1E28] disabled:text-[#71717A]"
           @click="emit('launch')"
         >
           {{ launchState === 'preparing' ? 'Preparing...' : 'Launch' }}
@@ -1549,7 +1549,7 @@ function formatModified(secs: number | null): string {
             <button
               type="button"
               :disabled="cvApplying || !cvSelectedVerId || cvSelectedVerId === cvCurrentVerId"
-              class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-[#022C22] disabled:opacity-40"
+              class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-white disabled:opacity-40"
               @click="applyChangedVersion"
             >
               {{ cvApplying ? 'Applying...' : 'Switch Version' }}

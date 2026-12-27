@@ -153,6 +153,10 @@ const relBeta = ref(true)
 const relAlpha = ref(true)
 
 const searching = ref(false)
+const loadingMore = ref(false)
+const mrHasMore = ref(true)
+const cfHasMore = ref(true)
+const PAGE_SIZE = 30
 const errorMsg = ref<string | null>(null)
 const cfKeyConfigured = ref(false)
 const cfKeyInput = ref('')
@@ -402,17 +406,29 @@ async function loadFilterMetadata() {
   }
 }
 
-async function runSearch() {
+async function runSearch(append = false) {
+  const isAppend = append === true
   if (!props.isTauri) return
-  searching.value = true
-  errorMsg.value = null
+  if (isAppend) {
+    if (searching.value || loadingMore.value) return
+    if (source.value === 'modrinth' && !mrHasMore.value) return
+    if (source.value === 'curseforge' && !cfHasMore.value) return
+    loadingMore.value = true
+  } else {
+    searching.value = true
+    errorMsg.value = null
+  }
   if (source.value === 'modrinth') {
-    mrSelected.value = null
-    mrDetails.value = null
-    mrVersions.value = []
-    selectedMrVersionId.value = ''
+    if (!isAppend) {
+      mrSelected.value = null
+      mrDetails.value = null
+      mrVersions.value = []
+      selectedMrVersionId.value = ''
+      mrHasMore.value = true
+    }
+    const offset = isAppend ? mrHits.value.length : 0
     try {
-      mrHits.value = await invoke<ModrinthHit[]>('search_modrinth_advanced', {
+      const batch = await invoke<ModrinthHit[]>('search_modrinth_advanced', {
         filters: {
           query: query.value.trim(),
           projectType: mrProjectType.value,
@@ -423,42 +439,73 @@ async function runSearch() {
           serverSide: envServer.value,
           openSource: openSourceOnly.value,
           index: sortBy.value,
-          limit: 30,
+          limit: PAGE_SIZE,
+          offset,
         },
       })
+      if (batch.length < PAGE_SIZE) mrHasMore.value = false
+      if (isAppend) {
+        const seen = new Set(mrHits.value.map((h) => h.project_id))
+        mrHits.value = [...mrHits.value, ...batch.filter((h) => !seen.has(h.project_id))]
+      } else {
+        mrHits.value = batch
+      }
     } catch (e) {
       errorMsg.value = String(e)
     } finally {
       searching.value = false
+      loadingMore.value = false
     }
   } else {
     if (!cfKeyConfigured.value) {
       searching.value = false
+      loadingMore.value = false
       return
     }
-    cfSelected.value = null
-    cfDescription.value = ''
-    cfFiles.value = []
-    selectedCfFileId.value = null
+    if (!isAppend) {
+      cfSelected.value = null
+      cfDescription.value = ''
+      cfFiles.value = []
+      selectedCfFileId.value = null
+      cfHasMore.value = true
+    }
+    const offset = isAppend ? cfHits.value.length : 0
     try {
       const cfLoaders =
         props.category === 'mods'
           ? selectedLoaders.value.filter((id) => PRIMARY_LOADERS.some((p) => p.id === id))
           : []
-      cfHits.value = await invoke<CfHit[]>('search_curseforge', {
+      const batch = await invoke<CfHit[]>('search_curseforge', {
         query: query.value.trim(),
         classId: cfClassId.value,
         gameVersion: selectedGameVersions.value[0] ?? null,
         loaders: cfLoaders,
         categoryIds: selectedCfCategories.value,
         sortField: cfSortField.value,
-        limit: 30,
+        limit: PAGE_SIZE,
+        offset,
       })
+      if (batch.length < PAGE_SIZE) cfHasMore.value = false
+      if (isAppend) {
+        const seen = new Set(cfHits.value.map((h) => h.id))
+        cfHits.value = [...cfHits.value, ...batch.filter((h) => !seen.has(h.id))]
+      } else {
+        cfHits.value = batch
+      }
     } catch (e) {
       errorMsg.value = String(e)
     } finally {
       searching.value = false
+      loadingMore.value = false
     }
+  }
+}
+
+function handleResultsScroll(ev: Event) {
+  const el = ev.target as HTMLElement | null
+  if (!el || searching.value || loadingMore.value) return
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 140) {
+    void runSearch(true)
   }
 }
 
@@ -833,7 +880,7 @@ onBeforeUnmount(() => {
               <button
                 type="submit"
                 :disabled="savingCfKey || !cfKeyInput.trim()"
-                class="shrink-0 rounded-[7px] bg-[#10B981] px-3 py-1 font-bold text-[#022C22] disabled:opacity-40"
+                class="shrink-0 rounded-[7px] bg-[#10B981] px-3 py-1 font-bold text-white disabled:opacity-40"
               >
                 {{ savingCfKey ? 'Saving...' : 'Save Key' }}
               </button>
@@ -854,7 +901,7 @@ onBeforeUnmount(() => {
             >
               Filter options<span v-if="activeFilterCount > 0" class="ml-1 text-[10px] opacity-80">({{ activeFilterCount }})</span>
             </button>
-            <form class="flex flex-1 gap-2" @submit.prevent="runSearch">
+            <form class="flex flex-1 gap-2" @submit.prevent="runSearch(false)">
               <input
                 v-model="query"
                 :placeholder="`Search for ${categoryLabel}...`"
@@ -1019,8 +1066,11 @@ onBeforeUnmount(() => {
               </div>
             </aside>
 
-            <!-- Results List -->
-            <div class="flex w-[44%] min-w-0 flex-1 flex-col gap-1.5 overflow-y-auto rounded-[10px] border border-[#24242E] bg-[#0E0E13] p-2">
+            <!-- Results List (infinite scroll) -->
+            <div
+              class="flex w-[44%] min-w-0 flex-1 flex-col gap-1.5 overflow-y-auto rounded-[10px] border border-[#24242E] bg-[#0E0E13] p-2"
+              @scroll="handleResultsScroll"
+            >
               <div v-if="searching" class="py-10 text-center text-[#A1A1AA]">Searching...</div>
 
               <!-- Modrinth Results -->
@@ -1072,6 +1122,12 @@ onBeforeUnmount(() => {
                 <div v-if="visibleMrHits.length === 0" class="py-10 text-center text-[#71717A]">
                   No results found on Modrinth.
                 </div>
+                <div v-else-if="loadingMore" class="py-2 text-center text-[11px] text-[#34D399]">
+                  Loading more...
+                </div>
+                <div v-else-if="!mrHasMore" class="py-2 text-center text-[10px] text-[#71717A]">
+                  End of results
+                </div>
               </template>
 
               <!-- CurseForge Results -->
@@ -1122,6 +1178,12 @@ onBeforeUnmount(() => {
                 </button>
                 <div v-if="visibleCfHits.length === 0" class="py-10 text-center text-[#71717A]">
                   {{ cfKeyConfigured ? 'No results found on CurseForge.' : 'API key required.' }}
+                </div>
+                <div v-else-if="loadingMore" class="py-2 text-center text-[11px] text-[#34D399]">
+                  Loading more...
+                </div>
+                <div v-else-if="!cfHasMore" class="py-2 text-center text-[10px] text-[#71717A]">
+                  End of results
                 </div>
               </template>
             </div>
@@ -1278,7 +1340,7 @@ onBeforeUnmount(() => {
             v-if="!showReview"
             type="button"
             :disabled="queue.length === 0"
-            class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-[#022C22] hover:bg-[#34D399] disabled:cursor-not-allowed disabled:bg-[#1E1E28] disabled:text-[#71717A]"
+            class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-white hover:bg-[#059669] disabled:cursor-not-allowed disabled:bg-[#1E1E28] disabled:text-[#71717A]"
             @click="showReview = true"
           >
             Review and confirm
@@ -1287,7 +1349,7 @@ onBeforeUnmount(() => {
             v-else
             type="button"
             :disabled="queue.length === 0 || installing"
-            class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-[#022C22] hover:bg-[#34D399] disabled:opacity-40"
+            class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-white hover:bg-[#059669] disabled:opacity-40"
             @click="confirmInstallQueue"
           >
             {{ installing ? 'Downloading...' : 'Confirm & Download' }}

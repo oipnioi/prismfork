@@ -950,7 +950,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
-            class="rounded-[10px] bg-[#10B981] px-4 py-1.5 text-[12px] font-bold text-[#022C22] hover:bg-[#34D399]"
+            class="rounded-[10px] bg-[#10B981] px-4 py-1.5 text-[12px] font-bold text-white hover:bg-[#059669]"
             @click="applySettings"
           >
             Apply
@@ -1247,7 +1247,7 @@ onBeforeUnmount(() => {
               :key="tab.id"
               type="button"
               class="rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition"
-              :class="appearanceSubTab === tab.id ? 'bg-[#10B981] text-[#022C22]' : 'text-[#A1A1AA] hover:text-[#FAFAFA]'"
+              :class="appearanceSubTab === tab.id ? 'bg-[#10B981] text-white' : 'text-[#A1A1AA] hover:text-[#FAFAFA]'"
               @click="appearanceSubTab = tab.id as typeof appearanceSubTab"
             >
               {{ tab.label }}
@@ -1332,7 +1332,7 @@ onBeforeUnmount(() => {
                     :key="b.id"
                     type="button"
                     class="rounded-full py-1.5 text-[12px] font-semibold transition"
-                    :class="wallpaperBaseMode === b.id ? 'bg-[#10B981] text-[#022C22]' : 'text-[#A1A1AA] hover:text-[#FAFAFA]'"
+                    :class="wallpaperBaseMode === b.id ? 'bg-[#10B981] text-white' : 'text-[#A1A1AA] hover:text-[#FAFAFA]'"
                     @click="wallpaperBaseMode = b.id as WallpaperBaseMode"
                   >
                     {{ b.label }}
@@ -1385,7 +1385,7 @@ onBeforeUnmount(() => {
               </div>
               <div class="flex gap-2">
                 <input ref="wallpaperFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" @change="handleWallpaperFile" />
-                <button type="button" class="rounded-[10px] bg-[#10B981] px-3.5 py-1.5 font-bold text-[#022C22]" @click="wallpaperFileInput?.click()">
+                <button type="button" class="rounded-[10px] bg-[#10B981] px-3.5 py-1.5 font-bold text-white" @click="wallpaperFileInput?.click()">
                   Choose Image...
                 </button>
                 <button type="button" :disabled="!wallpaperDataUrl" class="rounded-[10px] border border-[#2A2A38] bg-[#181822] px-3.5 py-1.5 font-semibold text-[#FAFAFA] disabled:opacity-40" @click="wallpaperDataUrl = ''">
@@ -1604,8 +1604,8 @@ onBeforeUnmount(() => {
       <template v-else-if="activeCategory === 'java'">
         <div class="space-y-4 rounded-[18px] border border-[#24242E] bg-[#111116] p-5">
           <div class="flex items-center gap-1 rounded-full border border-[#22222B] bg-[#0E0E13] p-1 w-fit">
-            <button type="button" class="rounded-full px-3.5 py-1.5 font-semibold" :class="javaSubTab === 'general' ? 'bg-[#10B981] text-[#022C22]' : 'text-[#A1A1AA]'" @click="javaSubTab = 'general'">General</button>
-            <button type="button" class="rounded-full px-3.5 py-1.5 font-semibold" :class="javaSubTab === 'installations' ? 'bg-[#10B981] text-[#022C22]' : 'text-[#A1A1AA]'" @click="javaSubTab = 'installations'">Installations</button>
+            <button type="button" class="rounded-full px-3.5 py-1.5 font-semibold" :class="javaSubTab === 'general' ? 'bg-[#10B981] text-white' : 'text-[#A1A1AA]'" @click="javaSubTab = 'general'">General</button>
+            <button type="button" class="rounded-full px-3.5 py-1.5 font-semibold" :class="javaSubTab === 'installations' ? 'bg-[#10B981] text-white' : 'text-[#A1A1AA]'" @click="javaSubTab = 'installations'">Installations</button>
           </div>
 
           <div v-if="javaSubTab === 'general'" class="space-y-4">
@@ -1786,7 +1786,7 @@ onBeforeUnmount(() => {
             <p class="mt-1 text-[11px] text-[#71717A]">Stored in OS keyring (never SQLite). Submit empty to clear.</p>
             <form class="mt-2.5 flex gap-2" @submit.prevent="saveCfApiKey">
               <input v-model="cfKeyInput" type="password" placeholder="Paste CurseForge API key..." class="flex-1 rounded-[8px] border border-[#262632] bg-[#0B0B0F] px-3 py-1.5 font-mono text-[11px] text-[#FAFAFA]" />
-              <button type="submit" :disabled="!isTauri" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-[#022C22] disabled:opacity-40">Save Key</button>
+              <button type="submit" :disabled="!isTauri" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-white disabled:opacity-40">Save Key</button>
             </form>
             <label class="mt-3 flex cursor-pointer items-center gap-2 text-[#E4E4E7]">
               <input v-model="fallbackMrBlockedMods" type="checkbox" class="h-4 w-4" />
@@ -1820,7 +1820,7 @@ onBeforeUnmount(() => {
         <section class="space-y-3 rounded-[18px] border border-[#24242E] bg-[#111116] p-5">
           <h2 class="text-[14px] font-bold text-[#FAFAFA]">Updates & Data</h2>
           <div class="flex flex-wrap gap-2">
-            <button type="button" :disabled="!isTauri || checkingUpdate" class="rounded-[10px] bg-[#10B981] px-4 py-1.5 font-bold text-[#022C22] disabled:opacity-40" @click="checkUpdateNow">
+            <button type="button" :disabled="!isTauri || checkingUpdate" class="rounded-[10px] bg-[#10B981] px-4 py-1.5 font-bold text-white disabled:opacity-40" @click="checkUpdateNow">
               {{ checkingUpdate ? 'Checking...' : 'Check for Updates' }}
             </button>
             <button type="button" :disabled="!isTauri" class="rounded-[10px] border border-[#2A2A38] bg-[#181822] px-4 py-1.5 font-semibold text-[#FAFAFA] disabled:opacity-40" @click="openDataSubfolder()">
@@ -1914,7 +1914,7 @@ onBeforeUnmount(() => {
       </button>
       <button
         type="button"
-        class="rounded-[10px] bg-[#10B981] px-4 py-1.5 text-[12px] font-bold text-[#022C22] hover:bg-[#34D399]"
+        class="rounded-[10px] bg-[#10B981] px-4 py-1.5 text-[12px] font-bold text-white hover:bg-[#059669]"
         @click="applySettings"
       >
         Apply Settings
@@ -1928,7 +1928,7 @@ onBeforeUnmount(() => {
         <input v-model="offlineUsername" required maxlength="16" placeholder="Username (A-Z, 0-9, _)" class="w-full rounded-[8px] border border-[#262632] bg-[#0B0B0F] px-3 py-2 text-sm text-[#FAFAFA]" />
         <div class="mt-4 flex justify-end gap-2">
           <button type="button" class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 text-xs text-[#FAFAFA]" @click="showOfflineModal = false">Cancel</button>
-          <button type="submit" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-xs font-bold text-[#022C22]">Add</button>
+          <button type="submit" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-xs font-bold text-white">Add</button>
         </div>
       </form>
     </div>
@@ -1951,7 +1951,7 @@ onBeforeUnmount(() => {
               <option value="classic">Classic (Steve)</option>
               <option value="slim">Slim (Alex)</option>
             </select>
-            <button type="submit" :disabled="skinBusy" class="rounded-[8px] bg-[#10B981] px-4 py-1 font-bold text-[#022C22] disabled:opacity-40">{{ skinBusy ? 'Uploading...' : 'Upload' }}</button>
+            <button type="submit" :disabled="skinBusy" class="rounded-[8px] bg-[#10B981] px-4 py-1 font-bold text-white disabled:opacity-40">{{ skinBusy ? 'Uploading...' : 'Upload' }}</button>
           </div>
         </form>
         <div class="space-y-2">
@@ -1988,7 +1988,7 @@ onBeforeUnmount(() => {
             <div class="text-[10px] uppercase tracking-wider text-[#71717A]">Code</div>
             <div class="mt-1 flex items-center justify-between gap-2">
               <span class="font-mono text-xl font-extrabold tracking-widest text-[#FAFAFA]">{{ msaDeviceInfo.userCode }}</span>
-              <button type="button" class="shrink-0 rounded bg-[#10B981] px-3 py-1 text-[11px] font-bold text-[#022C22]" @click="copyText(msaDeviceInfo.userCode, 'code')">{{ msaCopiedField === 'code' ? 'Copied' : 'Copy Code' }}</button>
+              <button type="button" class="shrink-0 rounded bg-[#10B981] px-3 py-1 text-[11px] font-bold text-white" @click="copyText(msaDeviceInfo.userCode, 'code')">{{ msaCopiedField === 'code' ? 'Copied' : 'Copy Code' }}</button>
             </div>
           </div>
         </div>

@@ -109,14 +109,19 @@ export function applyThemeToDocument(theme: ThemeSettings): void {
   root.dataset.wallpaper = theme.wallpaperDataUrl ? '1' : '0'
   root.style.colorScheme = effective
 
+  const isDefaultEmerald = theme.accentColor.toUpperCase() === '#10B981'
   const [r, g, b] = hexToRgb(theme.accentColor)
   root.style.setProperty('--pf-accent', theme.accentColor)
   root.style.setProperty('--pf-accent-rgb', `${r}, ${g}, ${b}`)
-  root.style.setProperty('--pf-accent-text', effective === 'light' ? theme.accentColor : lightenHex(theme.accentColor, 0.25))
-  root.style.setProperty('--pf-accent-soft', `rgba(${r}, ${g}, ${b}, ${effective === 'light' ? 0.14 : 0.16})`)
-  root.style.setProperty('--pf-accent-border', `rgba(${r}, ${g}, ${b}, 0.42)`)
+  root.style.setProperty(
+    '--pf-accent-text',
+    effective === 'light'
+      ? (isDefaultEmerald ? '#059669' : theme.accentColor)
+      : lightenHex(theme.accentColor, 0.25),
+  )
+  root.style.setProperty('--pf-accent-soft', `rgba(${r}, ${g}, ${b}, ${effective === 'light' ? 0.09 : 0.10})`)
+  root.style.setProperty('--pf-accent-border', `rgba(${r}, ${g}, ${b}, ${effective === 'light' ? 0.30 : 0.28})`)
   root.style.setProperty('--pf-radius-card', theme.uiRadius === 'sharp' ? '6px' : theme.uiRadius === 'soft' ? '20px' : '12px')
 
-  const isDefaultEmerald = theme.accentColor.toUpperCase() === '#10B981'
   root.dataset.customAccent = isDefaultEmerald ? '0' : '1'
 }

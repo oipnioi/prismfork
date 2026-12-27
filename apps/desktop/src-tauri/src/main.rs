@@ -1931,6 +1931,7 @@ async fn get_playtime_stats(state: State<'_, AppState>) -> Result<PlaytimeStats,
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn search_modrinth(
     query: String,
     project_type: Option<String>,
@@ -1938,15 +1939,33 @@ async fn search_modrinth(
     game_version: Option<String>,
     index: Option<String>,
     limit: u32,
+    offset: Option<u32>,
 ) -> Result<Vec<ModrinthProjectHit>, String> {
-    modrinth::search_projects_sorted(
-        &query,
-        project_type.as_deref(),
-        loader.as_deref(),
-        game_version.as_deref(),
-        index.as_deref().unwrap_or("relevance"),
+    let loaders = loader
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("vanilla"))
+        .map(|s| vec![s.to_string()])
+        .unwrap_or_default();
+    let game_versions = game_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| vec![s.to_string()])
+        .unwrap_or_default();
+    modrinth::search_projects_with_filters(&ModrinthSearchFilters {
+        query,
+        project_type,
+        loaders,
+        game_versions,
+        categories: Vec::new(),
+        client_side: false,
+        server_side: false,
+        open_source: false,
+        index: index.unwrap_or_else(|| "relevance".to_string()),
         limit,
-    )
+        offset: offset.unwrap_or(0),
+    })
     .await
     .map_err(|e| e.to_string())
 }
@@ -2353,6 +2372,7 @@ async fn search_curseforge(
     sort_by: Option<String>,
     sort_field: Option<u32>,
     limit: u32,
+    offset: Option<u32>,
 ) -> Result<Vec<CurseForgeModHit>, String> {
     let key = resolve_curseforge_key().await?;
     let effective_loaders = loaders.unwrap_or_else(|| {
@@ -2383,6 +2403,7 @@ async fn search_curseforge(
         category_ids.as_deref().unwrap_or(&[]),
         effective_sort,
         limit,
+        offset.unwrap_or(0),
     )
     .await
     .map_err(|e| e.to_string())

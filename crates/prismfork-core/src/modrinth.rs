@@ -76,6 +76,8 @@ pub struct ModrinthSearchFilters {
     #[serde(default)]
     pub index: String,
     pub limit: u32,
+    #[serde(default)]
+    pub offset: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -217,6 +219,7 @@ pub async fn search_projects_sorted(
         open_source: false,
         index: index.to_string(),
         limit,
+        offset: 0,
     })
     .await
 }
@@ -241,6 +244,7 @@ pub async fn search_projects_with_filters(
 ) -> Result<Vec<ModrinthProjectHit>, reqwest::Error> {
     let client = http_client()?;
     let limit_str = filters.limit.clamp(1, 50).to_string();
+    let offset_str = filters.offset.to_string();
     let safe_index = match filters.index.as_str() {
         "downloads" | "follows" | "newest" | "updated" => filters.index.as_str(),
         _ => "relevance",
@@ -251,6 +255,7 @@ pub async fn search_projects_with_filters(
             ("query", filters.query.as_str()),
             ("index", safe_index),
             ("limit", limit_str.as_str()),
+            ("offset", offset_str.as_str()),
         ]);
 
     let mut groups: Vec<String> = Vec::new();

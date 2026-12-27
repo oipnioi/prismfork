@@ -205,7 +205,7 @@ onMounted(() => {
         <div class="flex items-center gap-2">
           <button
             type="button"
-            class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-[#022C22] hover:bg-[#34D399]"
+            class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-white hover:bg-[#059669]"
             @click="confirmSelection()"
           >
             OK

@@ -255,6 +255,7 @@ fn build_search_query_pairs(
     category_ids: &[u32],
     sort_field: u32,
     limit: u32,
+    offset: u32,
 ) -> Vec<(String, String)> {
     // Matches PrismLauncher FlameAPI.h search parameters & FlameAPI.cpp sortField IDs (1..=8; 11 legacy newest).
     let effective_sort = if (1..=8).contains(&sort_field) || sort_field == 11 {
@@ -264,7 +265,7 @@ fn build_search_query_pairs(
     };
     let mut pairs = vec![
         ("gameId".to_string(), MINECRAFT_GAME_ID.to_string()),
-        ("index".to_string(), "0".to_string()),
+        ("index".to_string(), offset.to_string()),
         ("pageSize".to_string(), limit.clamp(1, 50).to_string()),
         ("sortField".to_string(), effective_sort.to_string()),
         ("sortOrder".to_string(), "desc".to_string()),
@@ -317,7 +318,7 @@ pub async fn search_mods(
     game_version: Option<&str>,
     limit: u32,
 ) -> Result<Vec<CurseForgeModHit>, CurseForgeError> {
-    search_mods_advanced(api_key, query, class_id, game_version, &[], &[], 1, limit).await
+    search_mods_advanced(api_key, query, class_id, game_version, &[], &[], 1, limit, 0).await
 }
 
 pub async fn search_mods_filtered(
@@ -354,6 +355,7 @@ pub async fn search_mods_filtered(
         &[],
         sort_field,
         limit,
+        0,
     )
     .await
 }
@@ -368,6 +370,7 @@ pub async fn search_mods_advanced(
     category_ids: &[u32],
     sort_field: u32,
     limit: u32,
+    offset: u32,
 ) -> Result<Vec<CurseForgeModHit>, CurseForgeError> {
     let client = http_client().map_err(|e| CurseForgeError::Http(e.to_string()))?;
     let pairs = build_search_query_pairs(
@@ -378,6 +381,7 @@ pub async fn search_mods_advanced(
         category_ids,
         sort_field,
         limit,
+        offset,
     );
     let bytes = client
         .get(format!("{CURSEFORGE_API_BASE}/mods/search"))
@@ -670,11 +674,11 @@ mod tests {
     #[test]
     fn builds_flame_search_query_arrays_and_sort_field() {
         let loaders = vec!["fabric".to_string(), "quilt".to_string(), "ornithe".to_string(), "fabric".to_string()];
-        let pairs = build_search_query_pairs(" ", Some(6), Some("1.21.4"), &loaders, &[421, 420, 421, 0], 6, 30);
+        let pairs = build_search_query_pairs(" ", Some(6), Some("1.21.4"), &loaders, &[421, 420, 421, 0], 6, 30, 30);
         let map: HashMap<_, _> = pairs.into_iter().collect();
         assert_eq!(map.get("gameId").map(String::as_str), Some("432"));
         assert_eq!(map.get("classId").map(String::as_str), Some("6"));
-        assert_eq!(map.get("index").map(String::as_str), Some("0"));
+        assert_eq!(map.get("index").map(String::as_str), Some("30"));
         assert_eq!(map.get("pageSize").map(String::as_str), Some("30"));
         assert_eq!(map.get("sortField").map(String::as_str), Some("6"));
         assert_eq!(map.get("sortOrder").map(String::as_str), Some("desc"));

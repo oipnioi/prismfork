@@ -328,6 +328,9 @@ const modrinthGameVer = ref('')
 const modrinthResults = ref<ModrinthProjectHit[]>([])
 const modrinthLoadedOnce = ref(false)
 const searchingModrinth = ref(false)
+const loadingMoreModrinth = ref(false)
+const modrinthHasMore = ref(true)
+const MR_PAGE_SIZE = 24
 const selectedModrinthHit = ref<ModrinthProjectHit | null>(null)
 const selectedModrinthVersionId = ref<string | null>(null)
 const modrinthVersions = ref<ModrinthVersionLite[]>([])
@@ -363,6 +366,9 @@ async function browseImportArchive() {
 const cfQuery = ref('')
 const cfResults = ref<CurseForgeModHit[]>([])
 const searchingCf = ref(false)
+const loadingMoreCf = ref(false)
+const cfHasMore = ref(true)
+const CF_PAGE_SIZE = 20
 const cfKeyConfigured = ref(false)
 
 async function refreshCfStatus() {
@@ -506,21 +512,46 @@ async function submitImportArchive() {
   }
 }
 
-async function searchCurseForge() {
+async function searchCurseForge(append = false) {
+  const isAppend = append === true
   if (!props.isTauri || !cfQuery.value.trim()) return
-  searchingCf.value = true
-  sourceError.value = null
+  if (isAppend) {
+    if (searchingCf.value || loadingMoreCf.value || !cfHasMore.value) return
+    loadingMoreCf.value = true
+  } else {
+    searchingCf.value = true
+    cfHasMore.value = true
+    sourceError.value = null
+  }
+  const offset = isAppend ? cfResults.value.length : 0
   try {
-    cfResults.value = await invoke<CurseForgeModHit[]>('search_curseforge', {
+    const batch = await invoke<CurseForgeModHit[]>('search_curseforge', {
       query: cfQuery.value.trim(),
       classId: 4471,
       gameVersion: null,
-      limit: 20,
+      limit: CF_PAGE_SIZE,
+      offset,
     })
+    if (batch.length < CF_PAGE_SIZE) cfHasMore.value = false
+    if (isAppend) {
+      const seen = new Set(cfResults.value.map((h) => h.id))
+      cfResults.value = [...cfResults.value, ...batch.filter((h) => !seen.has(h.id))]
+    } else {
+      cfResults.value = batch
+    }
   } catch (e) {
     sourceError.value = String(e)
   } finally {
     searchingCf.value = false
+    loadingMoreCf.value = false
+  }
+}
+
+function handleCfScroll(ev: Event) {
+  const el = ev.target as HTMLElement | null
+  if (!el || searchingCf.value || loadingMoreCf.value) return
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 140) {
+    void searchCurseForge(true)
   }
 }
 
@@ -621,27 +652,52 @@ async function refreshMojangVersions(forceAll?: boolean, forceRefresh?: boolean)
   }
 }
 
-async function searchModrinth() {
+async function searchModrinth(append = false) {
+  const isAppend = append === true
   if (!props.isTauri) return
-  searchingModrinth.value = true
-  modrinthLoadedOnce.value = true
-  selectedModrinthHit.value = null
-  selectedModrinthVersionId.value = null
-  modrinthVersions.value = []
-  sourceError.value = null
+  if (isAppend) {
+    if (searchingModrinth.value || loadingMoreModrinth.value || !modrinthHasMore.value) return
+    loadingMoreModrinth.value = true
+  } else {
+    searchingModrinth.value = true
+    modrinthLoadedOnce.value = true
+    modrinthHasMore.value = true
+    selectedModrinthHit.value = null
+    selectedModrinthVersionId.value = null
+    modrinthVersions.value = []
+    sourceError.value = null
+  }
+  const offset = isAppend ? modrinthResults.value.length : 0
   try {
-    modrinthResults.value = await invoke<ModrinthProjectHit[]>('search_modrinth', {
+    const batch = await invoke<ModrinthProjectHit[]>('search_modrinth', {
       query: modrinthQuery.value.trim(),
       projectType: 'modpack',
       loader: modrinthLoader.value || null,
       gameVersion: modrinthGameVer.value.trim() || null,
       index: modrinthSort.value,
-      limit: 24,
+      limit: MR_PAGE_SIZE,
+      offset,
     })
+    if (batch.length < MR_PAGE_SIZE) modrinthHasMore.value = false
+    if (isAppend) {
+      const seen = new Set(modrinthResults.value.map((h) => h.project_id))
+      modrinthResults.value = [...modrinthResults.value, ...batch.filter((h) => !seen.has(h.project_id))]
+    } else {
+      modrinthResults.value = batch
+    }
   } catch (e) {
     sourceError.value = String(e)
   } finally {
     searchingModrinth.value = false
+    loadingMoreModrinth.value = false
+  }
+}
+
+function handleModrinthScroll(ev: Event) {
+  const el = ev.target as HTMLElement | null
+  if (!el || searchingModrinth.value || loadingMoreModrinth.value) return
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 140) {
+    void searchModrinth(true)
   }
 }
 
@@ -932,7 +988,7 @@ function handleOk() {
           <div v-if="sourceError" class="mb-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-200">
             {{ sourceError }}
           </div>
-          <form class="mb-3 flex flex-wrap gap-2" @submit.prevent="searchModrinth">
+          <form class="mb-3 flex flex-wrap gap-2" @submit.prevent="searchModrinth(false)">
             <input
               v-model="modrinthQuery"
               placeholder="Search Modrinth modpacks..."
@@ -966,7 +1022,7 @@ function handleOk() {
             <button
               type="submit"
               :disabled="!isTauri || searchingModrinth"
-              class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-[12px] font-bold text-[#022C22] disabled:bg-[#1E1E28] disabled:text-[#71717A]"
+              class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-[12px] font-bold text-white disabled:bg-[#1E1E28] disabled:text-[#71717A]"
             >
               {{ searchingModrinth ? 'Searching' : 'Search' }}
             </button>
@@ -989,7 +1045,10 @@ function handleOk() {
             </div>
           </div>
           <div class="flex min-h-0 flex-1 gap-3">
-            <div class="min-h-0 flex-1 space-y-2 overflow-y-auto rounded-[10px] border border-[#24242E] bg-[#111116] p-3">
+            <div
+              class="min-h-0 flex-1 space-y-2 overflow-y-auto rounded-[10px] border border-[#24242E] bg-[#111116] p-3"
+              @scroll="handleModrinthScroll"
+            >
               <div v-if="searchingModrinth && modrinthResults.length === 0" class="py-10 text-center text-xs text-[#71717A]">
                 Loading popular modpacks from Modrinth...
               </div>
@@ -1029,6 +1088,12 @@ function handleOk() {
                   <div class="mt-0.5 line-clamp-2 text-[#A1A1AA]">{{ hit.description }}</div>
                 </div>
               </button>
+              <div v-if="loadingMoreModrinth" class="py-2 text-center text-[11px] text-[#34D399]">
+                Loading more...
+              </div>
+              <div v-else-if="modrinthResults.length > 0 && !modrinthHasMore" class="py-2 text-center text-[10px] text-[#71717A]">
+                End of results
+              </div>
             </div>
             <div
               v-if="selectedModrinthHit"
@@ -1069,7 +1134,7 @@ function handleOk() {
                 <button
                   type="button"
                   :disabled="installingModpack"
-                  class="mt-1.5 w-full rounded bg-[#10B981] py-1 text-[11px] font-bold text-[#022C22] disabled:opacity-40"
+                  class="mt-1.5 w-full rounded bg-[#10B981] py-1 text-[11px] font-bold text-white disabled:opacity-40"
                   @click.stop="installSelectedModpack(v.id)"
                 >
                   {{ installingModpack ? 'Installing...' : 'Install Modpack' }}
@@ -1115,7 +1180,7 @@ function handleOk() {
             <button
               type="submit"
               :disabled="!isTauri || importingArchive"
-              class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-[#022C22] disabled:opacity-40"
+              class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-white disabled:opacity-40"
             >
               {{ importingArchive ? 'Importing...' : 'Import Archive' }}
             </button>
@@ -1134,7 +1199,7 @@ function handleOk() {
           <div v-if="sourceError" class="mb-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-200">
             {{ sourceError }}
           </div>
-          <form class="mb-3 flex gap-2" @submit.prevent="searchCurseForge">
+          <form class="mb-3 flex gap-2" @submit.prevent="searchCurseForge(false)">
             <input
               v-model="cfQuery"
               placeholder="Search CurseForge modpacks..."
@@ -1143,12 +1208,15 @@ function handleOk() {
             <button
               type="submit"
               :disabled="!isTauri || searchingCf || !cfKeyConfigured"
-              class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-[12px] font-bold text-[#022C22] disabled:bg-[#1E1E28] disabled:text-[#71717A]"
+              class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-[12px] font-bold text-white disabled:bg-[#1E1E28] disabled:text-[#71717A]"
             >
               {{ searchingCf ? '...' : 'Search' }}
             </button>
           </form>
-          <div class="min-h-0 flex-1 space-y-2 overflow-y-auto rounded-[10px] border border-[#24242E] bg-[#111116] p-3">
+          <div
+            class="min-h-0 flex-1 space-y-2 overflow-y-auto rounded-[10px] border border-[#24242E] bg-[#111116] p-3"
+            @scroll="handleCfScroll"
+          >
             <div v-if="cfResults.length === 0" class="py-10 text-center text-xs text-[#71717A]">
               Search CurseForge modpacks using your API key.
             </div>
@@ -1162,6 +1230,12 @@ function handleOk() {
                 <span class="text-[10px] text-[#71717A]">{{ hit.downloadCount.toLocaleString() }} dl</span>
               </div>
               <div class="mt-0.5 line-clamp-2 text-[#A1A1AA]">{{ hit.summary }}</div>
+            </div>
+            <div v-if="loadingMoreCf" class="py-2 text-center text-[11px] text-[#34D399]">
+              Loading more...
+            </div>
+            <div v-else-if="cfResults.length > 0 && !cfHasMore" class="py-2 text-center text-[10px] text-[#71717A]">
+              End of results
             </div>
           </div>
         </template>
@@ -1333,7 +1407,7 @@ function handleOk() {
             <button
               type="submit"
               :disabled="!isTauri || searchingExt"
-              class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-[12px] font-bold text-[#022C22] disabled:opacity-40"
+              class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-[12px] font-bold text-white disabled:opacity-40"
             >
               {{ searchingExt ? '...' : 'Search' }}
             </button>
@@ -1387,7 +1461,7 @@ function handleOk() {
           type="button"
           :disabled="okDisabled"
           :title="okDisabled && activeSource !== 'custom' && activeSource !== 'bedrock' ? 'Select a version/file or use a direct catalog source' : undefined"
-          class="rounded-[8px] bg-[#10B981] px-5 py-1.5 text-[12px] font-bold text-[#022C22] hover:bg-[#34D399] disabled:cursor-not-allowed disabled:bg-[#1E1E28] disabled:text-[#71717A]"
+          class="rounded-[8px] bg-[#10B981] px-5 py-1.5 text-[12px] font-bold text-white hover:bg-[#059669] disabled:cursor-not-allowed disabled:bg-[#1E1E28] disabled:text-[#71717A]"
           @click="handleOk"
         >
           {{ okLabel }}

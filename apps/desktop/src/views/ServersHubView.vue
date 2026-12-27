@@ -281,7 +281,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           :disabled="!isTauri"
-          class="flex-1 rounded-[8px] bg-[#10B981] px-3 py-1.5 text-[12px] font-bold text-[#022C22] disabled:opacity-40"
+          class="flex-1 rounded-[8px] bg-[#10B981] px-3 py-1.5 text-[12px] font-bold text-white disabled:opacity-40"
           @click="showCreateModal = true"
         >
           + New Server
@@ -343,7 +343,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
-        <button type="button" :disabled="!selectedServer || isRunning" class="rounded-[8px] bg-[#10B981] px-3 py-1.5 text-[12px] font-bold text-[#022C22] disabled:bg-[#14141A] disabled:text-[#71717A]" @click="startSelected">Start</button>
+        <button type="button" :disabled="!selectedServer || isRunning" class="rounded-[8px] bg-[#10B981] px-3 py-1.5 text-[12px] font-bold text-white disabled:bg-[#14141A] disabled:text-[#71717A]" @click="startSelected">Start</button>
         <button type="button" :disabled="!selectedServer || !isRunning" class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 text-[12px] font-semibold text-[#FAFAFA] disabled:opacity-40" @click="stopSelected">Stop</button>
         <button type="button" :disabled="!selectedServer || !isRunning" class="rounded-[8px] border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-[12px] font-semibold text-rose-300 disabled:opacity-40" @click="killSelected">Force Kill</button>
         <button type="button" :disabled="!selectedServer" class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 text-[12px] font-semibold text-[#FAFAFA] disabled:opacity-40" @click="backupSelected">Backup World</button>
@@ -385,7 +385,7 @@ onBeforeUnmount(() => {
             placeholder="Type server command and press Enter (e.g. whitelist add Steve)..."
             class="flex-1 rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 font-mono text-[12px] text-[#FAFAFA] placeholder-[#71717A] disabled:opacity-50"
           />
-          <button type="submit" :disabled="!isRunning" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-[12px] font-bold text-[#022C22] disabled:opacity-40">Send</button>
+          <button type="submit" :disabled="!isRunning" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-[12px] font-bold text-white disabled:opacity-40">Send</button>
         </form>
       </template>
 
@@ -394,7 +394,7 @@ onBeforeUnmount(() => {
           <input v-model="propKey" placeholder="Key" class="w-40 rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[12px] text-[#FAFAFA]" />
           <input v-model="propVal" placeholder="Value" class="min-w-[180px] flex-1 rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[12px] text-[#FAFAFA]" />
           <button type="submit" :disabled="!isTauri" class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 text-[12px] font-semibold text-[#FAFAFA]">Merge</button>
-          <button type="button" :disabled="!selectedServer" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-[12px] font-bold text-[#022C22] disabled:opacity-40" @click="savePropsToDisk">Save</button>
+          <button type="button" :disabled="!selectedServer" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-[12px] font-bold text-white disabled:opacity-40" @click="savePropsToDisk">Save</button>
         </form>
         <textarea v-model="serverPropsRaw" class="min-h-0 flex-1 resize-none rounded-[10px] border border-[#24242E] bg-[#0E0E13] p-3 font-mono text-[12px] text-[#E4E4E7]" />
       </template>
@@ -433,7 +433,7 @@ onBeforeUnmount(() => {
         </label>
         <div class="flex justify-end gap-2 pt-2">
           <button type="button" class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 text-[#FAFAFA]" @click="showCreateModal = false">Cancel</button>
-          <button type="submit" :disabled="creating" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-[#022C22] disabled:opacity-40">
+          <button type="submit" :disabled="creating" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 font-bold text-white disabled:opacity-40">
             {{ creating ? 'Downloading...' : 'Create' }}
           </button>
         </div>

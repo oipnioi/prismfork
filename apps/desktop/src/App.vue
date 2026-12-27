@@ -832,7 +832,7 @@ onBeforeUnmount(() => {
             class="flex h-10 w-10 items-center justify-center rounded-[12px] border transition"
             :class="
               activeNav === 'instances'
-                ? 'border-[#10B981]/35 border-l-[3px] border-l-[#10B981] bg-[#10B981]/[0.14] text-[#34D399]'
+                ? 'border-[#10B981]/25 border-l-[3px] border-l-[#34D399]/65 bg-[#10B981]/[0.10] text-[#34D399]'
                 : 'border-transparent text-[#9CA3AF] hover:bg-[#181822] hover:text-[#FAFAFA]'
             "
             @click="activeNav = 'instances'"
@@ -852,7 +852,7 @@ onBeforeUnmount(() => {
             class="flex h-10 w-10 items-center justify-center rounded-[12px] border transition"
             :class="
               activeNav === 'playHub'
-                ? 'border-[#10B981]/35 border-l-[3px] border-l-[#10B981] bg-[#10B981]/[0.14] text-[#34D399]'
+                ? 'border-[#10B981]/25 border-l-[3px] border-l-[#34D399]/65 bg-[#10B981]/[0.10] text-[#34D399]'
                 : 'border-transparent text-[#9CA3AF] hover:bg-[#181822] hover:text-[#FAFAFA]'
             "
             @click="activeNav = 'playHub'"
@@ -869,7 +869,7 @@ onBeforeUnmount(() => {
             class="flex h-10 w-10 items-center justify-center rounded-[12px] border transition"
             :class="
               activeNav === 'servers'
-                ? 'border-[#10B981]/35 border-l-[3px] border-l-[#10B981] bg-[#10B981]/[0.14] text-[#34D399]'
+                ? 'border-[#10B981]/25 border-l-[3px] border-l-[#34D399]/65 bg-[#10B981]/[0.10] text-[#34D399]'
                 : 'border-transparent text-[#9CA3AF] hover:bg-[#181822] hover:text-[#FAFAFA]'
             "
             @click="activeNav = 'servers'"
@@ -886,7 +886,7 @@ onBeforeUnmount(() => {
             class="flex h-10 w-10 items-center justify-center rounded-[12px] border transition"
             :class="
               activeNav === 'create'
-                ? 'border-[#10B981]/35 border-l-[3px] border-l-[#10B981] bg-[#10B981]/[0.14] text-[#34D399]'
+                ? 'border-[#10B981]/25 border-l-[3px] border-l-[#34D399]/65 bg-[#10B981]/[0.10] text-[#34D399]'
                 : 'border-transparent text-[#9CA3AF] hover:bg-[#181822] hover:text-[#FAFAFA]'
             "
             @click="activeNav = 'create'"
@@ -955,7 +955,7 @@ onBeforeUnmount(() => {
             class="flex h-10 w-10 items-center justify-center rounded-[12px] border transition"
             :class="
               activeNav === 'settings' && settingsCategory !== 'accounts'
-                ? 'border-[#10B981]/35 border-l-[3px] border-l-[#10B981] bg-[#10B981]/[0.14] text-[#34D399]'
+                ? 'border-[#10B981]/25 border-l-[3px] border-l-[#34D399]/65 bg-[#10B981]/[0.10] text-[#34D399]'
                 : 'border-transparent text-[#9CA3AF] hover:bg-[#181822] hover:text-[#FAFAFA]'
             "
             @click="openSettings('general')"
@@ -989,7 +989,7 @@ onBeforeUnmount(() => {
             class="flex h-10 w-10 items-center justify-center rounded-[12px] border transition"
             :class="
               activeNav === 'settings' && settingsCategory === 'accounts'
-                ? 'border-[#10B981]/35 border-l-[3px] border-l-[#10B981] bg-[#10B981]/[0.14] text-[#34D399]'
+                ? 'border-[#10B981]/25 border-l-[3px] border-l-[#34D399]/65 bg-[#10B981]/[0.10] text-[#34D399]'
                 : 'border-transparent text-[#9CA3AF] hover:bg-[#181822] hover:text-[#FAFAFA]'
             "
             @click="openSettings('accounts')"
@@ -1023,8 +1023,7 @@ onBeforeUnmount(() => {
         <template v-if="activeNav === 'instances'">
           <!-- Hero Spotlight Card (pfHeroCard) -->
           <section
-            class="flex min-h-[112px] flex-wrap items-center justify-between gap-4 rounded-[16px] border border-[#262634] px-[20px] py-[18px]"
-            style="background: linear-gradient(135deg, #14141C 0%, #161A22 65%, #11221D 100%)"
+            class="pf-hero-card flex min-h-[112px] flex-wrap items-center justify-between gap-4 rounded-[16px] border border-[#262634] px-[20px] py-[18px]"
           >
             <div class="flex min-w-0 flex-1 items-center gap-4">
               <div
@@ -1115,7 +1114,7 @@ onBeforeUnmount(() => {
                 v-else-if="selectedLaunchState === 'preparing'"
                 type="button"
                 disabled
-                class="flex h-[42px] cursor-wait items-center gap-1.5 rounded-[14px] bg-[#10B981]/60 px-[20px] text-[13px] font-extrabold text-[#022C22]"
+                class="flex h-[42px] cursor-wait items-center gap-1.5 rounded-[14px] bg-[#10B981]/60 px-[20px] text-[13px] font-extrabold text-white"
               >
                 Preparing...
               </button>
@@ -1123,7 +1122,7 @@ onBeforeUnmount(() => {
                 v-else
                 type="button"
                 :disabled="!isTauri || !selectedInstance"
-                class="flex h-[42px] items-center gap-1.5 rounded-[14px] bg-[#10B981] px-[22px] text-[13px] font-extrabold text-[#022C22] transition hover:bg-[#34D399] disabled:cursor-not-allowed disabled:opacity-45"
+                class="flex h-[42px] items-center gap-1.5 rounded-[14px] bg-[#10B981] px-[22px] text-[13px] font-extrabold text-white transition hover:bg-[#059669] disabled:cursor-not-allowed disabled:opacity-45"
                 @click="handleLaunchSelected"
               >
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
@@ -1134,7 +1133,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 :disabled="!selectedInstance"
-                class="flex h-[42px] w-[34px] items-center justify-center rounded-[12px] bg-[#059669] text-[11px] font-bold text-[#022C22] transition hover:bg-[#10B981] disabled:cursor-not-allowed disabled:opacity-45"
+                class="flex h-[42px] w-[34px] items-center justify-center rounded-[12px] bg-[#059669] text-[11px] font-bold text-white transition hover:bg-[#10B981] disabled:cursor-not-allowed disabled:opacity-45"
                 @click="showLaunchMenu = !showLaunchMenu"
               >
                 ▾
@@ -1543,7 +1542,7 @@ onBeforeUnmount(() => {
             v-if="coopE4mcInstalled === false"
             type="button"
             :disabled="installingE4mc"
-            class="rounded bg-[#10B981] px-2.5 py-1 text-[11px] font-bold text-[#022C22] disabled:opacity-40"
+            class="rounded bg-[#10B981] px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-40"
             @click="handleInstallE4mc"
           >
             {{ installingE4mc ? 'Installing...' : 'Install e4mc' }}
@@ -1558,7 +1557,7 @@ onBeforeUnmount(() => {
           <button
             type="submit"
             :disabled="!isTauri || scanningCoop"
-            class="rounded-[8px] bg-[#10B981] px-3 py-1.5 text-xs font-bold text-[#022C22] disabled:bg-[#1E1E28] disabled:text-[#71717A]"
+            class="rounded-[8px] bg-[#10B981] px-3 py-1.5 text-xs font-bold text-white disabled:bg-[#1E1E28] disabled:text-[#71717A]"
           >
             {{ scanningCoop ? '...' : t('coop.scan') }}
           </button>
@@ -1601,7 +1600,7 @@ onBeforeUnmount(() => {
           <button type="button" class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 text-xs text-[#FAFAFA]" @click="showGroupModal = false">
             Cancel
           </button>
-          <button type="submit" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-xs font-bold text-[#022C22]">
+          <button type="submit" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-xs font-bold text-white">
             Save
           </button>
         </div>
@@ -1626,7 +1625,7 @@ onBeforeUnmount(() => {
           <button type="button" class="rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3 py-1.5 text-xs text-[#FAFAFA]" @click="showCopyModal = false">
             Cancel
           </button>
-          <button type="submit" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-xs font-bold text-[#022C22]">
+          <button type="submit" class="rounded-[8px] bg-[#10B981] px-4 py-1.5 text-xs font-bold text-white">
             Copy
           </button>
         </div>
