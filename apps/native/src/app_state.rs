@@ -33,6 +33,19 @@ pub struct RunningServerHandle {
     pub kill_tx: Option<oneshot::Sender<()>>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct CreateProgressState {
+    pub active: bool,
+    pub stage_label: String,
+    pub overall_pct: f32,
+    pub sub_label: String,
+    pub sub_pct: f32,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub speed_bps: u64,
+    pub eta_secs: Option<u64>,
+}
+
 pub struct AppCore {
     pub pool: SqlitePool,
     pub data_dir: PathBuf,
@@ -47,6 +60,8 @@ pub struct AppCore {
     pub running_servers: Arc<Mutex<HashMap<String, RunningServerHandle>>>,
     pub server_logs: Arc<Mutex<HashMap<String, Vec<String>>>>,
     pub server_exits: Arc<Mutex<Vec<(String, String)>>>,
+    pub create_progress: Arc<Mutex<CreateProgressState>>,
+    pub create_cancel: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -446,6 +461,7 @@ pub enum Message {
     MojangVersionsLoaded(Result<Vec<MojangVersionSummary>, String>),
     LoaderVersionsLoaded(Result<Vec<LoaderVersionEntry>, String>),
     CreateJavaInstance,
+    AbortCreate,
     CreateInstanceFinished(Result<InstanceRecord, String>),
 
     // Bedrock create
@@ -792,6 +808,7 @@ pub struct App {
     pub mojang_versions: Vec<MojangVersionSummary>,
     pub loader_versions: Vec<LoaderVersionEntry>,
     pub creating: bool,
+    pub create_progress: CreateProgressState,
 
     // Bedrock catalog
     pub bedrock_versions: Vec<BedrockCatalogEntry>,
@@ -1110,6 +1127,10 @@ pub fn fmt_bytes(bytes: u64) -> String {
     } else {
         format!("{bytes} B")
     }
+}
+
+pub fn fmt_mib(bytes: u64) -> String {
+    format!("{:.2} MiB", bytes as f64 / (1024.0 * 1024.0))
 }
 
 pub fn fmt_downloads(n: u64) -> String {

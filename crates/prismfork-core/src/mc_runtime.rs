@@ -14,7 +14,7 @@ use sha2::Sha256;
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use thiserror::Error;
 use tokio::io::AsyncWriteExt;
@@ -370,15 +370,38 @@ pub async fn download_file_verified(
     dest: &Path,
     expected_sha1: Option<&str>,
 ) -> Result<(), RuntimeError> {
+    download_file_verified_with_progress(client, url, dest, expected_sha1, None, |_, _| {}).await
+}
+
+pub async fn download_file_verified_with_progress<F>(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &Path,
+    expected_sha1: Option<&str>,
+    cancel: Option<&AtomicBool>,
+    mut on_progress: F,
+) -> Result<(), RuntimeError>
+where
+    F: FnMut(u64, u64) + Send,
+{
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return Err(RuntimeError::InvalidPath("Aborted by user.".to_string()));
+    }
     if !url.starts_with("https://") {
         return Err(RuntimeError::InvalidPath(format!("Refusing non-HTTPS URL: {url}")));
     }
     if let Some(sha1) = expected_sha1
         && file_matches_sha1(dest, sha1).await
     {
+        if let Ok(meta) = tokio::fs::metadata(dest).await {
+            on_progress(meta.len(), meta.len());
+        }
         return Ok(());
     }
-    if expected_sha1.is_none() && tokio::fs::metadata(dest).await.is_ok() {
+    if expected_sha1.is_none()
+        && let Ok(meta) = tokio::fs::metadata(dest).await
+    {
+        on_progress(meta.len(), meta.len());
         return Ok(());
     }
     if let Some(parent) = dest.parent() {
@@ -395,22 +418,39 @@ pub async fn download_file_verified(
         .error_for_status()
         .map_err(|e| RuntimeError::Http(e.to_string()))?;
 
+    let total = resp.content_length().unwrap_or(0);
+    on_progress(0, total);
+
     let tmp_path = dest.with_extension("pf_tmp");
     let mut file = tokio::fs::File::create(&tmp_path)
         .await
         .map_err(|e| RuntimeError::Io(e.to_string()))?;
     let mut hasher = Sha1::new();
+    let mut downloaded = 0u64;
+    let mut last_report = 0u64;
 
     while let Some(chunk) = resp
         .chunk()
         .await
         .map_err(|e| RuntimeError::Http(e.to_string()))?
     {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            drop(file);
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return Err(RuntimeError::InvalidPath("Aborted by user.".to_string()));
+        }
         hasher.update(&chunk);
         file.write_all(&chunk)
             .await
             .map_err(|e| RuntimeError::Io(e.to_string()))?;
+        downloaded += chunk.len() as u64;
+        if downloaded.saturating_sub(last_report) >= 64 * 1024 || (total > 0 && downloaded >= total)
+        {
+            on_progress(downloaded, total);
+            last_report = downloaded;
+        }
     }
+    on_progress(downloaded, total.max(downloaded));
     file.flush()
         .await
         .map_err(|e| RuntimeError::Io(e.to_string()))?;

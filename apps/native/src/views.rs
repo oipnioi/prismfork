@@ -2,7 +2,7 @@
 //! Pure-Rust iced views for `prismfork-native` (Slice N1).
 
 use crate::app_state::{
-    fmt_bytes, fmt_downloads, fmt_playtime, truncate, ActiveModal, App, CreateSource,
+    fmt_bytes, fmt_downloads, fmt_mib, fmt_playtime, truncate, ActiveModal, App, CreateSource,
     CurseForgeSortOption, EditTab, EditionFilter, IconCategory, Message, ModProvider,
     ModrinthSortOption, NavTab, SettingsTab, SortMode,
 };
@@ -106,9 +106,15 @@ pub fn view_root(app: &App) -> Element<'_, Message> {
         fg_shell.into()
     };
 
-    match &app.modal {
+    let with_modal: Element<'_, Message> = match &app.modal {
         ActiveModal::None => base,
         _ => stack![base, view_modal_overlay(app, p)].into(),
+    };
+
+    if app.creating {
+        stack![with_modal, view_wait_progress_modal(app, p)].into()
+    } else {
+        with_modal
     }
 }
 
@@ -3423,6 +3429,165 @@ fn view_modal_overlay(app: &App, p: Palette) -> Element<'_, Message> {
             }),
     )
     .on_press(Message::CloseModal);
+
+    let centered = container(dialog)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill);
+
+    stack![backdrop, centered].into()
+}
+
+fn view_progress_bar<'a>(p: Palette, pct: f32, height: f32) -> Element<'a, Message> {
+    let clamped = pct.clamp(0.0, 1.0);
+    let pct_int = (clamped * 100.0).round() as u32;
+    let fill_units = (clamped * 1000.0).round() as u16;
+    let rest_units = 1000u16.saturating_sub(fill_units);
+
+    let mut bar_row = row![].height(Length::Fill).width(Length::Fill);
+    if fill_units > 0 {
+        bar_row = bar_row.push(
+            container(Space::new(Length::Fill, Length::Fill))
+                .width(Length::FillPortion(fill_units))
+                .height(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(p.accent)),
+                    border: Border {
+                        radius: 4.0.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+        );
+    }
+    if rest_units > 0 {
+        bar_row = bar_row.push(Space::new(Length::FillPortion(rest_units), Length::Fill));
+    }
+
+    let track = container(bar_row)
+        .width(Length::Fill)
+        .height(height)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(p.surface_hover)),
+            border: Border {
+                color: p.border,
+                width: 1.0,
+                radius: 4.0.into(),
+            },
+            ..Default::default()
+        });
+
+    let label = container(text(format!("{pct_int}%")).size(12).color(Color::WHITE))
+        .width(Length::Fill)
+        .height(height)
+        .center_x(Length::Fill)
+        .center_y(height);
+
+    stack![track, label].into()
+}
+
+fn view_wait_progress_modal(app: &App, p: Palette) -> Element<'_, Message> {
+    let prog = &app.create_progress;
+    let stage = if prog.stage_label.is_empty() {
+        app.tr("Please wait...", "Vui lòng đợi...").to_string()
+    } else {
+        prog.stage_label.clone()
+    };
+    let sub = if prog.sub_label.is_empty() {
+        app.tr("Working...", "Đang xử lý...").to_string()
+    } else {
+        prog.sub_label.clone()
+    };
+
+    let bytes_txt = if prog.bytes_total > 0 {
+        format!("{} / {}", fmt_mib(prog.bytes_done), fmt_mib(prog.bytes_total))
+    } else if prog.bytes_done > 0 {
+        fmt_mib(prog.bytes_done)
+    } else {
+        String::new()
+    };
+    let speed_txt = if prog.speed_bps > 0 {
+        match prog.eta_secs {
+            Some(eta) => format!("{} /s ( {} s )", fmt_mib(prog.speed_bps), eta),
+            None => format!("{} /s", fmt_mib(prog.speed_bps)),
+        }
+    } else {
+        String::new()
+    };
+
+    let header = row![
+        ui_icons::brand_logo(18.0),
+        text(app.tr("Please wait... - PrismFork", "Vui lòng đợi... - PrismFork"))
+            .size(13)
+            .color(p.text)
+            .width(Length::Fill),
+        button(ui_icon(ui_icons::UI_CLOSE, 12.0, p.text_soft))
+            .on_press(Message::AbortCreate)
+            .padding([4, 6])
+            .style(theme::ghost_btn(p, false)),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    let sub_metrics = column![
+        text(bytes_txt).size(11).color(p.text_soft),
+        text(speed_txt).size(11).color(p.text_muted),
+    ]
+    .spacing(2)
+    .align_x(Alignment::End);
+
+    let sub_box = container(
+        column![
+            row![
+                text(truncate(&sub, 56))
+                    .size(12)
+                    .color(p.text)
+                    .width(Length::Fill),
+                sub_metrics,
+            ]
+            .spacing(12)
+            .align_y(Alignment::Start),
+            view_progress_bar(p, prog.sub_pct, 22.0),
+        ]
+        .spacing(10),
+    )
+    .padding(14)
+    .width(Length::Fill)
+    .style(theme::card_style(p, false));
+
+    let dialog = container(
+        column![
+            header,
+            text(stage).size(12).color(p.text_soft),
+            view_progress_bar(p, prog.overall_pct, 24.0),
+            sub_box,
+            button(
+                container(text(app.tr("Abort", "Huỷ")).size(13).color(p.text))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
+            )
+            .on_press(Message::AbortCreate)
+            .width(Length::Fill)
+            .height(34)
+            .padding(0)
+            .style(theme::dock_action_btn(p)),
+        ]
+        .spacing(12),
+    )
+    .padding(16)
+    .width(500)
+    .style(theme::panel_style(p));
+
+    let backdrop = container(Space::new(Length::Fill, Length::Fill))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.58))),
+            ..Default::default()
+        });
 
     let centered = container(dialog)
         .width(Length::Fill)

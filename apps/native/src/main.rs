@@ -84,6 +84,8 @@ fn main() -> iced::Result {
         running_servers: Arc::new(Mutex::new(HashMap::new())),
         server_logs: Arc::new(Mutex::new(HashMap::new())),
         server_exits: Arc::new(Mutex::new(Vec::new())),
+        create_progress: Arc::new(Mutex::new(CreateProgressState::default())),
+        create_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     });
 
     iced::application("PrismFork — Unified Edition", update, view)
@@ -151,6 +153,7 @@ fn init_app(core: Arc<AppCore>) -> (App, Task<Message>) {
         mojang_versions: Vec::new(),
         loader_versions: Vec::new(),
         creating: false,
+        create_progress: CreateProgressState::default(),
         bedrock_versions: Vec::new(),
         bedrock_loading: false,
         bedrock_channel: "All".to_string(),
@@ -315,7 +318,9 @@ fn theme_of(app: &App) -> Theme {
 }
 
 fn subscription(app: &App) -> Subscription<Message> {
-    if !app.running_ids.is_empty()
+    if app.creating {
+        iced::time::every(Duration::from_millis(100)).map(|_| Message::Tick)
+    } else if !app.running_ids.is_empty()
         || !app.running_server_ids.is_empty()
         || app.msa_polling
         || app.status_banner.is_some()
@@ -323,6 +328,67 @@ fn subscription(app: &App) -> Subscription<Message> {
         iced::time::every(Duration::from_millis(400)).map(|_| Message::Tick)
     } else {
         Subscription::none()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_create_progress(
+    core: &AppCore,
+    stage_label: impl Into<String>,
+    overall_pct: f32,
+    sub_label: impl Into<String>,
+    sub_pct: f32,
+    bytes_done: u64,
+    bytes_total: u64,
+    speed_bps: u64,
+    eta_secs: Option<u64>,
+) {
+    if let Ok(mut p) = core.create_progress.lock() {
+        p.active = true;
+        p.stage_label = stage_label.into();
+        p.overall_pct = overall_pct.clamp(0.0, 1.0);
+        p.sub_label = sub_label.into();
+        p.sub_pct = sub_pct.clamp(0.0, 1.0);
+        p.bytes_done = bytes_done;
+        p.bytes_total = bytes_total;
+        p.speed_bps = speed_bps;
+        p.eta_secs = eta_secs;
+    }
+}
+
+fn begin_create_progress(
+    app: &mut App,
+    stage_label: impl Into<String>,
+    sub_label: impl Into<String>,
+) {
+    let stage = stage_label.into();
+    let sub = sub_label.into();
+    app.creating = true;
+    app.core
+        .create_cancel
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    let init = CreateProgressState {
+        active: true,
+        stage_label: stage.clone(),
+        overall_pct: 0.0,
+        sub_label: sub.clone(),
+        sub_pct: 0.0,
+        bytes_done: 0,
+        bytes_total: 0,
+        speed_bps: 0,
+        eta_secs: None,
+    };
+    app.create_progress = init.clone();
+    if let Ok(mut p) = app.core.create_progress.lock() {
+        *p = init;
+    }
+}
+
+fn finish_create_progress(app: &mut App) {
+    app.creating = false;
+    app.create_progress = CreateProgressState::default();
+    if let Ok(mut p) = app.core.create_progress.lock() {
+        *p = CreateProgressState::default();
     }
 }
 
@@ -1052,6 +1118,11 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                     ));
                 }
             }
+            if app.creating
+                && let Ok(snap) = app.core.create_progress.lock()
+            {
+                app.create_progress = snap.clone();
+            }
             if app
                 .status_banner_at
                 .is_some_and(|t| t.elapsed() >= Duration::from_secs(3))
@@ -1602,12 +1673,16 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 app.set_status("Select a Minecraft version first.", true);
                 return Task::none();
             }
-            app.creating = true;
             let name = if app.create_name.trim().is_empty() {
                 format!("Minecraft {}", app.create_version)
             } else {
                 app.create_name.trim().to_string()
             };
+            begin_create_progress(
+                app,
+                format!("Creating Java instance: {name}"),
+                "Writing instance metadata...",
+            );
             let version = app.create_version.clone();
             let loader = app.create_loader.clone();
             let loader_version = (!app.create_loader_version.is_empty())
@@ -1618,7 +1693,18 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             let core = app.core.clone();
             Task::perform(
                 async move {
-                    db::create_instance_with_dir(
+                    update_create_progress(
+                        &core,
+                        format!("Creating Java instance: {name}"),
+                        0.45,
+                        format!("Setting up Minecraft {version} ({loader})..."),
+                        0.5,
+                        0,
+                        0,
+                        0,
+                        None,
+                    );
+                    let inst = db::create_instance_with_dir(
                         &core.pool,
                         &core.instances_root,
                         NewInstanceParams {
@@ -1632,13 +1718,35 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                             icon_key: Some(&icon_key),
                         },
                     )
-                    .await
+                    .await?;
+                    update_create_progress(
+                        &core,
+                        format!("Created '{name}'"),
+                        1.0,
+                        "Done",
+                        1.0,
+                        0,
+                        0,
+                        0,
+                        None,
+                    );
+                    Ok(inst)
                 },
                 Message::CreateInstanceFinished,
             )
         }
+        Message::AbortCreate => {
+            app.core
+                .create_cancel
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            app.create_progress.sub_label = "Aborting...".to_string();
+            if let Ok(mut p) = app.core.create_progress.lock() {
+                p.sub_label = "Aborting...".to_string();
+            }
+            Task::none()
+        }
         Message::CreateInstanceFinished(res) => {
-            app.creating = false;
+            finish_create_progress(app);
             match res {
                 Ok(inst) => {
                     app.icons.load_custom_dir(&app.core.icons_dir);
@@ -1649,7 +1757,15 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                     reload_instances_task(app.core.clone())
                 }
                 Err(e) => {
-                    app.set_status(e, true);
+                    let is_abort = e.contains("Aborted");
+                    app.set_status(
+                        if is_abort {
+                            "Download aborted.".to_string()
+                        } else {
+                            e
+                        },
+                        !is_abort,
+                    );
                     Task::none()
                 }
             }
@@ -1683,24 +1799,65 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             let Some(entry) = app.bedrock_versions.get(idx).cloned() else {
                 return Task::none();
             };
-            app.creating = true;
-            app.set_status(
-                format!("Preparing Bedrock {}...", entry.version),
-                false,
+            begin_create_progress(
+                app,
+                format!("Preparing Bedrock {}", entry.version),
+                "Checking installed packages...",
             );
             let core = app.core.clone();
             Task::perform(
                 async move {
+                    let started = std::time::Instant::now();
                     let install_location = if entry.is_installed {
                         entry.install_location.clone()
                     } else {
+                        let core_cb = core.clone();
+                        let ver_label = entry.version.clone();
                         bedrock_runtime::install_bedrock_package(
                             &core.data_dir,
                             &entry,
-                            |_, _, _, _| {},
+                            move |stage, msg, cur, total| {
+                                let frac = if total > 0 {
+                                    cur as f32 / total as f32
+                                } else {
+                                    0.0
+                                };
+                                let elapsed = started.elapsed().as_secs_f64().max(0.05);
+                                let speed = (cur as f64 / elapsed) as u64;
+                                let eta = (total > cur && speed > 0)
+                                    .then_some((total - cur) / speed);
+                                update_create_progress(
+                                    &core_cb,
+                                    format!("Preparing Bedrock {ver_label}\n{stage}"),
+                                    frac * 0.9,
+                                    msg.to_string(),
+                                    frac,
+                                    cur,
+                                    total,
+                                    speed,
+                                    eta,
+                                );
+                            },
                         )
                         .await?
                     };
+                    if core
+                        .create_cancel
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                    {
+                        return Err("Aborted by user.".to_string());
+                    }
+                    update_create_progress(
+                        &core,
+                        format!("Creating Bedrock {}", entry.version),
+                        0.95,
+                        "Saving instance configuration...",
+                        0.95,
+                        0,
+                        0,
+                        0,
+                        None,
+                    );
                     let name = format!("Minecraft Bedrock {}", entry.version);
                     let loader = if entry.channel.eq_ignore_ascii_case("preview") {
                         "preview"
@@ -1742,7 +1899,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             )
         }
         Message::BedrockCreateFinished(res) => {
-            app.creating = false;
+            finish_create_progress(app);
             match res {
                 Ok(inst) => {
                     app.icons.load_custom_dir(&app.core.icons_dir);
@@ -1752,7 +1909,15 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                     reload_instances_task(app.core.clone())
                 }
                 Err(e) => {
-                    app.set_status(e, true);
+                    let is_abort = e.contains("Aborted");
+                    app.set_status(
+                        if is_abort {
+                            "Operation aborted.".to_string()
+                        } else {
+                            e
+                        },
+                        !is_abort,
+                    );
                     Task::none()
                 }
             }
@@ -1961,8 +2126,11 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                         app.create_name.trim().to_string()
                     };
                     let icon_url = hit.and_then(|h| h.icon_url.clone());
-                    app.creating = true;
-                    app.set_status(format!("Installing Modrinth modpack '{title}'..."), false);
+                    begin_create_progress(
+                        app,
+                        format!("Resolving Modrinth modpack:\n{title}"),
+                        "Fetching version metadata...",
+                    );
                     let core = app.core.clone();
                     Task::perform(
                         async move {
@@ -1979,6 +2147,12 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                                     "No versions found for this modpack.".to_string()
                                 })?
                             };
+                            if core
+                                .create_cancel
+                                .load(std::sync::atomic::Ordering::Relaxed)
+                            {
+                                return Err("Aborted by user.".to_string());
+                            }
                             let file = modrinth::pick_primary_file(&ver)
                                 .ok_or_else(|| "Modpack version has no primary file.".to_string())?;
                             let tmp_path = core.data_dir.join("cache").join(&file.filename);
@@ -1986,14 +2160,69 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                                 let _ = tokio::fs::create_dir_all(parent).await;
                             }
                             let client = meta::http_client().map_err(|e| e.to_string())?;
-                            mc_runtime::download_file_verified(
+                            let dl_url = file.url.clone();
+                            let dl_name = file.filename.clone();
+                            let dl_started = std::time::Instant::now();
+                            let core_cb = core.clone();
+                            update_create_progress(
+                                &core,
+                                format!("Downloading modpack:\n{dl_url}"),
+                                0.02,
+                                format!("Requesting {dl_name}"),
+                                0.0,
+                                0,
+                                0,
+                                0,
+                                None,
+                            );
+                            mc_runtime::download_file_verified_with_progress(
                                 &client,
                                 &file.url,
                                 &tmp_path,
                                 file.hashes.sha1.as_deref(),
+                                Some(&core.create_cancel),
+                                move |done, total| {
+                                    let frac = if total > 0 {
+                                        done as f32 / total as f32
+                                    } else {
+                                        0.0
+                                    };
+                                    let elapsed = dl_started.elapsed().as_secs_f64().max(0.05);
+                                    let speed = (done as f64 / elapsed) as u64;
+                                    let eta = (total > done && speed > 0)
+                                        .then_some((total - done) / speed);
+                                    update_create_progress(
+                                        &core_cb,
+                                        format!("Downloading modpack:\n{dl_url}"),
+                                        0.02 + frac * 0.50,
+                                        format!("Requesting {dl_name}"),
+                                        frac,
+                                        done,
+                                        total,
+                                        speed,
+                                        eta,
+                                    );
+                                },
                             )
                             .await
                             .map_err(|e| e.to_string())?;
+                            if core
+                                .create_cancel
+                                .load(std::sync::atomic::Ordering::Relaxed)
+                            {
+                                return Err("Aborted by user.".to_string());
+                            }
+                            update_create_progress(
+                                &core,
+                                format!("Extracting modpack:\n{title}"),
+                                0.55,
+                                "Reading modpack index & icon...",
+                                0.5,
+                                0,
+                                0,
+                                0,
+                                None,
+                            );
                             let summary =
                                 modpacks::inspect_mrpack(&tmp_path).map_err(|e| e.to_string())?;
                             let icon_key = save_modpack_icon(
@@ -2020,9 +2249,28 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                             )
                             .await?;
                             let dir = PathBuf::from(inst.instance_dir.clone().unwrap_or_default());
-                            modpacks::install_mrpack_into_instance(&tmp_path, &dir, |_| {})
-                                .await
-                                .map_err(|e| e.to_string())?;
+                            let core_mod = core.clone();
+                            let title_mod = title.clone();
+                            modpacks::install_mrpack_into_instance(&tmp_path, &dir, move |prog| {
+                                let frac = if prog.total > 0 {
+                                    prog.current as f32 / prog.total as f32
+                                } else {
+                                    0.0
+                                };
+                                update_create_progress(
+                                    &core_mod,
+                                    format!("Installing modpack:\n{title_mod}"),
+                                    0.58 + frac * 0.42,
+                                    prog.message,
+                                    frac,
+                                    0,
+                                    0,
+                                    0,
+                                    None,
+                                );
+                            })
+                            .await
+                            .map_err(|e| e.to_string())?;
                             Ok(inst)
                         },
                         Message::CreateInstanceFinished,
@@ -2043,8 +2291,11 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                     };
                     let icon_url = hit.and_then(|h| h.logo_url.clone());
                     let target_file_id = chosen_ver.and_then(|s| s.parse::<u64>().ok());
-                    app.creating = true;
-                    app.set_status(format!("Fetching CurseForge modpack '{title}'..."), false);
+                    begin_create_progress(
+                        app,
+                        format!("Fetching CurseForge modpack:\n{title}"),
+                        "Resolving project files...",
+                    );
                     let core = app.core.clone();
                     Task::perform(
                         async move {
@@ -2054,12 +2305,29 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                             let files = curseforge::list_mod_files(&key, mod_id, None)
                                 .await
                                 .map_err(|e| e.to_string())?;
+                            if core
+                                .create_cancel
+                                .load(std::sync::atomic::Ordering::Relaxed)
+                            {
+                                return Err("Aborted by user.".to_string());
+                            }
                             let file = target_file_id
                                 .and_then(|fid| files.iter().find(|f| f.id == fid))
                                 .or_else(|| files.first())
                                 .ok_or_else(|| {
                                     "No files available for this modpack.".to_string()
                                 })?;
+                            update_create_progress(
+                                &core,
+                                format!("Downloading modpack:\n{}", file.display_name),
+                                0.30,
+                                format!("Preparing {}", file.file_name),
+                                0.30,
+                                0,
+                                0,
+                                0,
+                                None,
+                            );
                             let mc_ver = file
                                 .game_versions
                                 .iter()
@@ -2095,6 +2363,12 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                             )
                             .await
                             .unwrap_or_else(|| "flame".to_string());
+                            if core
+                                .create_cancel
+                                .load(std::sync::atomic::Ordering::Relaxed)
+                            {
+                                return Err("Aborted by user.".to_string());
+                            }
                             let inst = db::create_instance_with_dir(
                                 &core.pool,
                                 &core.instances_root,
@@ -2110,6 +2384,17 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                                 },
                             )
                             .await?;
+                            update_create_progress(
+                                &core,
+                                format!("Downloading modpack:\n{}", file.display_name),
+                                0.65,
+                                format!("Downloading {}", file.file_name),
+                                0.60,
+                                0,
+                                0,
+                                0,
+                                None,
+                            );
                             let dir = PathBuf::from(inst.instance_dir.clone().unwrap_or_default());
                             let _ = curseforge::install_mod_file_into_instance(
                                 &key, mod_id, file.id, &dir, "mods",
@@ -2151,7 +2436,11 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 app.set_status("File does not exist.", true);
                 return Task::none();
             }
-            app.creating = true;
+            begin_create_progress(
+                app,
+                format!("Importing modpack:\n{}", path.display()),
+                "Inspecting archive...",
+            );
             let core = app.core.clone();
             Task::perform(
                 async move {
@@ -2161,6 +2450,12 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                         .is_some_and(|e| e.eq_ignore_ascii_case("mrpack"));
                     if is_mrpack {
                         let summary = modpacks::inspect_mrpack(&path).map_err(|e| e.to_string())?;
+                        if core
+                            .create_cancel
+                            .load(std::sync::atomic::Ordering::Relaxed)
+                        {
+                            return Err("Aborted by user.".to_string());
+                        }
                         let inst = db::create_instance_with_dir(
                             &core.pool,
                             &core.instances_root,
@@ -2177,9 +2472,28 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                         )
                         .await?;
                         let dir = PathBuf::from(inst.instance_dir.clone().unwrap_or_default());
-                        modpacks::install_mrpack_into_instance(&path, &dir, |_| {})
-                            .await
-                            .map_err(|e| e.to_string())?;
+                        let core_mod = core.clone();
+                        let pack_name = summary.name.clone();
+                        modpacks::install_mrpack_into_instance(&path, &dir, move |prog| {
+                            let frac = if prog.total > 0 {
+                                prog.current as f32 / prog.total as f32
+                            } else {
+                                0.0
+                            };
+                            update_create_progress(
+                                &core_mod,
+                                format!("Importing modpack:\n{pack_name}"),
+                                0.1 + frac * 0.9,
+                                prog.message,
+                                frac,
+                                0,
+                                0,
+                                0,
+                                None,
+                            );
+                        })
+                        .await
+                        .map_err(|e| e.to_string())?;
                         Ok(inst)
                     } else {
                         let name = path
