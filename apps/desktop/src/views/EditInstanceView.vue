@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import { INSTANCE_ICON_KEYS, resolveInstanceIcon } from '../icons'
+import { resolveInstanceIcon } from '../icons'
 import DownloadModsDialog from '../components/DownloadModsDialog.vue'
+import IconPickerDialog from '../components/IconPickerDialog.vue'
 
 export interface InstanceRecord {
   id: string
@@ -1427,19 +1428,13 @@ function formatModified(secs: number | null): string {
                 </button>
               </div>
             </div>
-            <div v-if="showEditIconPicker" class="grid max-h-48 grid-cols-8 gap-1.5 overflow-y-auto rounded-[10px] border border-[#24242E] bg-[#0B0B0F] p-2">
-              <button
-                v-for="key in INSTANCE_ICON_KEYS"
-                :key="key"
-                type="button"
-                :title="key"
-                class="flex items-center justify-center rounded-lg border p-1.5 transition"
-                :class="editIconKey === key ? 'border-[#10B981] bg-[#10B981]/15' : 'border-[#24242F] bg-[#14141A] hover:border-[#3A3A4E]'"
-                @click="editIconKey = key; showEditIconPicker = false"
-              >
-                <img :src="resolveInstanceIcon(key)" :alt="key" class="h-7 w-7 object-contain" />
-              </button>
-            </div>
+            <IconPickerDialog
+              v-if="showEditIconPicker"
+              :is-tauri="isTauri"
+              :initial-key="editIconKey"
+              @select="(k) => { editIconKey = k; showEditIconPicker = false }"
+              @close="showEditIconPicker = false"
+            />
           </div>
         </div>
 

@@ -3,14 +3,16 @@
 
 use prismfork_core::{
     auth_msa::{self, DevicePollResult},
-    bedrock_runtime::{self, BedrockRuntimeStatus},
+    bedrock_runtime::{
+        self, BedrockCatalogEntry, BedrockInstanceMeta, BedrockRuntimeStatus,
+    },
     coop,
     curseforge::{
         self, CurseForgeCategory, CurseForgeFileEntry, CurseForgeFingerprintMatch,
         CurseForgeModHit,
     },
     db::{self, AccountRecord, InstanceRecord, JavaInstallRecord, PlaytimeStats},
-    instance_ops::{self, ContentItem},
+    instance_ops::{self, ContentItem, CustomIconEntry},
     java::{self, DiscoveredJava},
     launch::{self, QuickPlayTarget},
     loaders::{self, LoaderVersionEntry},
@@ -1587,9 +1589,159 @@ async fn coop_check_instance(
     })
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateBedrockPayload {
+    name: String,
+    group_name: Option<String>,
+    icon_key: Option<String>,
+    memory_mb: i64,
+    package_family_name: String,
+    is_uwp: bool,
+    is_gdk: bool,
+    version: String,
+    channel: String,
+    install_location: Option<String>,
+    selected_entry: Option<BedrockCatalogEntry>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BedrockProgressEvent {
+    stage: String,
+    message: String,
+    current: u64,
+    total: u64,
+}
+
+#[tauri::command]
+fn list_custom_icons(state: State<'_, AppState>) -> Vec<CustomIconEntry> {
+    instance_ops::list_custom_icons(&state.data_dir.join("icons"))
+}
+
+#[tauri::command]
+async fn install_custom_icon(
+    state: State<'_, AppState>,
+    src_path: String,
+) -> Result<CustomIconEntry, String> {
+    let icons_dir = state.data_dir.join("icons");
+    tokio::task::spawn_blocking(move || {
+        instance_ops::install_custom_icon(&icons_dir, std::path::Path::new(&src_path))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn delete_custom_icon(state: State<'_, AppState>, key: String) -> Result<(), String> {
+    let icons_dir = state.data_dir.join("icons");
+    tokio::task::spawn_blocking(move || instance_ops::delete_custom_icon(&icons_dir, &key))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn bedrock_probe_runtime() -> BedrockRuntimeStatus {
     bedrock_runtime::probe_bedrock_runtime()
+}
+
+#[tauri::command]
+async fn list_bedrock_versions(
+    state: State<'_, AppState>,
+    force_refresh: bool,
+) -> Result<Vec<BedrockCatalogEntry>, String> {
+    Ok(bedrock_runtime::list_bedrock_versions(&state.data_dir, force_refresh).await)
+}
+
+#[tauri::command]
+async fn create_bedrock_instance(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    payload: CreateBedrockPayload,
+) -> Result<InstanceRecord, String> {
+    let family = payload.package_family_name.trim().to_string();
+    if family.is_empty() {
+        return Err("PackageFamilyName cannot be empty.".to_string());
+    }
+    let name = payload.name.trim().to_string();
+    if name.is_empty() {
+        return Err("Instance name cannot be empty.".to_string());
+    }
+
+    let mut install_location = payload
+        .install_location
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let mut is_uwp = payload.is_uwp;
+    let mut is_gdk = payload.is_gdk;
+    if let Some(entry) = payload.selected_entry.as_ref()
+        && !entry.is_installed
+    {
+        let app_handle = app.clone();
+        install_location = bedrock_runtime::install_bedrock_package(
+            &state.data_dir,
+            entry,
+            |stage, message, current, total| {
+                let _ = app_handle.emit(
+                    "bedrock-progress",
+                    BedrockProgressEvent {
+                        stage: stage.to_string(),
+                        message: message.to_string(),
+                        current,
+                        total,
+                    },
+                );
+            },
+        )
+        .await?;
+        is_uwp = entry.is_uwp;
+        is_gdk = entry.is_gdk;
+    }
+
+    let channel_lower = if payload.channel.eq_ignore_ascii_case("preview")
+        || family.eq_ignore_ascii_case(bedrock_runtime::BEDROCK_PREVIEW_FAMILY)
+    {
+        "preview"
+    } else {
+        "release"
+    };
+    let icon_key = payload
+        .icon_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("bedrock");
+    let created = db::create_instance_with_dir(
+        &state.pool,
+        &state.instances_root,
+        db::NewInstanceParams {
+            name: &name,
+            edition: "bedrock",
+            game_version: payload.version.trim(),
+            loader: channel_lower,
+            loader_version: None,
+            memory_mb: payload.memory_mb,
+            group_name: payload.group_name.as_deref().unwrap_or(""),
+            icon_key: Some(icon_key),
+        },
+    )
+    .await?;
+
+    if let Some(ref dir_s) = created.instance_dir {
+        let meta = BedrockInstanceMeta {
+            package_family_name: family,
+            channel: payload.channel.trim().to_string(),
+            version: payload.version.trim().to_string(),
+            is_uwp,
+            is_gdk,
+            install_location,
+        };
+        bedrock_runtime::save_bedrock_instance_meta(std::path::Path::new(dir_s), &meta)?;
+    }
+
+    Ok(created)
 }
 
 #[tauri::command]
@@ -2358,7 +2510,12 @@ fn main() {
             coop_check_instance,
             coop_install_e4mc,
             bedrock_probe_runtime,
+            list_bedrock_versions,
+            create_bedrock_instance,
             bedrock_launch_instance,
+            list_custom_icons,
+            install_custom_icon,
+            delete_custom_icon,
             check_launcher_update,
             fetch_launcher_news,
             open_data_folder,

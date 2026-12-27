@@ -8,7 +8,7 @@ import EditInstanceView from './views/EditInstanceView.vue'
 import ServersHubView from './views/ServersHubView.vue'
 import PlayHubView from './views/PlayHubView.vue'
 import SettingsView from './views/SettingsView.vue'
-import { resolveInstanceIcon } from './icons'
+import { loadCustomIcons, resolveInstanceIcon } from './icons'
 
 type NavKey = 'instances' | 'editInstance' | 'playHub' | 'servers' | 'create' | 'settings' | 'accounts'
 type EditionFilter = 'all' | 'java' | 'bedrock'
@@ -649,7 +649,7 @@ async function handleScanCoop() {
 onMounted(async () => {
   try {
     launcherInfo.value = await invoke<LauncherInfo>('get_launcher_info')
-    await Promise.all([loadSettings(), refreshInstances(), refreshAccounts(), loadCachedJavaOrDiscover()])
+    await Promise.all([loadSettings(), loadCustomIcons(isTauri.value), refreshInstances(), refreshAccounts(), loadCachedJavaOrDiscover()])
 
     const running = await invoke<string[]>('list_running_instances')
     for (const id of running) {

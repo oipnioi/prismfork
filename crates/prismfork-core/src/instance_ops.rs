@@ -429,6 +429,7 @@ pub fn pick_local_file_native(filter_ext: &str) -> Result<Option<String>, String
             "mrpack" => "Modpack / Zip (*.mrpack;*.zip)|*.mrpack;*.zip|All files (*.*)|*.*",
             "jar" => "Mods / Packs (*.jar;*.zip)|*.jar;*.zip|All files (*.*)|*.*",
             "png" => "PNG Images (*.png)|*.png|All files (*.*)|*.*",
+            "icon" => "Icons (*.svg;*.png;*.ico;*.gif;*.jpg;*.jpeg;*.webp)|*.svg;*.png;*.ico;*.gif;*.jpg;*.jpeg;*.webp|All files (*.*)|*.*",
             _ => "All files (*.*)|*.*",
         };
         let script = concat!(
@@ -884,6 +885,166 @@ pub fn open_https_url_native(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+const MAX_CUSTOM_ICON_BYTES: u64 = 2 * 1024 * 1024;
+const ALLOWED_ICON_EXTS: &[&str] = &["svg", "png", "ico", "gif", "jpg", "jpeg", "webp"];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomIconEntry {
+    pub key: String,
+    pub file_name: String,
+    pub category: String, // "modpacks" | "custom"
+    pub data_url: String,
+}
+
+fn custom_icon_mime(ext: &str) -> Option<&'static str> {
+    match ext {
+        "svg" => Some("image/svg+xml"),
+        "png" => Some("image/png"),
+        "ico" => Some("image/x-icon"),
+        "gif" => Some("image/gif"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        _ => None,
+    }
+}
+
+fn classify_custom_icon(key: &str) -> &'static str {
+    let lower = key.to_ascii_lowercase();
+    if lower.starts_with("curseforge_")
+        || lower.starts_with("modrinth_")
+        || lower.starts_with("ftb_")
+        || lower.starts_with("technic_")
+        || lower.starts_with("atl_")
+    {
+        "modpacks"
+    } else {
+        "custom"
+    }
+}
+
+fn read_custom_icon_entry(path: &Path) -> Option<CustomIconEntry> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_CUSTOM_ICON_BYTES {
+        return None;
+    }
+    let file_name = path.file_name()?.to_str()?.to_string();
+    if !is_safe_single_segment_name(&file_name) {
+        return None;
+    }
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let mime = custom_icon_mime(&ext)?;
+    let key = path.file_stem()?.to_str()?.to_string();
+    if key.is_empty() {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() as u64 > MAX_CUSTOM_ICON_BYTES {
+        return None;
+    }
+    let data_url = format!("data:{mime};base64,{}", base64_encode(&bytes));
+    Some(CustomIconEntry {
+        category: classify_custom_icon(&key).to_string(),
+        key,
+        file_name,
+        data_url,
+    })
+}
+
+pub fn list_custom_icons(icons_dir: &Path) -> Vec<CustomIconEntry> {
+    if !icons_dir.is_dir() {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(icons_dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        if let Some(item) = read_custom_icon_entry(&entry.path()) {
+            out.push(item);
+        }
+    }
+    out.sort_by_key(|i| i.key.to_ascii_lowercase());
+    out
+}
+
+pub fn install_custom_icon(icons_dir: &Path, src_path: &Path) -> Result<CustomIconEntry, String> {
+    let meta = std::fs::metadata(src_path).map_err(|e| format!("Cannot read icon file: {e}"))?;
+    if !meta.is_file() {
+        return Err("Selected path is not a file.".to_string());
+    }
+    if meta.len() == 0 || meta.len() > MAX_CUSTOM_ICON_BYTES {
+        return Err("Icon file must be between 1 byte and 2 MB.".to_string());
+    }
+    let file_name = src_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Invalid icon file name.".to_string())?;
+    if !is_safe_single_segment_name(file_name) {
+        return Err(format!("Unsafe icon file name: {file_name}"));
+    }
+    let ext = src_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .ok_or_else(|| "Icon file must have an image extension.".to_string())?;
+    if !ALLOWED_ICON_EXTS.contains(&ext.as_str()) {
+        return Err(format!(
+            "Unsupported icon extension '.{ext}'. Allowed: {}",
+            ALLOWED_ICON_EXTS.join(", ")
+        ));
+    }
+    std::fs::create_dir_all(icons_dir)
+        .map_err(|e| format!("Failed to create icons directory: {e}"))?;
+    let canon_root = std::fs::canonicalize(icons_dir)
+        .map_err(|e| format!("Failed to resolve icons directory: {e}"))?;
+    let dest = canon_root.join(file_name);
+    if dest.parent() != Some(canon_root.as_path()) {
+        return Err("Target icon path escaped icons directory.".to_string());
+    }
+    std::fs::copy(src_path, &dest).map_err(|e| format!("Failed to copy icon: {e}"))?;
+    read_custom_icon_entry(&dest).ok_or_else(|| "Failed to read installed icon.".to_string())
+}
+
+pub fn delete_custom_icon(icons_dir: &Path, key: &str) -> Result<(), String> {
+    let trimmed = key.trim();
+    if trimmed.is_empty() || trimmed.contains(['/', '\\', ':', '\0']) || trimmed == ".." {
+        return Err("Invalid icon key.".to_string());
+    }
+    if !icons_dir.is_dir() {
+        return Err("Icon not found.".to_string());
+    }
+    let canon_root = std::fs::canonicalize(icons_dir)
+        .map_err(|e| format!("Failed to resolve icons directory: {e}"))?;
+    let entries = std::fs::read_dir(&canon_root)
+        .map_err(|e| format!("Failed to list icons directory: {e}"))?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let stem_matches = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case(trimmed));
+        let name_matches = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case(trimmed));
+        if stem_matches || name_matches {
+            let canon_file = std::fs::canonicalize(&p)
+                .map_err(|e| format!("Failed to resolve icon file: {e}"))?;
+            if canon_file.parent() != Some(canon_root.as_path()) {
+                return Err("Refused to delete file outside icons directory.".to_string());
+            }
+            std::fs::remove_file(&canon_file)
+                .map_err(|e| format!("Failed to delete icon: {e}"))?;
+            return Ok(());
+        }
+    }
+    Err(format!("Custom icon '{trimmed}' not found."))
+}
+
 /// Creates a desktop shortcut launcher script/file for an instance without shell interpolation.
 pub fn create_desktop_shortcut(
     desktop_dir: &Path,
@@ -1041,6 +1202,33 @@ mod tests {
             .icon_data_url
             .as_deref()
             .is_some_and(|u| u.starts_with("data:image/png;base64,")));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn installs_lists_and_deletes_custom_icon() {
+        let root = std::env::temp_dir().join(format!("prismfork_icons_{}", uuid::Uuid::new_v4()));
+        let icons_dir = root.join("icons");
+        let src_dir = root.join("src");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        let src_icon = src_dir.join("modrinth_demo.png");
+        std::fs::write(&src_icon, b"\x89PNG\r\n\x1a\nicon").unwrap();
+
+        let bad_ext = src_dir.join("bad.exe");
+        std::fs::write(&bad_ext, b"nope").unwrap();
+        assert!(install_custom_icon(&icons_dir, &bad_ext).is_err());
+
+        let added = install_custom_icon(&icons_dir, &src_icon).unwrap();
+        assert_eq!(added.key, "modrinth_demo");
+        assert_eq!(added.category, "modpacks");
+        assert!(added.data_url.starts_with("data:image/png;base64,"));
+
+        let list = list_custom_icons(&icons_dir);
+        assert_eq!(list.len(), 1);
+        assert!(delete_custom_icon(&icons_dir, "../evil").is_err());
+        delete_custom_icon(&icons_dir, "modrinth_demo").unwrap();
+        assert!(list_custom_icons(&icons_dir).is_empty());
 
         let _ = std::fs::remove_dir_all(&root);
     }

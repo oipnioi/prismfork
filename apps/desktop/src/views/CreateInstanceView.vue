@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { INSTANCE_ICON_KEYS, resolveInstanceIcon } from '../icons'
+import IconPickerDialog from '../components/IconPickerDialog.vue'
+import { resolveInstanceIcon } from '../icons'
 
 export interface MojangVersionRow {
   id: string
@@ -93,6 +94,7 @@ const instanceName = ref('')
 const instanceGroup = ref('')
 const instanceLocation = ref('Default (instances)')
 const instanceIconKey = ref<string>('grass')
+const userPickedIcon = ref(false)
 const showIconPicker = ref(false)
 const useTemplate = ref(false)
 
@@ -167,9 +169,156 @@ watch([selectedLoader, selectedVersion], () => {
   void refreshLoaderVersions()
 })
 
-// Bedrock state
-const bedrockVersion = ref('1.21.50')
-const bedrockChannel = ref<'release' | 'preview'>('release')
+// Bedrock state (ported from PrismFork BedrockPage.cpp / BedrockVersionList.cpp)
+interface BedrockCatalogEntry {
+  version: string
+  channel: string
+  packageFamilyName: string
+  isInstalled: boolean
+  isGdk: boolean
+  isUwp: boolean
+  installLocation: string
+  packageFullName: string
+  isRegistered: boolean
+  isDevelopmentMode: boolean
+  downloadUrls: string[]
+  md5: string
+  updateId: string
+  timestamp: number
+  recommended: boolean
+}
+
+interface BedrockProgressPayload {
+  stage: string
+  message: string
+  current: number
+  total: number
+}
+
+const BEDROCK_RELEASE_FAMILY = 'Microsoft.MinecraftUWP_8wekyb3d8bbwe'
+const BEDROCK_PREVIEW_FAMILY = 'Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe'
+
+const bedrockEntries = ref<BedrockCatalogEntry[]>([])
+const bedrockLoadedOnce = ref(false)
+const loadingBedrock = ref(false)
+const creatingBedrock = ref(false)
+const bedrockError = ref<string | null>(null)
+const bedrockProgress = ref<BedrockProgressPayload | null>(null)
+const bedrockFilterChannel = ref<'' | 'Release' | 'Preview' | 'Beta'>('')
+const bedrockFilterStatus = ref<'' | 'installed' | 'not_installed'>('')
+const bedrockFilterPkg = ref<'' | 'GDK' | 'UWP'>('')
+const selectedBedrockEntry = ref<BedrockCatalogEntry | null>(null)
+const bedrockFamily = ref(BEDROCK_RELEASE_FAMILY)
+const bedrockUseUwp = ref(true)
+const bedrockUseGdk = ref(false)
+let unlistenBedrockProgress: UnlistenFn | null = null
+
+const filteredBedrockEntries = computed(() =>
+  bedrockEntries.value.filter((entry) => {
+    if (bedrockFilterChannel.value && entry.channel.toLowerCase() !== bedrockFilterChannel.value.toLowerCase()) {
+      return false
+    }
+    if (bedrockFilterStatus.value === 'installed' && !entry.isInstalled) return false
+    if (bedrockFilterStatus.value === 'not_installed' && entry.isInstalled) return false
+    if (bedrockFilterPkg.value === 'GDK' && !entry.isGdk) return false
+    if (bedrockFilterPkg.value === 'UWP' && !entry.isUwp) return false
+    return true
+  }),
+)
+
+const bedrockHintText = computed(() => {
+  const sel = selectedBedrockEntry.value
+  if (sel && bedrockFamily.value.trim().toLowerCase() === sel.packageFamilyName.toLowerCase()) {
+    if (!sel.isInstalled) {
+      if (sel.isUwp) {
+        return `Selected ${sel.version} (${sel.channel}, UWP) is not installed. Clicking OK will download and register it on Windows (requires Developer Mode).`
+      }
+      return `Selected ${sel.version} (${sel.channel}, GDK) is not installed. Clicking OK will download the .msixvc installer and install it via Windows AppX.`
+    }
+    if (sel.installLocation) {
+      return `Using installed Bedrock folder: ${sel.installLocation}`
+    }
+  }
+  return ''
+})
+
+function selectBedrockEntry(entry: BedrockCatalogEntry) {
+  selectedBedrockEntry.value = entry
+  if (entry.packageFamilyName) {
+    bedrockFamily.value = entry.packageFamilyName
+  }
+  bedrockUseGdk.value = entry.isGdk
+  bedrockUseUwp.value = entry.isUwp || !entry.isGdk
+}
+
+async function refreshBedrockVersions(forceRefresh = false) {
+  if (!props.isTauri) return
+  loadingBedrock.value = true
+  bedrockLoadedOnce.value = true
+  bedrockError.value = null
+  try {
+    const list = await invoke<BedrockCatalogEntry[]>('list_bedrock_versions', { forceRefresh })
+    bedrockEntries.value = list
+    if (!selectedBedrockEntry.value && list.length > 0) {
+      const rec = list.find((e) => e.recommended) ?? list[0]
+      selectBedrockEntry(rec)
+    }
+  } catch (e) {
+    bedrockError.value = String(e)
+  } finally {
+    loadingBedrock.value = false
+  }
+}
+
+async function submitCreateBedrock() {
+  if (!props.isTauri || creatingBedrock.value) return
+  const family = bedrockFamily.value.trim()
+  if (!family) {
+    bedrockError.value = 'Package Family Name cannot be empty.'
+    return
+  }
+  const sel =
+    selectedBedrockEntry.value &&
+    family.toLowerCase() === selectedBedrockEntry.value.packageFamilyName.toLowerCase()
+      ? selectedBedrockEntry.value
+      : null
+  const channel = sel?.channel ?? (family.toLowerCase() === BEDROCK_PREVIEW_FAMILY.toLowerCase() ? 'Preview' : 'Release')
+  const version = sel?.version ?? '1.0.0'
+  const fallbackName = sel
+    ? `Minecraft Bedrock ${sel.version}`
+    : channel === 'Preview'
+      ? 'Minecraft Bedrock Preview'
+      : 'Minecraft Bedrock'
+
+  creatingBedrock.value = true
+  bedrockError.value = null
+  bedrockProgress.value = sel && !sel.isInstalled
+    ? { stage: 'prepare', message: `Preparing Minecraft Bedrock ${sel.version}...`, current: 0, total: 1 }
+    : null
+  try {
+    const created = await invoke('create_bedrock_instance', {
+      payload: {
+        name: instanceName.value.trim() || fallbackName,
+        groupName: normalizedGroupName(),
+        iconKey: instanceIconKey.value,
+        memoryMb: props.defaultMemoryMb ?? 4096,
+        packageFamilyName: family,
+        isUwp: bedrockUseUwp.value,
+        isGdk: bedrockUseGdk.value,
+        version,
+        channel,
+        installLocation: sel?.installLocation || null,
+        selectedEntry: sel,
+      },
+    })
+    emit('imported', created)
+  } catch (e) {
+    bedrockError.value = String(e)
+  } finally {
+    creatingBedrock.value = false
+    bedrockProgress.value = null
+  }
+}
 
 // Modrinth state
 const modrinthQuery = ref('')
@@ -263,10 +412,17 @@ async function searchExternalCatalog() {
 
 watch(activeSource, (src) => {
   sourceError.value = null
+  bedrockError.value = null
   extResults.value = []
   if (src === 'curseforge') void refreshCfStatus()
   if (src === 'modrinth' && !modrinthLoadedOnce.value && props.isTauri) {
     void searchModrinth()
+  }
+  if (src === 'bedrock') {
+    if (!userPickedIcon.value) instanceIconKey.value = 'bedrock'
+    if (!bedrockLoadedOnce.value && props.isTauri) void refreshBedrockVersions(false)
+  } else if (src === 'custom' && !userPickedIcon.value && instanceIconKey.value === 'bedrock') {
+    instanceIconKey.value = 'grass'
   }
 })
 
@@ -388,7 +544,15 @@ const filteredVersions = computed(() => {
 })
 
 const suggestedName = computed(() => {
-  if (activeSource.value === 'bedrock') return `Bedrock ${bedrockVersion.value.trim() || '1.21.50'}`
+  if (activeSource.value === 'bedrock') {
+    const sel = selectedBedrockEntry.value
+    if (sel && bedrockFamily.value.trim().toLowerCase() === sel.packageFamilyName.toLowerCase()) {
+      return `Minecraft Bedrock ${sel.version}`
+    }
+    return bedrockFamily.value.trim().toLowerCase() === BEDROCK_PREVIEW_FAMILY.toLowerCase()
+      ? 'Minecraft Bedrock Preview'
+      : 'Minecraft Bedrock'
+  }
   if (activeSource.value === 'modrinth' && selectedModrinthHit.value) return selectedModrinthHit.value.title
   return selectedVersion.value || 'New Instance'
 })
@@ -408,6 +572,11 @@ onMounted(async () => {
         installProgress.value = event.payload
       }
     })
+    unlistenBedrockProgress = await listen<BedrockProgressPayload>('bedrock-progress', (event) => {
+      if (creatingBedrock.value) {
+        bedrockProgress.value = event.payload
+      }
+    })
   } catch {
     // Non-fatal in web preview
   }
@@ -418,6 +587,10 @@ onBeforeUnmount(() => {
   if (unlistenProgress) {
     unlistenProgress()
     unlistenProgress = null
+  }
+  if (unlistenBedrockProgress) {
+    unlistenBedrockProgress()
+    unlistenBedrockProgress = null
   }
 })
 
@@ -473,15 +646,16 @@ async function searchModrinth() {
 }
 
 const okDisabled = computed(() => {
-  if (!props.isTauri || installingModpack.value || importingArchive.value) return true
-  if (activeSource.value === 'custom' || activeSource.value === 'bedrock') return false
+  if (!props.isTauri || installingModpack.value || importingArchive.value || creatingBedrock.value) return true
+  if (activeSource.value === 'custom') return false
+  if (activeSource.value === 'bedrock') return !bedrockFamily.value.trim()
   if (activeSource.value === 'modrinth') return !selectedModrinthVersionId.value
   if (activeSource.value === 'import') return !importFilePath.value.trim()
   return true
 })
 
 const okLabel = computed(() => {
-  if (installingModpack.value) return 'Installing...'
+  if (installingModpack.value || creatingBedrock.value) return 'Installing...'
   if (importingArchive.value) return 'Importing...'
   if (activeSource.value === 'modrinth') return 'Install'
   if (activeSource.value === 'import') return 'Import'
@@ -499,24 +673,21 @@ function handleOk() {
     void submitImportArchive()
     return
   }
-  if (activeSource.value !== 'custom' && activeSource.value !== 'bedrock') {
+  if (activeSource.value === 'bedrock') {
+    void submitCreateBedrock()
     return
   }
-  const edition = activeSource.value === 'bedrock' ? 'bedrock' : 'java'
-  const gameVersion = edition === 'bedrock' ? bedrockVersion.value.trim() || '1.21.50' : selectedVersion.value
-  const loader = edition === 'bedrock'
-    ? bedrockChannel.value
-    : selectedLoader.value === 'None'
-      ? 'vanilla'
-      : selectedLoader.value.toLowerCase()
-  const fallbackName = edition === 'bedrock' ? `Bedrock ${gameVersion}` : `${gameVersion}`
+  if (activeSource.value !== 'custom') {
+    return
+  }
+  const loader = selectedLoader.value === 'None' ? 'vanilla' : selectedLoader.value.toLowerCase()
   emit('created', {
-    name: instanceName.value.trim() || fallbackName,
-    edition,
-    gameVersion,
+    name: instanceName.value.trim() || `${selectedVersion.value}`,
+    edition: 'java',
+    gameVersion: selectedVersion.value,
     loader,
     loaderVersion:
-      edition === 'java' && (loader === 'fabric' || loader === 'quilt')
+      loader === 'fabric' || loader === 'quilt'
         ? selectedLoaderVersion.value || null
         : null,
     memoryMb: props.defaultMemoryMb ?? 4096,
@@ -995,30 +1166,153 @@ function handleOk() {
           </div>
         </template>
 
-        <!-- Minecraft Bedrock Source -->
+        <!-- Minecraft Bedrock Source (ported from PrismFork BedrockPage.cpp) -->
         <template v-else-if="activeSource === 'bedrock'">
-          <h2 class="mb-2 text-[15px] font-bold text-[#FAFAFA]">Minecraft Bedrock</h2>
-          <div class="max-w-md space-y-3 rounded-[10px] border border-[#24242E] bg-[#111116] p-4 text-[12px]">
-            <div>
-              <label class="mb-1 block text-[#A1A1AA]">Channel</label>
-              <select
-                v-model="bedrockChannel"
-                class="w-full rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[#FAFAFA]"
-              >
-                <option value="release">Release</option>
-                <option value="preview">Preview</option>
+          <div class="mb-2 flex shrink-0 items-center justify-between gap-3">
+            <p class="text-[12px] text-[#D4D4D8]">
+              Create a Minecraft: Bedrock Edition instance from an installed package or download a release/preview build.
+            </p>
+            <button
+              type="button"
+              :disabled="!isTauri || loadingBedrock || creatingBedrock"
+              class="shrink-0 rounded-[8px] border border-[#2A2A38] bg-[#181822] px-3.5 py-1.5 text-[12px] font-semibold text-[#FAFAFA] hover:border-[#3A3A4E] disabled:opacity-50"
+              @click="refreshBedrockVersions(true)"
+            >
+              {{ loadingBedrock ? 'Refreshing...' : 'Refresh' }}
+            </button>
+          </div>
+
+          <div v-if="bedrockError" class="mb-2 shrink-0 whitespace-pre-wrap rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-200">
+            {{ bedrockError }}
+          </div>
+
+          <!-- Filter Row -->
+          <div class="mb-2 flex shrink-0 flex-wrap items-center gap-3 text-[12px]">
+            <label class="flex items-center gap-1.5 text-[#D4D4D8]">
+              <span>Channel:</span>
+              <select v-model="bedrockFilterChannel" class="rounded-[7px] border border-[#262632] bg-[#14141A] px-2.5 py-1 text-[#FAFAFA]">
+                <option value="">All</option>
+                <option value="Release">Release</option>
+                <option value="Preview">Preview</option>
+                <option value="Beta">Beta</option>
               </select>
+            </label>
+            <label class="flex items-center gap-1.5 text-[#D4D4D8]">
+              <span>Status:</span>
+              <select v-model="bedrockFilterStatus" class="rounded-[7px] border border-[#262632] bg-[#14141A] px-2.5 py-1 text-[#FAFAFA]">
+                <option value="">All</option>
+                <option value="installed">Installed</option>
+                <option value="not_installed">Not installed</option>
+              </select>
+            </label>
+            <label class="flex items-center gap-1.5 text-[#D4D4D8]">
+              <span>Package:</span>
+              <select v-model="bedrockFilterPkg" class="rounded-[7px] border border-[#262632] bg-[#14141A] px-2.5 py-1 text-[#FAFAFA]">
+                <option value="">All</option>
+                <option value="GDK">GDK</option>
+                <option value="UWP">UWP</option>
+              </select>
+            </label>
+          </div>
+
+          <!-- Version Table -->
+          <div class="min-h-0 flex-1 overflow-auto rounded-[10px] border border-[#24242E] bg-[#111116]">
+            <table class="w-full border-collapse text-left text-[12px]">
+              <thead class="sticky top-0 bg-[#16161E] text-[#9CA3AF]">
+                <tr class="border-b border-[#24242E]">
+                  <th class="px-3 py-1.5 font-semibold">Version</th>
+                  <th class="px-3 py-1.5 font-semibold">Type</th>
+                  <th class="px-3 py-1.5 font-semibold">Status</th>
+                  <th class="px-3 py-1.5 font-semibold">Path</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-if="loadingBedrock && bedrockEntries.length === 0">
+                  <td colspan="4" class="px-3 py-10 text-center text-[#A1A1AA]">
+                    Scanning installed packages and loading Bedrock catalog...
+                  </td>
+                </tr>
+                <tr v-else-if="filteredBedrockEntries.length === 0">
+                  <td colspan="4" class="px-3 py-10 text-center text-[#71717A]">
+                    No matching Minecraft Bedrock versions found. Clear filters or enter a Package Family below.
+                  </td>
+                </tr>
+                <tr
+                  v-for="entry in filteredBedrockEntries"
+                  :key="`${entry.channel}:${entry.version}:${entry.isGdk ? 'gdk' : 'uwp'}`"
+                  class="cursor-pointer border-b border-[#1C1C24] transition"
+                  :class="
+                    selectedBedrockEntry?.version === entry.version &&
+                    selectedBedrockEntry?.channel === entry.channel &&
+                    selectedBedrockEntry?.isGdk === entry.isGdk
+                      ? 'bg-[#10B981]/[0.18] text-[#34D399]'
+                      : 'text-[#E4E4E7] hover:bg-[#181822]'
+                  "
+                  @click="selectBedrockEntry(entry)"
+                >
+                  <td class="px-3 py-1.5 font-medium whitespace-nowrap">
+                    <span v-if="entry.recommended" class="mr-1 text-[#34D399]">★</span>{{ entry.version }}
+                  </td>
+                  <td class="px-3 py-1.5 text-[#A1A1AA] whitespace-nowrap">{{ entry.channel }}</td>
+                  <td class="px-3 py-1.5 whitespace-nowrap" :class="entry.isInstalled ? 'text-[#34D399]' : 'text-[#A1A1AA]'">
+                    {{ entry.isInstalled ? `Installed (${entry.isGdk ? 'GDK' : 'UWP'})` : `Not installed (${entry.isGdk ? 'GDK' : 'UWP'})` }}
+                  </td>
+                  <td class="max-w-[260px] truncate px-3 py-1.5 font-mono text-[11px] text-[#71717A]">
+                    {{ entry.installLocation || '—' }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div v-if="bedrockHintText" class="mt-2 shrink-0 text-[11px] text-[#A1A1AA]">
+            {{ bedrockHintText }}
+          </div>
+
+          <div
+            v-if="creatingBedrock && bedrockProgress"
+            class="mt-2 shrink-0 rounded-[8px] border border-[#10B981]/35 bg-[#101A16] px-3 py-2 text-[11px]"
+          >
+            <div class="flex items-center justify-between gap-2 text-[#D4D4D8]">
+              <span class="truncate">{{ bedrockProgress.message }}</span>
+              <span v-if="bedrockProgress.total > 1" class="shrink-0 font-mono text-[#34D399]">
+                {{ Math.round((bedrockProgress.current / bedrockProgress.total) * 100) }}%
+              </span>
             </div>
-            <div>
-              <label class="mb-1 block text-[#A1A1AA]">Version</label>
-              <input
-                v-model="bedrockVersion"
-                class="w-full rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 text-[#FAFAFA] focus:border-[#10B981] focus:outline-none"
+            <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#1E2A25]">
+              <div
+                class="h-full bg-[#10B981] transition-all"
+                :style="{
+                  width: `${bedrockProgress.total > 0 ? Math.min(100, Math.round((bedrockProgress.current / bedrockProgress.total) * 100)) : 20}%`,
+                }"
               />
             </div>
-            <p class="text-[11px] text-[#71717A]">
-              Creates a Bedrock Edition entry. Launching uses the native Windows runtime, mcpelauncher on Linux, or Wine/CrossOver on macOS when detected.
-            </p>
+          </div>
+
+          <!-- Package Family & Launch Mode Form -->
+          <div class="mt-2.5 grid shrink-0 grid-cols-[110px_1fr] items-center gap-x-3 gap-y-2 text-[12px]">
+            <label class="text-right text-[#A1A1AA]">Package Family:</label>
+            <input
+              v-model="bedrockFamily"
+              list="pf-bedrock-families"
+              class="rounded-[8px] border border-[#262632] bg-[#14141A] px-3 py-1.5 font-mono text-[11px] text-[#FAFAFA] focus:border-[#10B981] focus:outline-none"
+            />
+            <datalist id="pf-bedrock-families">
+              <option :value="BEDROCK_RELEASE_FAMILY" />
+              <option :value="BEDROCK_PREVIEW_FAMILY" />
+            </datalist>
+
+            <label class="text-right text-[#A1A1AA]">Launch Mode:</label>
+            <div class="flex items-center gap-4 text-[#E4E4E7]">
+              <label class="flex cursor-pointer items-center gap-2">
+                <input v-model="bedrockUseUwp" type="checkbox" class="accent-[#10B981]" />
+                UWP (AppsFolder)
+              </label>
+              <label class="flex cursor-pointer items-center gap-2">
+                <input v-model="bedrockUseGdk" type="checkbox" class="accent-[#10B981]" />
+                GDK
+              </label>
+            </div>
           </div>
         </template>
 
@@ -1115,36 +1409,13 @@ function handleOk() {
       </div>
     </div>
 
-    <!-- Recycled PrismFork Instance Icon Picker Modal -->
-    <div
+    <!-- Full PrismFork Pick Icon Dialog -->
+    <IconPickerDialog
       v-if="showIconPicker"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
-      @click.self="showIconPicker = false"
-    >
-      <div class="w-full max-w-lg rounded-[16px] border border-[#262634] bg-[#14141A] p-5">
-        <div class="mb-3 flex items-center justify-between">
-          <h3 class="text-sm font-bold text-[#FAFAFA]">Choose Instance Icon</h3>
-          <button type="button" class="text-[#A1A1AA] hover:text-white" @click="showIconPicker = false">×</button>
-        </div>
-        <div class="grid max-h-72 grid-cols-6 gap-2 overflow-y-auto pr-1">
-          <button
-            v-for="key in INSTANCE_ICON_KEYS"
-            :key="key"
-            type="button"
-            :title="key"
-            class="flex flex-col items-center gap-1 rounded-[10px] border p-2 transition"
-            :class="
-              instanceIconKey === key
-                ? 'border-[#10B981] bg-[#10B981]/15'
-                : 'border-[#24242F] bg-[#111116] hover:border-[#3A3A4E]'
-            "
-            @click="instanceIconKey = key; showIconPicker = false"
-          >
-            <img :src="resolveInstanceIcon(key)" :alt="key" class="h-9 w-9 object-contain" />
-            <span class="w-full truncate text-center text-[9px] text-[#A1A1AA]">{{ key }}</span>
-          </button>
-        </div>
-      </div>
-    </div>
+      :is-tauri="isTauri"
+      :initial-key="instanceIconKey"
+      @select="(k) => { instanceIconKey = k; userPickedIcon = true; showIconPicker = false }"
+      @close="showIconPicker = false"
+    />
   </div>
 </template>
