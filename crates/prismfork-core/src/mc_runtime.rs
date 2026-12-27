@@ -639,13 +639,18 @@ where
         }
     }
 
-    // Resolve optional Fabric / Quilt loader profile and prepend its libraries.
+    // Resolve optional Fabric / Quilt / NeoForge / Forge loader profile and prepend its libraries.
+    // Note: For modern 1.13+ Forge/NeoForge, this loads `version.json` from the official
+    // installer JAR; `install_profile.json` patch processors are not executed here.
     let mut loader_main_class: Option<String> = None;
     let mut loader_jvm_vals: Vec<Value> = Vec::new();
     let mut loader_game_vals: Vec<Value> = Vec::new();
     let mut loader_classpath: Vec<PathBuf> = Vec::new();
     let loader_norm = loader.trim().to_ascii_lowercase();
-    if matches!(loader_norm.as_str(), "fabric" | "quilt") {
+    if matches!(
+        loader_norm.as_str(),
+        "fabric" | "quilt" | "neoforge" | "forge"
+    ) {
         on_progress(LaunchProgress {
             stage: "loader".to_string(),
             message: format!("Resolving {loader_norm} loader for {game_version}..."),
@@ -824,12 +829,15 @@ where
         return Err(RuntimeError::MissingField("arguments or minecraftArguments"));
     }
 
-    if !loader_jvm_vals.is_empty() {
-        jvm_args.extend(expand_arg_values(&loader_jvm_vals, &vars, os_key, arch_key));
-    }
-    if !loader_game_vals.is_empty() {
-        game_args.extend(expand_arg_values(&loader_game_vals, &vars, os_key, arch_key));
-    }
+    merge_loader_launch_args(
+        &mut jvm_args,
+        &mut game_args,
+        &loader_jvm_vals,
+        &loader_game_vals,
+        &vars,
+        os_key,
+        arch_key,
+    );
 
     if let Some(qp) = quick_play {
         game_args.extend(build_quick_play_args(qp));
@@ -843,6 +851,24 @@ where
         game_args,
         required_java_major,
     })
+}
+
+/// Expands and appends loader JVM and game arguments into the prepared launch vectors.
+fn merge_loader_launch_args(
+    jvm_args: &mut Vec<String>,
+    game_args: &mut Vec<String>,
+    loader_jvm_vals: &[Value],
+    loader_game_vals: &[Value],
+    vars: &HashMap<&str, String>,
+    os_name: &str,
+    arch: &str,
+) {
+    if !loader_jvm_vals.is_empty() {
+        jvm_args.extend(expand_arg_values(loader_jvm_vals, vars, os_name, arch));
+    }
+    if !loader_game_vals.is_empty() {
+        game_args.extend(expand_arg_values(loader_game_vals, vars, os_name, arch));
+    }
 }
 
 async fn download_batch<F>(
@@ -1164,6 +1190,38 @@ mod tests {
         assert!(!dir.join("META-INF/MANIFEST.MF").exists());
         assert!(!dir.parent().unwrap().join("escape.dll").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn merges_neoforge_and_forge_loader_arguments() {
+        let mut jvm_args = vec!["-Xmx4096m".to_string()];
+        let mut game_args = vec!["--username".to_string(), "Steve".to_string()];
+        let loader_jvm = vec![serde_json::json!("-DlibraryDirectory=${library_directory}")];
+        let loader_game = vec![
+            serde_json::json!("--fml.neoForgeVersion"),
+            serde_json::json!("21.1.72"),
+            serde_json::json!({
+                "rules": [{"action": "allow", "os": {"name": "windows"}}],
+                "value": "--win-only"
+            }),
+        ];
+        let mut vars = HashMap::new();
+        vars.insert("library_directory", "/meta/libraries".to_string());
+
+        merge_loader_launch_args(
+            &mut jvm_args,
+            &mut game_args,
+            &loader_jvm,
+            &loader_game,
+            &vars,
+            "windows",
+            "x86_64",
+        );
+
+        assert_eq!(jvm_args[1], "-DlibraryDirectory=/meta/libraries");
+        assert!(game_args.contains(&"--fml.neoForgeVersion".to_string()));
+        assert!(game_args.contains(&"21.1.72".to_string()));
+        assert!(game_args.contains(&"--win-only".to_string()));
     }
 
     #[test]

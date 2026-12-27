@@ -7,6 +7,7 @@ use crate::meta::http_client;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 pub const BEDROCK_RELEASE_FAMILY: &str = "Microsoft.MinecraftUWP_8wekyb3d8bbwe";
@@ -692,12 +693,18 @@ struct ExpectedDigests<'a> {
 }
 
 #[cfg(windows)]
+fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
+    cancel.is_some_and(|c| c.load(Ordering::Relaxed))
+}
+
+#[cfg(windows)]
 async fn download_with_progress<F>(
     client: &reqwest::Client,
     url: &str,
     dest: &Path,
     digests: ExpectedDigests<'_>,
     label: &str,
+    cancel: Option<&AtomicBool>,
     mut on_progress: F,
 ) -> Result<(), String>
 where
@@ -707,6 +714,10 @@ where
     use sha1::Sha1;
     use sha2::Sha256;
     use tokio::io::AsyncWriteExt;
+
+    if is_cancelled(cancel) {
+        return Err("Bedrock installation cancelled.".to_string());
+    }
 
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent)
@@ -739,6 +750,11 @@ where
         .await
         .map_err(|e| format!("Download stream error: {e}"))?
     {
+        if is_cancelled(cancel) {
+            drop(file);
+            let _ = tokio::fs::remove_file(&part).await;
+            return Err("Bedrock installation cancelled.".to_string());
+        }
         file.write_all(&chunk)
             .await
             .map_err(|e| format!("Failed writing package: {e}"))?;
@@ -759,6 +775,11 @@ where
     }
     file.flush().await.map_err(|e| e.to_string())?;
     drop(file);
+
+    if is_cancelled(cancel) {
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err("Bedrock installation cancelled.".to_string());
+    }
 
     if let Some(exp) = digests.sha1
         && sha1_h.finalize().as_slice() != exp
@@ -832,11 +853,27 @@ fn remove_appx_packaging_metadata(dir: &Path) {
 pub async fn install_bedrock_package<F>(
     data_dir: &Path,
     entry: &BedrockCatalogEntry,
+    on_progress: F,
+) -> Result<String, String>
+where
+    F: FnMut(&str, &str, u64, u64),
+{
+    install_bedrock_package_cancellable(data_dir, entry, None, on_progress).await
+}
+
+#[cfg(windows)]
+pub async fn install_bedrock_package_cancellable<F>(
+    data_dir: &Path,
+    entry: &BedrockCatalogEntry,
+    cancel: Option<&AtomicBool>,
     mut on_progress: F,
 ) -> Result<String, String>
 where
     F: FnMut(&str, &str, u64, u64),
 {
+    if is_cancelled(cancel) {
+        return Err("Bedrock installation cancelled.".to_string());
+    }
     let client = http_client().map_err(|e| e.to_string())?;
     let installers_dir = data_dir.join("bedrock").join("installers");
     tokio::fs::create_dir_all(&installers_dir)
@@ -911,9 +948,15 @@ where
                 md5_hex: None,
             },
             &dl_label,
+            cancel,
             |msg, cur, tot| on_progress("download", msg, cur, tot),
         )
         .await?;
+
+        if is_cancelled(cancel) {
+            let _ = tokio::fs::remove_file(&appx_path).await;
+            return Err("Bedrock installation cancelled.".to_string());
+        }
 
         let install_dir = data_dir
             .join("bedrock")
@@ -1001,6 +1044,7 @@ where
                     md5_hex: Some(entry.md5.as_str()),
                 },
                 &label,
+                cancel,
                 |msg, cur, tot| on_progress("download", msg, cur, tot),
             )
             .await
@@ -1009,7 +1053,13 @@ where
                     downloaded = true;
                     break;
                 }
-                Err(e) => last_err = e,
+                Err(e) => {
+                    if is_cancelled(cancel) {
+                        let _ = tokio::fs::remove_file(&msixvc_path).await;
+                        return Err(e);
+                    }
+                    last_err = e;
+                }
             }
         }
         if !downloaded {
@@ -1017,6 +1067,10 @@ where
                 "All GDK download mirrors failed for Bedrock {}: {last_err}",
                 entry.version
             ));
+        }
+        if is_cancelled(cancel) {
+            let _ = tokio::fs::remove_file(&msixvc_path).await;
+            return Err("Bedrock installation cancelled.".to_string());
         }
         on_progress("register", "Installing GDK package via Windows AppX...", 0, 1);
         let script = concat!(
@@ -1047,13 +1101,29 @@ where
 
 #[cfg(not(windows))]
 pub async fn install_bedrock_package<F>(
+    data_dir: &Path,
+    entry: &BedrockCatalogEntry,
+    on_progress: F,
+) -> Result<String, String>
+where
+    F: FnMut(&str, &str, u64, u64),
+{
+    install_bedrock_package_cancellable(data_dir, entry, None, on_progress).await
+}
+
+#[cfg(not(windows))]
+pub async fn install_bedrock_package_cancellable<F>(
     _data_dir: &Path,
     entry: &BedrockCatalogEntry,
+    cancel: Option<&AtomicBool>,
     _on_progress: F,
 ) -> Result<String, String>
 where
     F: FnMut(&str, &str, u64, u64),
 {
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return Err("Bedrock installation cancelled.".to_string());
+    }
     Err(format!(
         "Selected {} ({}) is not installed. Automatic download/install requires Windows (Linux: install mcpelauncher-client or Flatpak io.mrarm.mcpelauncher; macOS: place a pre-extracted GDK folder in bedrock/versions with Wine/CrossOver).",
         entry.version, entry.channel

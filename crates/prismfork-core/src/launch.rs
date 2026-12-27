@@ -26,6 +26,44 @@ pub fn build_quick_play_args(target: &QuickPlayTarget) -> Vec<String> {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtraLaunchOptions {
+    pub window_width: Option<u32>,
+    pub window_height: Option<u32>,
+    pub extra_jvm_args: Vec<String>,
+}
+
+pub fn apply_extra_launch_options(
+    jvm_args: &mut Vec<String>,
+    game_args: &mut Vec<String>,
+    opts: &ExtraLaunchOptions,
+) {
+    for raw in &opts.extra_jvm_args {
+        for token in raw.split_whitespace() {
+            if !token.is_empty() && !token.contains('\0') {
+                jvm_args.push(token.to_string());
+            }
+        }
+    }
+
+    if let Some(width) = opts.window_width
+        && width > 0
+        && !game_args.iter().any(|arg| arg == "--width")
+    {
+        game_args.push("--width".to_string());
+        game_args.push(width.to_string());
+    }
+
+    if let Some(height) = opts.window_height
+        && height > 0
+        && !game_args.iter().any(|arg| arg == "--height")
+    {
+        game_args.push("--height".to_string());
+        game_args.push(height.to_string());
+    }
+}
+
 /// Spawns a Java process, drains stdout and stderr concurrently, and listens on
 /// `kill_rx` so callers can terminate the running game without leaving orphans.
 pub async fn spawn_java_managed<F>(
@@ -145,5 +183,36 @@ mod tests {
             build_quick_play_args(&QuickPlayTarget::Multiplayer("127.0.0.1:25565".to_string())),
             vec!["--quickPlayMultiplayer", "127.0.0.1:25565"]
         );
+    }
+
+    #[test]
+    fn applies_extra_launch_options_safely() {
+        let mut jvm = vec!["-Xmx2G".to_string()];
+        let mut game = vec!["--username".to_string(), "Steve".to_string()];
+        let opts = ExtraLaunchOptions {
+            window_width: Some(1280),
+            window_height: Some(720),
+            extra_jvm_args: vec![
+                "-XX:+UseG1GC   -Dsome.prop=1".to_string(),
+                "".to_string(),
+                "-Dbad\0arg".to_string(),
+            ],
+        };
+        apply_extra_launch_options(&mut jvm, &mut game, &opts);
+        assert_eq!(jvm, vec!["-Xmx2G", "-XX:+UseG1GC", "-Dsome.prop=1"]);
+        assert_eq!(
+            game,
+            vec!["--username", "Steve", "--width", "1280", "--height", "720"]
+        );
+
+        // Calling again must not duplicate --width/--height.
+        let mut game_dup = vec!["--width".to_string(), "800".to_string()];
+        let opts_dup = ExtraLaunchOptions {
+            window_width: Some(1920),
+            window_height: Some(0),
+            extra_jvm_args: Vec::new(),
+        };
+        apply_extra_launch_options(&mut Vec::new(), &mut game_dup, &opts_dup);
+        assert_eq!(game_dup, vec!["--width", "800"]);
     }
 }

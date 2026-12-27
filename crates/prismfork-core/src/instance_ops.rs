@@ -18,7 +18,6 @@ const ALLOWED_CATEGORIES: &[&str] = &[
     "screenshots",
     "saves",
 ];
-const EXPORT_INCLUDE_DIRS: &[&str] = &["mods", "config", "resourcepacks", "shaderpacks", "datapacks"];
 const MAX_LOG_TAIL_BYTES: u64 = 128 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -121,6 +120,7 @@ pub fn record_mod_origin(
     }
 }
 
+// Kept at 64 KiB so apps/desktop IPC JSON payloads stay bounded.
 const MAX_MOD_ICON_BYTES: usize = 64 * 1024;
 const MAX_MOD_JSON_BYTES: u64 = 128 * 1024;
 
@@ -735,6 +735,30 @@ pub async fn copy_instance_dir(
     Ok(dst_dir)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportOptions {
+    pub include_saves: bool,
+    pub include_options_txt: bool,
+    pub include_screenshots: bool,
+    pub include_mods: bool,
+    pub include_config: bool,
+    pub include_packs: bool,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            include_saves: false,
+            include_options_txt: true,
+            include_screenshots: false,
+            include_mods: true,
+            include_config: true,
+            include_packs: true,
+        }
+    }
+}
+
 fn add_dir_to_zip<W: Write + Seek>(
     zw: &mut zip::ZipWriter<W>,
     current_dir: &Path,
@@ -764,6 +788,9 @@ fn add_dir_to_zip<W: Write + Seek>(
         } else {
             format!("{prefix}/{name}")
         };
+        if !crate::archive_path::is_safe_relative_archive_path(&rel) {
+            continue;
+        }
         if meta.is_dir() {
             add_dir_to_zip(zw, &path, &rel)?;
         } else if meta.is_file() {
@@ -777,8 +804,12 @@ fn add_dir_to_zip<W: Write + Seek>(
     Ok(())
 }
 
-/// Exports mods, config, packs, and `options.txt` from an instance into a `.zip` archive.
-pub fn export_instance_zip(instance_dir: &Path, output_zip: &Path) -> Result<PathBuf, String> {
+/// Exports selected directories and `options.txt` from an instance into a `.zip` archive.
+pub fn export_instance_zip_with_options(
+    instance_dir: &Path,
+    output_zip: &Path,
+    opts: &ExportOptions,
+) -> Result<PathBuf, String> {
     if let Some(parent) = output_zip.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create export dir: {e}"))?;
     }
@@ -786,24 +817,48 @@ pub fn export_instance_zip(instance_dir: &Path, output_zip: &Path) -> Result<Pat
         .map_err(|e| format!("Failed to create export archive: {e}"))?;
     let mut zw = zip::ZipWriter::new(out_file);
 
-    for sub in EXPORT_INCLUDE_DIRS {
+    let mut include_dirs: Vec<&str> = Vec::new();
+    if opts.include_mods {
+        include_dirs.push("mods");
+    }
+    if opts.include_config {
+        include_dirs.push("config");
+    }
+    if opts.include_packs {
+        include_dirs.extend_from_slice(&["resourcepacks", "shaderpacks", "datapacks"]);
+    }
+    if opts.include_saves {
+        include_dirs.push("saves");
+    }
+    if opts.include_screenshots {
+        include_dirs.push("screenshots");
+    }
+
+    for sub in include_dirs {
         let dir = instance_dir.join(sub);
         if dir.is_dir() {
             add_dir_to_zip(&mut zw, &dir, sub)?;
         }
     }
-    let options_txt = instance_dir.join("options.txt");
-    if options_txt.is_file() {
-        let opts = zip::write::SimpleFileOptions::default();
-        zw.start_file("options.txt", opts)
-            .map_err(|e| format!("Zip write error: {e}"))?;
-        let mut f = std::fs::File::open(&options_txt)
-            .map_err(|e| format!("Failed to open options.txt: {e}"))?;
-        std::io::copy(&mut f, &mut zw).map_err(|e| format!("Zip copy error: {e}"))?;
+    if opts.include_options_txt {
+        let options_txt = instance_dir.join("options.txt");
+        if options_txt.is_file() {
+            let zopts = zip::write::SimpleFileOptions::default();
+            zw.start_file("options.txt", zopts)
+                .map_err(|e| format!("Zip write error: {e}"))?;
+            let mut f = std::fs::File::open(&options_txt)
+                .map_err(|e| format!("Failed to open options.txt: {e}"))?;
+            std::io::copy(&mut f, &mut zw).map_err(|e| format!("Zip copy error: {e}"))?;
+        }
     }
 
     zw.finish().map_err(|e| format!("Zip finalize error: {e}"))?;
     Ok(output_zip.to_path_buf())
+}
+
+/// Exports mods, config, packs, and `options.txt` from an instance into a `.zip` archive.
+pub fn export_instance_zip(instance_dir: &Path, output_zip: &Path) -> Result<PathBuf, String> {
+    export_instance_zip_with_options(instance_dir, output_zip, &ExportOptions::default())
 }
 
 pub fn read_log_tail(log_path: &Path) -> Result<String, String> {
@@ -1229,6 +1284,51 @@ mod tests {
         assert!(delete_custom_icon(&icons_dir, "../evil").is_err());
         delete_custom_icon(&icons_dir, "modrinth_demo").unwrap();
         assert!(list_custom_icons(&icons_dir).is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn exports_with_options_and_enforces_safe_zip_paths() {
+        let root = std::env::temp_dir().join(format!("prismfork_exp_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("mods")).unwrap();
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::create_dir_all(root.join("resourcepacks")).unwrap();
+        std::fs::create_dir_all(root.join("saves").join("world1")).unwrap();
+        std::fs::create_dir_all(root.join("screenshots")).unwrap();
+
+        std::fs::write(root.join("mods").join("a.jar"), b"mod").unwrap();
+        std::fs::write(root.join("config").join("a.toml"), b"cfg").unwrap();
+        std::fs::write(root.join("resourcepacks").join("rp.zip"), b"rp").unwrap();
+        std::fs::write(root.join("saves").join("world1").join("level.dat"), b"w").unwrap();
+        std::fs::write(root.join("screenshots").join("s.png"), b"img").unwrap();
+        std::fs::write(root.join("options.txt"), b"fov:1.0\n").unwrap();
+
+        let opts = ExportOptions {
+            include_saves: true,
+            include_options_txt: false,
+            include_screenshots: false,
+            include_mods: true,
+            include_config: false,
+            include_packs: false,
+        };
+        let zip_out = root.join("selective.zip");
+        export_instance_zip_with_options(&root, &zip_out, &opts).unwrap();
+
+        let zf = std::fs::File::open(&zip_out).unwrap();
+        let mut archive = zip::ZipArchive::new(zf).unwrap();
+        let mut names = Vec::new();
+        for i in 0..archive.len() {
+            let name = archive.by_index(i).unwrap().name().to_string();
+            assert!(crate::archive_path::is_safe_relative_archive_path(&name));
+            names.push(name);
+        }
+        assert!(names.contains(&"mods/a.jar".to_string()));
+        assert!(names.contains(&"saves/world1/level.dat".to_string()));
+        assert!(!names.contains(&"config/a.toml".to_string()));
+        assert!(!names.contains(&"resourcepacks/rp.zip".to_string()));
+        assert!(!names.contains(&"screenshots/s.png".to_string()));
+        assert!(!names.contains(&"options.txt".to_string()));
 
         let _ = std::fs::remove_dir_all(&root);
     }

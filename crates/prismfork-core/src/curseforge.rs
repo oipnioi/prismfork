@@ -399,6 +399,82 @@ pub async fn search_mods_advanced(
     parse_search_response(&bytes)
 }
 
+fn parse_file_entry(item: &Value) -> Option<CurseForgeFileEntry> {
+    let id = item.get("id").and_then(Value::as_u64)?;
+    let file_name = item.get("fileName").and_then(Value::as_str).unwrap_or("").to_string();
+    if file_name.is_empty() {
+        return None;
+    }
+    let display_name = item
+        .get("displayName")
+        .and_then(Value::as_str)
+        .unwrap_or(&file_name)
+        .to_string();
+    let release_type = item.get("releaseType").and_then(Value::as_u64).unwrap_or(1) as u8;
+    let download_url = item
+        .get("downloadUrl")
+        .and_then(Value::as_str)
+        .filter(|u| u.starts_with("https://"))
+        .map(ToString::to_string);
+    let sha1 = item
+        .get("hashes")
+        .and_then(Value::as_array)
+        .and_then(|arr| {
+            arr.iter().find_map(|h| {
+                if h.get("algo").and_then(Value::as_u64) == Some(1) {
+                    h.get("value").and_then(Value::as_str).map(ToString::to_string)
+                } else {
+                    None
+                }
+            })
+        });
+    let game_versions = item
+        .get("gameVersions")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(ToString::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(CurseForgeFileEntry {
+        id,
+        display_name,
+        file_name,
+        release_type,
+        download_url,
+        sha1,
+        game_versions,
+    })
+}
+
+pub async fn fetch_file_info(
+    api_key: &str,
+    mod_id: u64,
+    file_id: u64,
+) -> Result<CurseForgeFileEntry, CurseForgeError> {
+    let client = http_client().map_err(|e| CurseForgeError::Http(e.to_string()))?;
+    let bytes = client
+        .get(format!("{CURSEFORGE_API_BASE}/mods/{mod_id}/files/{file_id}"))
+        .header("x-api-key", api_key)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| CurseForgeError::Http(e.to_string()))?
+        .error_for_status()
+        .map_err(|e| CurseForgeError::Http(e.to_string()))?
+        .bytes()
+        .await
+        .map_err(|e| CurseForgeError::Http(e.to_string()))?;
+    let doc: Value = serde_json::from_slice(&bytes).map_err(|e| CurseForgeError::Parse(e.to_string()))?;
+    let data = doc
+        .get("data")
+        .ok_or_else(|| CurseForgeError::Parse("Missing file data".to_string()))?;
+    parse_file_entry(data)
+        .ok_or_else(|| CurseForgeError::Parse("Invalid file metadata".to_string()))
+}
+
 pub async fn list_mod_files(
     api_key: &str,
     mod_id: u64,
@@ -428,55 +504,9 @@ pub async fn list_mod_files(
     };
     let mut out = Vec::with_capacity(data.len());
     for item in data {
-        let Some(id) = item.get("id").and_then(Value::as_u64) else {
-            continue;
-        };
-        let file_name = item.get("fileName").and_then(Value::as_str).unwrap_or("").to_string();
-        if file_name.is_empty() {
-            continue;
+        if let Some(entry) = parse_file_entry(item) {
+            out.push(entry);
         }
-        let display_name = item
-            .get("displayName")
-            .and_then(Value::as_str)
-            .unwrap_or(&file_name)
-            .to_string();
-        let release_type = item.get("releaseType").and_then(Value::as_u64).unwrap_or(1) as u8;
-        let download_url = item
-            .get("downloadUrl")
-            .and_then(Value::as_str)
-            .filter(|u| u.starts_with("https://"))
-            .map(ToString::to_string);
-        let sha1 = item
-            .get("hashes")
-            .and_then(Value::as_array)
-            .and_then(|arr| {
-                arr.iter().find_map(|h| {
-                    if h.get("algo").and_then(Value::as_u64) == Some(1) {
-                        h.get("value").and_then(Value::as_str).map(ToString::to_string)
-                    } else {
-                        None
-                    }
-                })
-            });
-        let game_versions = item
-            .get("gameVersions")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(ToString::to_string)
-                    .collect()
-            })
-            .unwrap_or_default();
-        out.push(CurseForgeFileEntry {
-            id,
-            display_name,
-            file_name,
-            release_type,
-            download_url,
-            sha1,
-            game_versions,
-        });
     }
     Ok(out)
 }
