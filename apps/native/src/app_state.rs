@@ -659,7 +659,10 @@ pub enum Message {
     DeleteAccount(String),
     StartMsaLogin,
     MsaDeviceCodeReady(Result<DeviceCodeResponse, String>),
-    MsaPollResult(Result<Option<AccountRecord>, String>),
+    MsaPollResult {
+        result: Result<Option<AccountRecord>, String>,
+        slow_down: bool,
+    },
     CancelMsaLogin,
     AccountActionFinished(Result<String, String>),
 
@@ -687,7 +690,10 @@ pub enum Message {
     RestoreModsRollback,
     CheckModUpdates,
     ModUpdatesLoaded(Result<Vec<ModUpdateCandidate>, String>),
-    ApplyModUpdate(String),
+    ApplyModUpdate {
+        old_file_name: String,
+        version_id: String,
+    },
     OpenModHomepage(String),
     OpenModBisect,
     BisectLoaded(Result<Option<ModBisectState>, String>),
@@ -951,7 +957,8 @@ pub struct App {
     pub export_opts: ExportOptions,
     pub msa_device: Option<DeviceCodeResponse>,
     pub msa_polling: bool,
-    pub msa_ticks: u32,
+    pub msa_next_poll_at: Option<std::time::Instant>,
+    pub msa_interval_secs: u64,
 
     // Slice N2 state
     pub wallpaper_path: String,

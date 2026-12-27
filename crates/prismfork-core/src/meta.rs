@@ -104,7 +104,7 @@ fn build_client(cfg: Option<&ProxyConfig>) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .https_only(true)
         .connect_timeout(Duration::from_secs(8))
-        .timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(16)
         .user_agent(concat!("PrismFork/", env!("CARGO_PKG_VERSION")));
 
@@ -142,7 +142,7 @@ pub fn http_client() -> Result<reqwest::Client, reqwest::Error> {
     let client = reqwest::Client::builder()
         .https_only(true)
         .connect_timeout(Duration::from_secs(8))
-        .timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(16)
         .user_agent(concat!("PrismFork/", env!("CARGO_PKG_VERSION")))
         .build()?;

@@ -181,6 +181,27 @@ pub fn parse_loader_versions_json(bytes: &[u8]) -> Result<Vec<LoaderVersionEntry
     Ok(out)
 }
 
+fn neoforge_version_prefix(mc_version: &str) -> Option<String> {
+    let trimmed = mc_version.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix("1.") {
+        let mut parts = rest.split('.');
+        let minor = parts.next()?.parse::<u32>().ok()?;
+        let patch = match parts.next() {
+            Some(p) => p.parse::<u32>().ok()?,
+            None => 0,
+        };
+        if parts.next().is_some() {
+            return None;
+        }
+        return Some(format!("{minor}.{patch}."));
+    }
+    // Non-1.x versions (e.g. 26.x CalVer) match strictly by version prefix instead of returning all.
+    Some(format!("{trimmed}."))
+}
+
 /// Parses NeoForge Maven API JSON (`{"versions": [...]}`) and filters entries matching `mc_version`.
 pub fn parse_neoforge_versions_json(
     bytes: &[u8],
@@ -192,10 +213,7 @@ pub fn parse_neoforge_versions_json(
         .get("versions")
         .and_then(Value::as_array)
         .ok_or_else(|| LoaderError::Parse("NeoForge versions payload missing 'versions'".to_string()))?;
-    let prefix = mc_version
-        .trim()
-        .strip_prefix("1.")
-        .map(|s| format!("{s}."));
+    let prefix = neoforge_version_prefix(mc_version);
     let mut out: Vec<LoaderVersionEntry> = versions
         .iter()
         .filter_map(Value::as_str)
@@ -484,6 +502,17 @@ mod tests {
         assert!(list[0].stable);
         assert_eq!(list[1].version, "21.1.70-beta");
         assert!(!list[1].stable);
+
+        // 1.21 must match 21.0.x strictly, not 21.1.x; non-1.x must not leak 21.x.
+        let raw_exact = br#"{
+            "versions": ["20.4.190", "21.0.167", "21.1.72", "26.1.0"]
+        }"#;
+        let v121 = parse_neoforge_versions_json(raw_exact, "1.21").unwrap();
+        assert_eq!(v121.len(), 1);
+        assert_eq!(v121[0].version, "21.0.167");
+        let v261 = parse_neoforge_versions_json(raw_exact, "26.1").unwrap();
+        assert_eq!(v261.len(), 1);
+        assert_eq!(v261[0].version, "26.1.0");
     }
 
     #[test]

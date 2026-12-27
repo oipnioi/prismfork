@@ -243,7 +243,8 @@ fn init_app(core: Arc<AppCore>) -> (App, Task<Message>) {
         export_opts: instance_ops::ExportOptions::default(),
         msa_device: None,
         msa_polling: false,
-        msa_ticks: 0,
+        msa_next_poll_at: None,
+        msa_interval_secs: 5,
         wallpaper_path: String::new(),
         wallpaper_handle: None,
         wallpaper_opacity: 0.75,
@@ -1220,9 +1221,10 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             if app.msa_polling
                 && let Some(dev) = app.msa_device.clone()
             {
-                app.msa_ticks += 1;
-                let interval_ticks = (dev.interval.max(3) as u32) * 2;
-                if app.msa_ticks.is_multiple_of(interval_ticks) {
+                let now = std::time::Instant::now();
+                if app.msa_next_poll_at.is_none_or(|t| now >= t) {
+                    let interval = app.msa_interval_secs.max(dev.interval.max(5));
+                    app.msa_next_poll_at = Some(now + Duration::from_secs(interval));
                     let core = app.core.clone();
                     let client_id = auth_msa::resolve_client_id(
                         app.settings.get("msa_client_id").map(String::as_str),
@@ -1232,43 +1234,55 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                     tasks.push(Task::perform(
                         async move {
                             if client_id.is_empty() {
-                                return Err("Missing Microsoft OAuth Client ID.".to_string());
+                                return (
+                                    Err("Missing Microsoft OAuth Client ID.".to_string()),
+                                    false,
+                                );
                             }
-                            match auth_msa::poll_device_code_token(&client_id, &device_code)
-                                .await
-                                .map_err(|e| e.to_string())?
-                            {
-                                DevicePollResult::Pending => Ok(None),
-                                DevicePollResult::SlowDown => Ok(None),
+                            let poll =
+                                match auth_msa::poll_device_code_token(&client_id, &device_code)
+                                    .await
+                                {
+                                    Ok(p) => p,
+                                    Err(e) => return (Err(e.to_string()), false),
+                                };
+                            match poll {
+                                DevicePollResult::Pending => (Ok(None), false),
+                                DevicePollResult::SlowDown => (Ok(None), true),
                                 DevicePollResult::Declined => {
-                                    Err("Microsoft login declined.".to_string())
+                                    (Err("Microsoft login declined.".to_string()), false)
                                 }
                                 DevicePollResult::Expired => {
-                                    Err("Device code expired.".to_string())
+                                    (Err("Device code expired.".to_string()), false)
                                 }
-                                DevicePollResult::Failed(e) => Err(e),
+                                DevicePollResult::Failed(e) => (Err(e), false),
                                 DevicePollResult::Authorized(tok) => {
-                                    let (secs, auth) =
-                                        auth_msa::complete_msa_login(&client_id, tok)
-                                            .await
-                                            .map_err(|e| e.to_string())?;
-                                    let acc = db::upsert_msa_account(
-                                        &core.pool,
-                                        &auth.username,
-                                        auth.uuid.as_deref(),
-                                        auth.skin_url.as_deref(),
-                                        auth.cape_url.as_deref(),
-                                        auth.owns_minecraft,
-                                    )
-                                    .await
-                                    .map_err(|e| e.to_string())?;
-                                    let _ = secrets::store_msa_secrets(&acc.id, &secs).await;
-                                    let _ = db::set_default_account(&core.pool, &acc.id).await;
-                                    Ok(Some(acc))
+                                    let res = async {
+                                        let (secs, auth) =
+                                            auth_msa::complete_msa_login(&client_id, tok)
+                                                .await
+                                                .map_err(|e| e.to_string())?;
+                                        let acc = db::upsert_msa_account(
+                                            &core.pool,
+                                            &auth.username,
+                                            auth.uuid.as_deref(),
+                                            auth.skin_url.as_deref(),
+                                            auth.cape_url.as_deref(),
+                                            auth.owns_minecraft,
+                                        )
+                                        .await
+                                        .map_err(|e| e.to_string())?;
+                                        let _ = secrets::store_msa_secrets(&acc.id, &secs).await;
+                                        let _ =
+                                            db::set_default_account(&core.pool, &acc.id).await;
+                                        Ok(Some(acc))
+                                    }
+                                    .await;
+                                    (res, false)
                                 }
                             }
                         },
-                        Message::MsaPollResult,
+                        |(result, slow_down)| Message::MsaPollResult { result, slow_down },
                     ));
                 }
             }
@@ -1509,11 +1523,19 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 quick_play_server.map(QuickPlayTarget::Multiplayer)
             };
             let extra_opts = extra_launch_options_from_settings(&app.settings);
+            let msa_client_id = app.settings.get("msa_client_id").cloned();
 
             Task::perform(
                 async move {
-                    let result =
-                        launch_java_instance(core, inst, account, quick_play, extra_opts).await;
+                    let result = launch_java_instance(
+                        core,
+                        inst,
+                        account,
+                        quick_play,
+                        extra_opts,
+                        msa_client_id,
+                    )
+                    .await;
                     (id, result)
                 },
                 |(id, result)| Message::LaunchResult { id, result },
@@ -2379,128 +2401,137 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                             }
                             let file = modrinth::pick_primary_file(&ver)
                                 .ok_or_else(|| "Modpack version has no primary file.".to_string())?;
+                            if !instance_ops::is_safe_single_segment_name(&file.filename) {
+                                return Err(format!("Unsafe modpack filename: {}", file.filename));
+                            }
                             let tmp_path = core.data_dir.join("cache").join(&file.filename);
                             if let Some(parent) = tmp_path.parent() {
                                 let _ = tokio::fs::create_dir_all(parent).await;
                             }
-                            let client = meta::http_client().map_err(|e| e.to_string())?;
-                            let dl_url = file.url.clone();
-                            let dl_name = file.filename.clone();
-                            let dl_started = std::time::Instant::now();
-                            let core_cb = core.clone();
-                            update_create_progress(
-                                &core,
-                                format!("Downloading modpack:\n{dl_url}"),
-                                0.02,
-                                format!("Requesting {dl_name}"),
-                                0.0,
-                                0,
-                                0,
-                                0,
-                                None,
-                            );
-                            mc_runtime::download_file_verified_with_progress(
-                                &client,
-                                &file.url,
-                                &tmp_path,
-                                file.hashes.sha1.as_deref(),
-                                Some(&core.create_cancel),
-                                move |done, total| {
-                                    let frac = if total > 0 {
-                                        done as f32 / total as f32
-                                    } else {
-                                        0.0
-                                    };
-                                    let elapsed = dl_started.elapsed().as_secs_f64().max(0.05);
-                                    let speed = (done as f64 / elapsed) as u64;
-                                    let eta = (total > done && speed > 0)
-                                        .then_some((total - done) / speed);
-                                    update_create_progress(
-                                        &core_cb,
-                                        format!("Downloading modpack:\n{dl_url}"),
-                                        0.02 + frac * 0.50,
-                                        format!("Requesting {dl_name}"),
-                                        frac,
-                                        done,
-                                        total,
-                                        speed,
-                                        eta,
-                                    );
-                                },
-                            )
-                            .await
-                            .map_err(|e| e.to_string())?;
-                            if core
-                                .create_cancel
-                                .load(std::sync::atomic::Ordering::Relaxed)
-                            {
-                                return Err("Aborted by user.".to_string());
+                            let res: Result<db::InstanceRecord, String> = async {
+                                let client = meta::http_client().map_err(|e| e.to_string())?;
+                                let dl_url = file.url.clone();
+                                let dl_name = file.filename.clone();
+                                let dl_started = std::time::Instant::now();
+                                let core_cb = core.clone();
+                                update_create_progress(
+                                    &core,
+                                    format!("Downloading modpack:\n{dl_url}"),
+                                    0.02,
+                                    format!("Requesting {dl_name}"),
+                                    0.0,
+                                    0,
+                                    0,
+                                    0,
+                                    None,
+                                );
+                                mc_runtime::download_file_verified_with_progress(
+                                    &client,
+                                    &file.url,
+                                    &tmp_path,
+                                    file.hashes.sha1.as_deref(),
+                                    Some(&core.create_cancel),
+                                    move |done, total| {
+                                        let frac = if total > 0 {
+                                            done as f32 / total as f32
+                                        } else {
+                                            0.0
+                                        };
+                                        let elapsed = dl_started.elapsed().as_secs_f64().max(0.05);
+                                        let speed = (done as f64 / elapsed) as u64;
+                                        let eta = (total > done && speed > 0)
+                                            .then_some((total - done) / speed);
+                                        update_create_progress(
+                                            &core_cb,
+                                            format!("Downloading modpack:\n{dl_url}"),
+                                            0.02 + frac * 0.50,
+                                            format!("Requesting {dl_name}"),
+                                            frac,
+                                            done,
+                                            total,
+                                            speed,
+                                            eta,
+                                        );
+                                    },
+                                )
+                                .await
+                                .map_err(|e| e.to_string())?;
+                                if core
+                                    .create_cancel
+                                    .load(std::sync::atomic::Ordering::Relaxed)
+                                {
+                                    return Err("Aborted by user.".to_string());
+                                }
+                                update_create_progress(
+                                    &core,
+                                    format!("Extracting modpack:\n{title}"),
+                                    0.55,
+                                    "Reading modpack index & icon...",
+                                    0.5,
+                                    0,
+                                    0,
+                                    0,
+                                    None,
+                                );
+                                let summary = modpacks::inspect_mrpack(&tmp_path)
+                                    .map_err(|e| e.to_string())?;
+                                let icon_key = save_modpack_icon(
+                                    &core.icons_dir,
+                                    "modrinth",
+                                    &project_id,
+                                    icon_url.as_deref(),
+                                )
+                                .await
+                                .unwrap_or_else(|| "modrinth".to_string());
+                                let inst = db::create_instance_with_dir(
+                                    &core.pool,
+                                    &core.instances_root,
+                                    NewInstanceParams {
+                                        name: &title,
+                                        edition: "java",
+                                        game_version: &summary.game_version,
+                                        loader: &summary.loader,
+                                        loader_version: summary.loader_version.as_deref(),
+                                        memory_mb: default_mem,
+                                        group_name: &group_name,
+                                        icon_key: Some(&icon_key),
+                                    },
+                                )
+                                .await?;
+                                let dir =
+                                    PathBuf::from(inst.instance_dir.clone().unwrap_or_default());
+                                let core_mod = core.clone();
+                                let title_mod = title.clone();
+                                modpacks::install_mrpack_into_instance_cancellable(
+                                    &tmp_path,
+                                    &dir,
+                                    Some(&core.create_cancel),
+                                    move |prog| {
+                                        let frac = if prog.total > 0 {
+                                            prog.current as f32 / prog.total as f32
+                                        } else {
+                                            0.0
+                                        };
+                                        update_create_progress(
+                                            &core_mod,
+                                            format!("Installing modpack:\n{title_mod}"),
+                                            0.58 + frac * 0.42,
+                                            prog.message,
+                                            frac,
+                                            0,
+                                            0,
+                                            0,
+                                            None,
+                                        );
+                                    },
+                                )
+                                .await
+                                .map_err(|e| e.to_string())?;
+                                Ok(inst)
                             }
-                            update_create_progress(
-                                &core,
-                                format!("Extracting modpack:\n{title}"),
-                                0.55,
-                                "Reading modpack index & icon...",
-                                0.5,
-                                0,
-                                0,
-                                0,
-                                None,
-                            );
-                            let summary =
-                                modpacks::inspect_mrpack(&tmp_path).map_err(|e| e.to_string())?;
-                            let icon_key = save_modpack_icon(
-                                &core.icons_dir,
-                                "modrinth",
-                                &project_id,
-                                icon_url.as_deref(),
-                            )
-                            .await
-                            .unwrap_or_else(|| "modrinth".to_string());
-                            let inst = db::create_instance_with_dir(
-                                &core.pool,
-                                &core.instances_root,
-                                NewInstanceParams {
-                                    name: &title,
-                                    edition: "java",
-                                    game_version: &summary.game_version,
-                                    loader: &summary.loader,
-                                    loader_version: summary.loader_version.as_deref(),
-                                    memory_mb: default_mem,
-                                    group_name: &group_name,
-                                    icon_key: Some(&icon_key),
-                                },
-                            )
-                            .await?;
-                            let dir = PathBuf::from(inst.instance_dir.clone().unwrap_or_default());
-                            let core_mod = core.clone();
-                            let title_mod = title.clone();
-                            modpacks::install_mrpack_into_instance_cancellable(
-                                &tmp_path,
-                                &dir,
-                                Some(&core.create_cancel),
-                                move |prog| {
-                                    let frac = if prog.total > 0 {
-                                        prog.current as f32 / prog.total as f32
-                                    } else {
-                                        0.0
-                                    };
-                                    update_create_progress(
-                                        &core_mod,
-                                        format!("Installing modpack:\n{title_mod}"),
-                                        0.58 + frac * 0.42,
-                                        prog.message,
-                                        frac,
-                                        0,
-                                        0,
-                                        0,
-                                        None,
-                                    );
-                                },
-                            )
-                            .await
-                            .map_err(|e| e.to_string())?;
-                            Ok(inst)
+                            .await;
+                            let _ = tokio::fs::remove_file(&tmp_path).await;
+                            res
                         },
                         Message::CreateInstanceFinished,
                     )
@@ -4299,10 +4330,13 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
         }
         Message::MsaDeviceCodeReady(res) => match res {
             Ok(dev) => {
+                let interval = dev.interval.max(5);
                 let _ = instance_ops::open_https_url_native(&dev.verification_uri);
                 app.msa_device = Some(dev);
                 app.msa_polling = true;
-                app.msa_ticks = 0;
+                app.msa_interval_secs = interval;
+                app.msa_next_poll_at =
+                    Some(std::time::Instant::now() + Duration::from_secs(interval));
                 Task::none()
             }
             Err(e) => {
@@ -4310,17 +4344,27 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 Task::none()
             }
         },
-        Message::MsaPollResult(res) => match res {
+        Message::MsaPollResult { result, slow_down } => match result {
             Ok(Some(acc)) => {
                 app.msa_polling = false;
                 app.msa_device = None;
+                app.msa_next_poll_at = None;
                 app.set_status(format!("Signed in as '{}'.", acc.username), false);
                 reload_accounts_task(app.core.clone())
             }
-            Ok(None) => Task::none(),
+            Ok(None) => {
+                if slow_down {
+                    app.msa_interval_secs = app.msa_interval_secs.max(5).saturating_add(5);
+                    app.msa_next_poll_at = Some(
+                        std::time::Instant::now() + Duration::from_secs(app.msa_interval_secs),
+                    );
+                }
+                Task::none()
+            }
             Err(e) => {
                 app.msa_polling = false;
                 app.msa_device = None;
+                app.msa_next_poll_at = None;
                 app.set_status(e, true);
                 Task::none()
             }
@@ -4328,6 +4372,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
         Message::CancelMsaLogin => {
             app.msa_polling = false;
             app.msa_device = None;
+            app.msa_next_poll_at = None;
             Task::none()
         }
         Message::AccountActionFinished(res) => match res {
@@ -4550,14 +4595,18 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             }
             Task::none()
         }
-        Message::ApplyModUpdate(version_id) => {
+        Message::ApplyModUpdate {
+            old_file_name,
+            version_id,
+        } => {
             let Some(inst) = app.editing_instance().cloned() else {
                 return Task::none();
             };
             let Some(dir_str) = inst.instance_dir.clone() else {
                 return Task::none();
             };
-            app.edit_mod_updates.retain(|c| c.version_id != version_id);
+            app.edit_mod_updates
+                .retain(|c| c.version_id != version_id || c.file_name != old_file_name);
             Task::perform(
                 async move {
                     let dir = PathBuf::from(dir_str);
@@ -4568,7 +4617,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                     .await;
                     let loader = (inst.loader != "vanilla").then_some(inst.loader);
                     let gv = (!inst.game_version.is_empty()).then_some(inst.game_version);
-                    modrinth::install_version_into_instance(
+                    let installed = modrinth::install_version_into_instance(
                         &dir,
                         "mods",
                         &version_id,
@@ -4577,8 +4626,16 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                         true,
                     )
                     .await
-                    .map(|f| format!("Updated ({} file(s)).", f.len()))
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| e.to_string())?;
+                    if instance_ops::is_safe_single_segment_name(&old_file_name)
+                        && !installed.iter().any(|f| f == &old_file_name)
+                    {
+                        let old_path = dir.join("mods").join(&old_file_name);
+                        if old_path.is_file() {
+                            let _ = tokio::fs::remove_file(&old_path).await;
+                        }
+                    }
+                    Ok(format!("Updated ({} file(s)).", installed.len()))
                 },
                 Message::ContentOpFinished,
             )
@@ -4703,7 +4760,9 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
         Message::OpenScreenshot(name) => {
             if let Some(dir) = app.editing_instance().and_then(|i| i.instance_dir.as_deref()) {
                 let p = PathBuf::from(dir).join("screenshots").join(name);
-                let _ = instance_ops::open_folder_native(&p);
+                if let Err(e) = instance_ops::open_file_native(&p) {
+                    app.set_status(e, true);
+                }
             }
             Task::none()
         }
@@ -5397,10 +5456,13 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
         ),
         Message::BedrockContentPicked(res) => {
             match res {
-                Ok(Some(path_str)) => {
-                    let _ = instance_ops::open_folder_native(&PathBuf::from(&path_str));
-                    app.set_status("Opened Bedrock package with Minecraft handler.", false);
-                }
+                Ok(Some(path_str)) => match instance_ops::open_file_native(&PathBuf::from(&path_str))
+                {
+                    Ok(()) => {
+                        app.set_status("Opened Bedrock package with Minecraft handler.", false);
+                    }
+                    Err(e) => app.set_status(e, true),
+                },
                 Ok(None) => {}
                 Err(e) => app.set_status(e, true),
             }
@@ -5480,6 +5542,7 @@ async fn launch_java_instance(
     account: Option<db::AccountRecord>,
     quick_play: Option<QuickPlayTarget>,
     extra_opts: ExtraLaunchOptions,
+    msa_client_id: Option<String>,
 ) -> Result<String, String> {
     let dir_str = inst
         .instance_dir
@@ -5488,19 +5551,46 @@ async fn launch_java_instance(
     let instance_dir = PathBuf::from(dir_str);
 
     let auth = if let Some(acc) = account {
-        if acc.account_type == "msa"
-            && let Ok(Some(stored)) = secrets::load_msa_secrets(&acc.id).await
-            && let Some(cid) = auth_msa::resolve_client_id(None)
-            && let Ok((new_secs, refreshed)) = auth_msa::refresh_msa_session(&cid, &stored).await
-        {
-            let _ = secrets::store_msa_secrets(&acc.id, &new_secs).await;
-            LaunchAuthContext {
-                uuid: refreshed
-                    .uuid
-                    .unwrap_or_else(|| mc_runtime::offline_player_uuid(&refreshed.username)),
-                username: refreshed.username,
-                access_token: new_secs.mc_access_token,
-                user_type: "msa",
+        if acc.account_type == "msa" {
+            let stored = secrets::load_msa_secrets(&acc.id)
+                .await
+                .map_err(|e| format!("Failed to read Microsoft session: {e}"))?
+                .ok_or_else(|| {
+                    "Microsoft session not found in OS keyring. Please sign in again.".to_string()
+                })?;
+            let (valid_secs, refreshed_opt) =
+                auth_msa::ensure_valid_msa_session(&stored, msa_client_id.as_deref(), false)
+                    .await
+                    .map_err(|e| format!("Microsoft session refresh failed: {e}"))?;
+            if let Some(refreshed) = refreshed_opt {
+                let _ = secrets::store_msa_secrets(&acc.id, &valid_secs).await;
+                let _ = db::update_account_profile(
+                    &core.pool,
+                    &acc.id,
+                    &refreshed.username,
+                    refreshed.uuid.as_deref(),
+                    refreshed.skin_url.as_deref(),
+                    refreshed.cape_url.as_deref(),
+                    refreshed.owns_minecraft,
+                )
+                .await;
+                LaunchAuthContext {
+                    uuid: refreshed
+                        .uuid
+                        .unwrap_or_else(|| mc_runtime::offline_player_uuid(&refreshed.username)),
+                    username: refreshed.username,
+                    access_token: valid_secs.mc_access_token,
+                    user_type: "msa",
+                }
+            } else {
+                LaunchAuthContext {
+                    uuid: acc
+                        .uuid
+                        .unwrap_or_else(|| mc_runtime::offline_player_uuid(&acc.username)),
+                    username: acc.username,
+                    access_token: valid_secs.mc_access_token,
+                    user_type: "msa",
+                }
             }
         } else {
             LaunchAuthContext {
@@ -5616,6 +5706,27 @@ async fn launch_java_instance(
     Ok(format!("Launched '{}'.", inst.name))
 }
 
+fn required_java_major_for_mc_version(mc_version: &str) -> u32 {
+    let mut parts = mc_version.trim().split('.');
+    let first = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    let second = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    let third = parts
+        .next()
+        .and_then(|s| s.split(['-', '+']).next()?.parse::<u32>().ok())
+        .unwrap_or(0);
+    if first >= 26 {
+        25
+    } else if first == 1 && (second > 20 || (second == 20 && third >= 5)) {
+        21
+    } else if first == 1 && second >= 17 {
+        17
+    } else if first == 1 {
+        8
+    } else {
+        21
+    }
+}
+
 async fn start_local_server(
     core: Arc<AppCore>,
     srv: servers::LocalServerRecord,
@@ -5629,11 +5740,18 @@ async fn start_local_server(
     }
 
     let java_installs = java::discover_java_installs_with_root(Some(&core.java_root)).await;
-    let picked = mc_runtime::pick_java_for_major(&java_installs, 21)
-        .or_else(|| mc_runtime::pick_java_for_major(&java_installs, 17))
+    let req_major = required_java_major_for_mc_version(&srv.mc_version);
+    let picked = mc_runtime::pick_java_for_major(&java_installs, req_major)
+        .or_else(|| {
+            (req_major == 25)
+                .then(|| mc_runtime::pick_java_for_major(&java_installs, 21))
+                .flatten()
+        })
         .or_else(|| java_installs.first())
         .ok_or_else(|| {
-            "No Java runtime found. Scan or install Temurin 21 in Settings → Java.".to_string()
+            format!(
+                "No compatible Java runtime found (requires Java {req_major}). Scan or install in Settings -> Java."
+            )
         })?;
     let java_path = PathBuf::from(&picked.path);
 

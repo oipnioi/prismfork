@@ -14,7 +14,7 @@ use sha2::Sha256;
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use thiserror::Error;
 use tokio::io::AsyncWriteExt;
@@ -421,7 +421,14 @@ where
     let total = resp.content_length().unwrap_or(0);
     on_progress(0, total);
 
-    let tmp_path = dest.with_extension("pf_tmp");
+    static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut tmp_name = dest
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
+    tmp_name.push(format!(".pf_tmp.{}.{seq}", std::process::id()));
+    let tmp_path = dest.with_file_name(tmp_name);
     let mut file = tokio::fs::File::create(&tmp_path)
         .await
         .map_err(|e| RuntimeError::Io(e.to_string()))?;
@@ -470,6 +477,22 @@ where
         .await
         .map_err(|e| RuntimeError::Io(e.to_string()))?;
     Ok(())
+}
+
+fn dedup_lib_downloads(
+    entries: Vec<(String, PathBuf, Option<String>)>,
+) -> Vec<(String, PathBuf, Option<String>)> {
+    let mut out: Vec<(String, PathBuf, Option<String>)> = Vec::with_capacity(entries.len());
+    let mut seen: HashMap<PathBuf, usize> = HashMap::with_capacity(entries.len());
+    for entry in entries {
+        if let Some(&idx) = seen.get(&entry.1) {
+            out[idx] = entry;
+        } else {
+            seen.insert(entry.1.clone(), out.len());
+            out.push(entry);
+        }
+    }
+    out
 }
 
 /// Safely extracts native library entries from a `.jar` into `natives_dir`.
@@ -704,6 +727,7 @@ where
         }
     }
 
+    let lib_downloads = dedup_lib_downloads(lib_downloads);
     let total_libs = lib_downloads.len();
     on_progress(LaunchProgress {
         stage: "libraries".to_string(),
@@ -1238,5 +1262,33 @@ mod tests {
         let pkg = parse_adoptium_package(raw).unwrap();
         assert_eq!(pkg.filename, "jre21.zip");
         assert_eq!(pkg.sha256, "deadbeef");
+    }
+
+    #[test]
+    fn deduplicates_lib_downloads_preferring_later_loader_entry() {
+        let shared = PathBuf::from("/meta/libraries/org/ow2/asm/asm-9.6.jar");
+        let unique = PathBuf::from("/meta/libraries/com/mojang/authlib.jar");
+        let deduped = dedup_lib_downloads(vec![
+            (
+                "https://libraries.minecraft.net/asm-9.6.jar".to_string(),
+                shared.clone(),
+                Some("vanilla-sha".to_string()),
+            ),
+            (
+                "https://libraries.minecraft.net/authlib.jar".to_string(),
+                unique.clone(),
+                Some("auth-sha".to_string()),
+            ),
+            (
+                "https://maven.fabricmc.net/asm-9.6.jar".to_string(),
+                shared.clone(),
+                Some("loader-sha".to_string()),
+            ),
+        ]);
+        assert_eq!(deduped.len(), 2);
+        assert_eq!(deduped[0].1, shared);
+        assert_eq!(deduped[0].0, "https://maven.fabricmc.net/asm-9.6.jar");
+        assert_eq!(deduped[0].2.as_deref(), Some("loader-sha"));
+        assert_eq!(deduped[1].1, unique);
     }
 }

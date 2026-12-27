@@ -908,6 +908,34 @@ pub fn open_folder_native(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Opens an existing local file with the OS default handler without shell interpolation.
+pub fn open_file_native(path: &Path) -> Result<(), String> {
+    if !path.is_file() {
+        return Err("File does not exist.".to_string());
+    }
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = std::process::Command::new("rundll32.exe");
+        c.arg("shell32.dll,ShellExec_RunDLL").arg(path);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(path);
+        c
+    };
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(path);
+        c
+    };
+    cmd.spawn()
+        .map_err(|e| format!("Failed to open file: {e}"))?;
+    Ok(())
+}
+
 /// Opens a strictly validated `https://` URL in the default browser without shell interpolation.
 pub fn open_https_url_native(url: &str) -> Result<(), String> {
     let trimmed = url.trim();

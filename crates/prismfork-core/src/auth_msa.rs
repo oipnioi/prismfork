@@ -603,6 +603,26 @@ pub async fn refresh_msa_session(
     complete_msa_login(client_id, refreshed).await
 }
 
+/// Resolves the MSA Client ID (`stored.msa_client_id` -> env -> `setting_client_id`) and
+/// returns a valid session, refreshing only when expired or `force_refresh` is true.
+pub async fn ensure_valid_msa_session(
+    stored: &MsaSessionSecrets,
+    setting_client_id: Option<&str>,
+    force_refresh: bool,
+) -> Result<(MsaSessionSecrets, Option<MsaAuthResult>), MsaAuthError> {
+    let now = chrono::Utc::now().timestamp();
+    if !force_refresh && stored.mc_expires_at > now + 60 {
+        return Ok((stored.clone(), None));
+    }
+    let cid = if !stored.msa_client_id.trim().is_empty() {
+        stored.msa_client_id.trim().to_string()
+    } else {
+        resolve_client_id(setting_client_id).ok_or(MsaAuthError::MissingClientId)?
+    };
+    let (new_secs, summary) = refresh_msa_session(&cid, stored).await?;
+    Ok((new_secs, Some(summary)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

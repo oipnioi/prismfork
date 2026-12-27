@@ -2323,7 +2323,10 @@ fn view_edit_instance(app: &App, p: Palette) -> Element<'_, Message> {
                                     .color(p.accent_text)
                                     .width(Length::Fill),
                                 button(text(app.tr("Update", "Cập nhật")).size(12).color(Color::WHITE))
-                                    .on_press(Message::ApplyModUpdate(cand.version_id.clone()))
+                                    .on_press(Message::ApplyModUpdate {
+                                        old_file_name: cand.file_name.clone(),
+                                        version_id: cand.version_id.clone(),
+                                    })
                                     .padding([4, 10])
                                     .style(theme::primary_btn(p)),
                             ]
