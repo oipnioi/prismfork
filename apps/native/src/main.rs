@@ -189,6 +189,7 @@ fn init_app(core: Arc<AppCore>) -> (App, Task<Message>) {
         edit_notes_content: text_editor::Content::new(),
         edit_icon_key: "grass".to_string(),
         edit_content: Vec::new(),
+        edit_content_icons: HashMap::new(),
         edit_selected_file: None,
         edit_log_text: String::new(),
         icon_filter: IconCategory::All,
@@ -579,6 +580,32 @@ fn detect_icon_ext(bytes: &[u8], url: &str) -> Option<&'static str> {
             None
         }
     }
+}
+
+fn decode_image_data_url(url: &str) -> Option<Vec<u8>> {
+    let rest = url.strip_prefix("data:image/")?;
+    let (_, b64) = rest.split_once(";base64,")?;
+    let mut out = Vec::with_capacity(b64.len() * 3 / 4);
+    let mut buf = 0u32;
+    let mut bits = 0u8;
+    for &ch in b64.as_bytes() {
+        let val = match ch {
+            b'A'..=b'Z' => ch - b'A',
+            b'a'..=b'z' => ch - b'a' + 26,
+            b'0'..=b'9' => ch - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'\r' | b'\n' | b' ' => continue,
+            _ => return None,
+        };
+        buf = (buf << 6) | u32::from(val);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    if out.is_empty() { None } else { Some(out) }
 }
 
 async fn save_modpack_icon(
@@ -2200,6 +2227,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 app.edit_icon_key = inst.icon_key;
                 app.edit_tab = EditTab::Mods;
                 app.edit_content.clear();
+                app.edit_content_icons.clear();
                 app.edit_mod_updates.clear();
                 app.edit_selected_file = None;
                 let dir = inst.instance_dir.clone().unwrap_or_default();
@@ -2399,7 +2427,18 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
         Message::ContentLoaded { category, items } => {
             if app.edit_tab.content_category() == Some(category.as_str()) {
                 match items {
-                    Ok(list) => app.edit_content = list,
+                    Ok(list) => {
+                        app.edit_content_icons.clear();
+                        for item in &list {
+                            if let Some(url) = item.icon_data_url.as_deref()
+                                && let Some(bytes) = decode_image_data_url(url)
+                            {
+                                app.edit_content_icons
+                                    .insert(item.file_name.clone(), image::Handle::from_bytes(bytes));
+                            }
+                        }
+                        app.edit_content = list;
+                    }
                     Err(e) => app.set_status(e, true),
                 }
             }

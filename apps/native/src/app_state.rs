@@ -838,6 +838,7 @@ pub struct App {
     pub edit_notes_content: text_editor::Content,
     pub edit_icon_key: String,
     pub edit_content: Vec<ContentItem>,
+    pub edit_content_icons: HashMap<String, image::Handle>,
     pub edit_selected_file: Option<String>,
     pub edit_log_text: String,
 

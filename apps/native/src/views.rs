@@ -2351,6 +2351,12 @@ fn view_edit_instance(app: &App, p: Palette) -> Element<'_, Message> {
                         .color(p.text_muted),
                 );
             } else {
+                let fallback_svg = match app.edit_tab {
+                    EditTab::ResourcePacks => ui_icons::UI_RESOURCEPACKS,
+                    EditTab::ShaderPacks => ui_icons::UI_SHADERPACKS,
+                    EditTab::DataPacks => ui_icons::UI_DATAPACKS,
+                    _ => ui_icons::UI_MODS,
+                };
                 for item in &app.edit_content {
                     let selected = app.edit_selected_file.as_deref() == Some(item.file_name.as_str());
                     let label = item
@@ -2363,7 +2369,32 @@ fn view_edit_instance(app: &App, p: Palette) -> Element<'_, Message> {
                     } else {
                         app.tr("OFF", "TẮT")
                     };
+                    let icon_el: Element<'_, Message> =
+                        if let Some(handle) = app.edit_content_icons.get(&item.file_name) {
+                            image(handle.clone())
+                                .width(30)
+                                .height(30)
+                                .content_fit(ContentFit::Contain)
+                                .into()
+                        } else {
+                            ui_icon(fallback_svg, 20.0, p.text_muted)
+                        };
+                    let icon_box = container(icon_el)
+                        .width(34)
+                        .height(34)
+                        .center_x(34)
+                        .center_y(34)
+                        .style(move |_| container::Style {
+                            background: Some(Background::Color(p.surface_hover)),
+                            border: Border {
+                                color: p.border,
+                                width: 1.0,
+                                radius: 6.0.into(),
+                            },
+                            ..Default::default()
+                        });
                     let mut action_row = row![
+                        icon_box,
                         text(status)
                             .size(12)
                             .color(if item.enabled { p.accent_text } else { p.text_muted }),
