@@ -408,7 +408,6 @@ pub enum Message {
     CreateSourceChanged(CreateSource),
     CreateNameChanged(String),
     CreateGroupChanged(String),
-    CreateMemoryChanged(String),
     CreateLoaderChanged(String),
     CreateVersionChanged(String),
     CreateLoaderVersionChanged(String),
@@ -620,7 +619,6 @@ pub enum Message {
     ServerCmdDraftChanged(String),
     SendServerCmd,
     BackupServer(String),
-    OpenServerProps(String),
     ServerPropsLoaded {
         server_id: String,
         server_name: String,

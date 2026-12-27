@@ -1232,10 +1232,6 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             app.create_group = v;
             Task::none()
         }
-        Message::CreateMemoryChanged(v) => {
-            app.create_memory = v;
-            Task::none()
-        }
         Message::CreateLoaderChanged(l) => {
             app.create_loader = l.clone();
             app.create_loader_version.clear();
@@ -3208,27 +3204,6 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                     Ok(format!("Backup created: {}", p.display()))
                 },
                 Message::ServerOpFinished,
-            )
-        }
-        Message::OpenServerProps(id) => {
-            let Some(srv) = app.servers.iter().find(|s| s.id == id).cloned() else {
-                return Task::none();
-            };
-            Task::perform(
-                async move {
-                    let res = tokio::task::spawn_blocking(move || {
-                        servers::read_server_properties(&PathBuf::from(srv.dir))
-                    })
-                    .await
-                    .map_err(|e| e.to_string())
-                    .and_then(|r| r);
-                    (srv.id, srv.name, res)
-                },
-                |(server_id, server_name, result)| Message::ServerPropsLoaded {
-                    server_id,
-                    server_name,
-                    result,
-                },
             )
         }
         Message::ServerPropsLoaded {
