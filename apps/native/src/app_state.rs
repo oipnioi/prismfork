@@ -3,7 +3,7 @@
 
 use crate::icons::IconCache;
 use crate::theme::{Palette, UiMode};
-use iced::widget::{image, scrollable};
+use iced::widget::{image, scrollable, text_editor};
 use prismfork_core::auth_msa::DeviceCodeResponse;
 use prismfork_core::bedrock_runtime::BedrockCatalogEntry;
 use prismfork_core::curseforge::{CurseForgeCategory, CurseForgeFileEntry, CurseForgeModHit};
@@ -18,6 +18,7 @@ use prismfork_core::modrinth::{
 use prismfork_core::news::NewsEntry;
 use prismfork_core::play_hub::PlayHubSnapshot;
 use prismfork_core::servers::LocalServerRecord;
+use prismfork_core::skins::CapeEntry;
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -330,7 +331,10 @@ pub enum ActiveModal {
     ServerProps {
         server_id: String,
         server_name: String,
-        draft: String,
+    },
+    SkinsCapes {
+        account_id: String,
+        username: String,
     },
 }
 
@@ -453,7 +457,7 @@ pub enum Message {
     EditGroupChanged(String),
     EditMemoryChanged(String),
     EditJavaPathChanged(String),
-    EditNotesChanged(String),
+    EditNotesAction(text_editor::Action),
     SaveEditInstance,
     SaveEditFinished(Result<InstanceRecord, String>),
     ContentLoaded {
@@ -615,7 +619,7 @@ pub enum Message {
         server_name: String,
         result: Result<String, String>,
     },
-    ServerPropsDraftChanged(String),
+    ServerPropsDraftChanged(text_editor::Action),
     SaveServerProps,
     ServerOpFinished(Result<String, String>),
 
@@ -625,6 +629,19 @@ pub enum Message {
     LoadNews,
     NewsLoaded(Result<Vec<NewsEntry>, String>),
     OpenExternalUrl(String),
+
+    // Slice N3: Identify Mods (CF) & Skins/Capes
+    IdentifyCfMods,
+    OpenSkinsCapes {
+        account_id: String,
+        username: String,
+    },
+    CapesLoaded(Result<Vec<CapeEntry>, String>),
+    SkinVariantChanged(bool),
+    UploadSkin,
+    SkinFilePicked(Result<Option<String>, String>),
+    ApplyCape(String),
+    SkinOpFinished(Result<String, String>),
 }
 
 pub struct App {
@@ -698,7 +715,7 @@ pub struct App {
     pub edit_group: String,
     pub edit_memory: String,
     pub edit_java_path: String,
-    pub edit_notes: String,
+    pub edit_notes_content: text_editor::Content,
     pub edit_icon_key: String,
     pub edit_content: Vec<ContentItem>,
     pub edit_selected_file: Option<String>,
@@ -769,6 +786,13 @@ pub struct App {
     pub update_status: String,
     pub news_entries: Vec<NewsEntry>,
     pub news_loading: bool,
+
+    // Slice N3 state
+    pub server_props_content: text_editor::Content,
+    pub skin_slim: bool,
+    pub skin_capes: Vec<CapeEntry>,
+    pub skin_loading: bool,
+    pub cf_identifying: bool,
 }
 
 impl App {

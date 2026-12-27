@@ -12,7 +12,7 @@ use crate::n2_views;
 use crate::theme::{self, Palette, UiMode, PRESET_ACCENTS};
 use iced::widget::{
     button, checkbox, column, container, image, mouse_area, pick_list, row, scrollable, stack,
-    text, text_input, Space,
+    text, text_editor, text_input, Space,
 };
 use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length};
 use prismfork_core::db::InstanceRecord;
@@ -1303,17 +1303,13 @@ fn view_edit_instance(app: &App, p: Palette) -> Element<'_, Message> {
         }
         EditTab::Notes => column![
             text(app.tr("Instance Notes", "Ghi chú bản chơi")).size(15).color(p.text),
-            text_input(
-                app.tr("Write notes here...", "Nhập ghi chú tại đây..."),
-                &app.edit_notes,
-            )
-            .on_input(Message::EditNotesChanged)
-            .size(14)
-            .padding([10, 12])
-            .width(Length::Fill)
-            .style(theme::input_style(p)),
+            text_editor(&app.edit_notes_content)
+                .on_action(Message::EditNotesAction)
+                .size(13)
+                .height(Length::Fill),
         ]
         .spacing(10)
+        .height(Length::Fill)
         .into(),
         EditTab::Settings => column![
             text(app.tr("Instance Name", "Tên bản chơi")).size(13).color(p.text_muted),
@@ -1414,6 +1410,20 @@ fn view_edit_instance(app: &App, p: Palette) -> Element<'_, Message> {
                         .width(Length::Fill)
                         .padding([8, 12])
                         .style(theme::ghost_btn(p, false)),
+                )
+                .push(
+                    button(
+                        text(if app.cf_identifying {
+                            app.tr("Identifying...", "Đang nhận diện...")
+                        } else {
+                            app.tr("Identify (CF)", "Nhận diện (CF)")
+                        })
+                        .size(13),
+                    )
+                    .on_press_maybe((!app.cf_identifying).then_some(Message::IdentifyCfMods))
+                    .width(Length::Fill)
+                    .padding([8, 12])
+                    .style(theme::ghost_btn(p, false)),
                 )
                 .push(
                     button(text(app.tr("Snapshot Mods", "Lưu bản sao mod")).size(13))
@@ -1785,10 +1795,33 @@ fn view_servers(app: &App, p: Palette) -> Element<'_, Message> {
     .into()
 }
 
+fn settings_tab_matches(tab: SettingsTab, query: &str, vi: bool) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let keywords = match tab {
+        SettingsTab::General => "general paths folder launch downloads chung thu muc",
+        SettingsTab::Language => "language english vietnamese ngon ngu tieng viet",
+        SettingsTab::Appearance => "appearance theme dark light accent color wallpaper radius personalization giao dien hinh nen mau",
+        SettingsTab::Minecraft => "minecraft memory ram window jvm",
+        SettingsTab::Java => "java temurin runtime scan path",
+        SettingsTab::Accounts => "accounts microsoft msa offline skin cape tai khoan",
+        SettingsTab::Services => "services curseforge api key keyring dich vu",
+        SettingsTab::Tools => "tools diagnostics playtime folders cong cu",
+        SettingsTab::Proxy => "proxy http socks5 host port",
+        SettingsTab::About => "about news updates release github version tin cap nhat phien ban",
+    };
+    tab.label(vi).to_ascii_lowercase().contains(query) || keywords.contains(query)
+}
+
 fn view_settings(app: &App, p: Palette) -> Element<'_, Message> {
-    // LeviLauncher horizontal pill bar
+    // LeviLauncher horizontal pill bar (filtered by Search settings)
+    let sq = app.settings_search.trim().to_ascii_lowercase();
     let mut pills = row![].spacing(6).align_y(Alignment::Center);
     for &t in SettingsTab::ALL {
+        if !settings_tab_matches(t, &sq, app.lang_vi) && app.settings_tab != t {
+            continue;
+        }
         let lbl = t.label(app.lang_vi);
         pills = pills.push(
             button(text(lbl).size(13))
@@ -2191,38 +2224,55 @@ fn view_settings_accounts(app: &App, p: Palette) -> Element<'_, Message> {
     }
 
     for acc in &app.accounts {
-        col = col.push(
-            container(
-                row![
-                    column![
-                        text(format!(
-                            "{}{}",
-                            acc.username,
-                            if acc.is_default { " ★" } else { "" }
-                        ))
-                        .size(15)
-                        .color(p.text),
-                        text(acc.account_type.to_ascii_uppercase())
-                            .size(12)
-                            .color(p.text_muted),
-                    ]
-                    .spacing(2)
-                    .width(Length::Fill),
-                    button(text(app.tr("Set Default", "Mặc định")).size(12))
-                        .on_press(Message::SetDefaultAccount(acc.id.clone()))
-                        .padding([6, 12])
-                        .style(theme::ghost_btn(p, acc.is_default)),
-                    button(text(app.tr("Remove", "Xoá")).size(12))
-                        .on_press(Message::DeleteAccount(acc.id.clone()))
-                        .padding([6, 12])
-                        .style(theme::danger_btn(p)),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
+        let mut r = row![
+            column![
+                text(format!(
+                    "{}{}",
+                    acc.username,
+                    if acc.is_default { " ★" } else { "" }
+                ))
+                .size(15)
+                .color(p.text),
+                text(acc.account_type.to_ascii_uppercase())
+                    .size(12)
+                    .color(p.text_muted),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+
+        if acc.account_type == "msa" {
+            r = r.push(
+                button(text(app.tr("Skins & Capes", "Skin & Áo")).size(12))
+                    .on_press(Message::OpenSkinsCapes {
+                        account_id: acc.id.clone(),
+                        username: acc.username.clone(),
+                    })
+                    .padding([6, 12])
+                    .style(theme::ghost_btn(p, false)),
+            );
+        }
+        r = r
+            .push(
+                button(text(app.tr("Set Default", "Mặc định")).size(12))
+                    .on_press(Message::SetDefaultAccount(acc.id.clone()))
+                    .padding([6, 12])
+                    .style(theme::ghost_btn(p, acc.is_default)),
             )
-            .padding(12)
-            .width(Length::Fill)
-            .style(theme::card_style(p, acc.is_default)),
+            .push(
+                button(text(app.tr("Remove", "Xoá")).size(12))
+                    .on_press(Message::DeleteAccount(acc.id.clone()))
+                    .padding([6, 12])
+                    .style(theme::danger_btn(p)),
+            );
+
+        col = col.push(
+            container(r)
+                .padding(12)
+                .width(Length::Fill)
+                .style(theme::card_style(p, acc.is_default)),
         );
     }
 
@@ -2319,9 +2369,12 @@ fn view_modal_overlay(app: &App, p: Palette) -> Element<'_, Message> {
         ActiveModal::PickIcon { selected_key, .. } => view_pick_icon_modal(app, p, selected_key),
         ActiveModal::DownloadMods => view_download_mods_modal(app, p),
         ActiveModal::ModBisect => n2_views::view_mod_bisect_modal(app, p),
-        ActiveModal::ServerProps {
-            server_name, draft, ..
-        } => n2_views::view_server_props_modal(app, p, server_name, draft),
+        ActiveModal::ServerProps { server_name, .. } => {
+            n2_views::view_server_props_modal(app, p, server_name)
+        }
+        ActiveModal::SkinsCapes { username, .. } => {
+            n2_views::view_skins_capes_modal(app, p, username)
+        }
     };
 
     let backdrop = mouse_area(

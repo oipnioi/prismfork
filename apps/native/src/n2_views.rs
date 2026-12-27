@@ -4,7 +4,9 @@
 
 use crate::app_state::{fmt_bytes, truncate, App, Message};
 use crate::theme::{self, Palette};
-use iced::widget::{button, column, container, row, scrollable, text, text_input, Space};
+use iced::widget::{
+    button, checkbox, column, container, row, scrollable, text, text_editor, text_input, Space,
+};
 use iced::{Alignment, Color, Element, Length};
 use prismfork_core::mod_bisect::BisectOutcome;
 use prismfork_core::servers;
@@ -381,7 +383,6 @@ pub fn view_server_props_modal<'a>(
     app: &'a App,
     p: Palette,
     server_name: &str,
-    draft: &str,
 ) -> Element<'a, Message> {
     container(
         column![
@@ -396,18 +397,10 @@ pub fn view_server_props_modal<'a>(
                     .style(theme::ghost_btn(p, false)),
             ]
             .align_y(Alignment::Center),
-            text_input("key=value", draft)
-                .on_input(Message::ServerPropsDraftChanged)
+            text_editor(&app.server_props_content)
+                .on_action(Message::ServerPropsDraftChanged)
                 .size(12)
-                .padding([10, 12])
-                .width(Length::Fill)
-                .style(theme::input_style(p)),
-            text(app.tr(
-                "Tip: edit properties or open the server folder for full multi-line editing.",
-                "Mẹo: có thể mở thư mục server để sửa file gốc nhiều dòng."
-            ))
-            .size(12)
-            .color(p.text_muted),
+                .height(340),
             row![
                 Space::with_width(Length::Fill),
                 button(text(app.tr("Save", "Lưu")).size(13).color(Color::WHITE))
@@ -419,7 +412,94 @@ pub fn view_server_props_modal<'a>(
         .spacing(12),
     )
     .padding(20)
-    .width(620)
+    .width(660)
+    .style(theme::panel_style(p))
+    .into()
+}
+
+pub fn view_skins_capes_modal<'a>(
+    app: &'a App,
+    p: Palette,
+    username: &str,
+) -> Element<'a, Message> {
+    let mut capes_col = column![].spacing(8);
+    if app.skin_loading {
+        capes_col = capes_col.push(
+            text(app.tr("Loading capes...", "Đang tải áo choàng...")).size(13).color(p.accent_text),
+        );
+    } else if app.skin_capes.is_empty() {
+        capes_col = capes_col.push(
+            text(app.tr("No capes found for this account.", "Không có áo choàng nào cho tài khoản này."))
+                .size(13)
+                .color(p.text_muted),
+        );
+    } else {
+        for c in &app.skin_capes {
+            let active = c.state.eq_ignore_ascii_case("ACTIVE");
+            capes_col = capes_col.push(
+                container(
+                    row![
+                        column![
+                            text(c.alias.clone()).size(14).color(p.text),
+                            text(c.state.clone())
+                                .size(11)
+                                .color(if active { p.accent_text } else { p.text_muted }),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                        button(
+                            text(if active {
+                                app.tr("Active", "Đang dùng")
+                            } else {
+                                app.tr("Equip", "Trang bị")
+                            })
+                            .size(12)
+                            .color(Color::WHITE),
+                        )
+                        .on_press_maybe((!active).then_some(Message::ApplyCape(c.id.clone())))
+                        .padding([6, 12])
+                        .style(theme::primary_btn(p)),
+                    ]
+                    .align_y(Alignment::Center),
+                )
+                .padding(10)
+                .width(Length::Fill)
+                .style(theme::card_style(p, active)),
+            );
+        }
+    }
+
+    container(
+        column![
+            row![
+                text(format!("{} — {username}", app.tr("Skins & Capes", "Skin & Áo choàng")))
+                    .size(17)
+                    .color(p.text)
+                    .width(Length::Fill),
+                button(text(app.tr("Close", "Đóng")).size(13))
+                    .on_press(Message::CloseModal)
+                    .padding([6, 12])
+                    .style(theme::ghost_btn(p, false)),
+            ]
+            .align_y(Alignment::Center),
+            row![
+                checkbox(app.tr("Slim arms (Alex)", "Tay thon (Alex)"), app.skin_slim)
+                    .on_toggle(Message::SkinVariantChanged)
+                    .text_size(13),
+                Space::with_width(Length::Fill),
+                button(text(app.tr("Upload Skin (.png)...", "Tải Skin (.png)...")).size(13).color(Color::WHITE))
+                    .on_press(Message::UploadSkin)
+                    .padding([8, 16])
+                    .style(theme::primary_btn(p)),
+            ]
+            .align_y(Alignment::Center),
+            text(app.tr("Owned Capes", "Áo choàng sở hữu")).size(14).color(p.text_muted),
+            scrollable(capes_col).height(240),
+        ]
+        .spacing(12),
+    )
+    .padding(20)
+    .width(560)
     .style(theme::panel_style(p))
     .into()
 }

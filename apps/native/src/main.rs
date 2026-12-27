@@ -14,7 +14,7 @@ use app_state::{
     CurseForgeSortOption, EditTab, EditionFilter, IconCategory, Message, ModProvider,
     ModrinthSortOption, NavTab, RunningServerHandle, SettingsTab, SortMode,
 };
-use iced::widget::image;
+use iced::widget::{image, text_editor};
 use iced::window;
 use iced::{Element, Subscription, Task, Theme};
 use icons::IconCache;
@@ -35,6 +35,7 @@ use prismfork_core::play_hub;
 use prismfork_core::secrets;
 use prismfork_core::server_jar;
 use prismfork_core::servers::{self, CreateServerParams};
+use prismfork_core::skins;
 use prismfork_core::updater;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -45,6 +46,7 @@ use tokio::sync::{mpsc, oneshot};
 
 const CURSEFORGE_KEYRING_NAME: &str = "curseforge_api_key";
 const PAGE_LIMIT: u32 = 24;
+const APP_ICON_PNG: &[u8] = include_bytes!("../../desktop/src-tauri/icons/64x64.png");
 
 fn main() -> iced::Result {
     let data_dir = dirs::data_local_dir()
@@ -88,6 +90,7 @@ fn main() -> iced::Result {
         .window(window::Settings {
             size: iced::Size::new(1280.0, 800.0),
             min_size: Some(iced::Size::new(980.0, 620.0)),
+            icon: window::icon::from_file_data(APP_ICON_PNG, None).ok(),
             ..Default::default()
         })
         .run_with(move || init_app(core))
@@ -164,7 +167,7 @@ fn init_app(core: Arc<AppCore>) -> (App, Task<Message>) {
         edit_group: String::new(),
         edit_memory: "2048".to_string(),
         edit_java_path: String::new(),
-        edit_notes: String::new(),
+        edit_notes_content: text_editor::Content::new(),
         edit_icon_key: "grass".to_string(),
         edit_content: Vec::new(),
         edit_selected_file: None,
@@ -223,6 +226,11 @@ fn init_app(core: Arc<AppCore>) -> (App, Task<Message>) {
         update_status: String::new(),
         news_entries: Vec::new(),
         news_loading: false,
+        server_props_content: text_editor::Content::new(),
+        skin_slim: false,
+        skin_capes: Vec::new(),
+        skin_loading: false,
+        cf_identifying: false,
     };
 
     let init_task = Task::perform(
@@ -1591,7 +1599,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 app.edit_group = inst.group_name;
                 app.edit_memory = inst.memory_mb.to_string();
                 app.edit_java_path = inst.java_path.unwrap_or_default();
-                app.edit_notes = inst.notes;
+                app.edit_notes_content = text_editor::Content::with_text(&inst.notes);
                 app.edit_icon_key = inst.icon_key;
                 app.edit_tab = EditTab::Mods;
                 app.edit_content.clear();
@@ -1700,8 +1708,8 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             app.edit_java_path = v;
             Task::none()
         }
-        Message::EditNotesChanged(v) => {
-            app.edit_notes = v;
+        Message::EditNotesAction(action) => {
+            app.edit_notes_content.perform(action);
             Task::none()
         }
         Message::SaveEditInstance => {
@@ -1718,7 +1726,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 .clamp(512, 32768);
             let java_path = (!app.edit_java_path.trim().is_empty())
                 .then_some(app.edit_java_path.trim().to_string());
-            let notes = app.edit_notes.clone();
+            let notes = app.edit_notes_content.text();
             let icon_key = app.edit_icon_key.clone();
             Task::perform(
                 async move {
@@ -1801,16 +1809,19 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                 Message::ContentOpFinished,
             )
         }
-        Message::ContentOpFinished(res) => match res {
-            Ok(msg) => {
-                app.set_status(msg, false);
-                load_edit_content_task(app, app.edit_tab)
+        Message::ContentOpFinished(res) => {
+            app.cf_identifying = false;
+            match res {
+                Ok(msg) => {
+                    app.set_status(msg, false);
+                    load_edit_content_task(app, app.edit_tab)
+                }
+                Err(e) => {
+                    app.set_status(e, true);
+                    Task::none()
+                }
             }
-            Err(e) => {
-                app.set_status(e, true);
-                Task::none()
-            }
-        },
+        }
         Message::AddLocalContentFile => Task::perform(
             async {
                 tokio::task::spawn_blocking(|| instance_ops::pick_local_file_native("jar"))
@@ -3101,29 +3112,25 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
         } => {
             match result {
                 Ok(draft) => {
+                    app.server_props_content = text_editor::Content::with_text(&draft);
                     app.modal = ActiveModal::ServerProps {
                         server_id,
                         server_name,
-                        draft,
                     };
                 }
                 Err(e) => app.set_status(e, true),
             }
             Task::none()
         }
-        Message::ServerPropsDraftChanged(v) => {
-            if let ActiveModal::ServerProps { draft, .. } = &mut app.modal {
-                *draft = v;
-            }
+        Message::ServerPropsDraftChanged(action) => {
+            app.server_props_content.perform(action);
             Task::none()
         }
         Message::SaveServerProps => {
-            let ActiveModal::ServerProps {
-                server_id, draft, ..
-            } = app.modal.clone()
-            else {
+            let ActiveModal::ServerProps { server_id, .. } = app.modal.clone() else {
                 return Task::none();
             };
+            let draft = app.server_props_content.text();
             app.modal = ActiveModal::None;
             let Some(srv) = app.servers.iter().find(|s| s.id == server_id).cloned() else {
                 return Task::none();
@@ -3183,6 +3190,172 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             app.news_loading = false;
             match res {
                 Ok(list) => app.news_entries = list,
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::IdentifyCfMods => {
+            let Some(dir_str) = app.editing_instance().and_then(|i| i.instance_dir.clone()) else {
+                return Task::none();
+            };
+            app.cf_identifying = true;
+            Task::perform(
+                async move {
+                    let key = fetch_curseforge_key_opt()
+                        .await
+                        .ok_or_else(|| "Missing CurseForge API key.".to_string())?;
+                    let dir = PathBuf::from(dir_str);
+                    let mods_dir = dir.join("mods");
+                    let matches = curseforge::identify_mods_in_dir(&key, &mods_dir)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let count = matches.len();
+                    tokio::task::spawn_blocking(move || {
+                        for m in matches {
+                            instance_ops::record_mod_origin(
+                                &dir,
+                                &m.file_name,
+                                "curseforge",
+                                Some(&m.mod_id.to_string()),
+                                None,
+                            );
+                        }
+                    })
+                    .await
+                    .map_err(|e| e.to_string())?;
+                    Ok(format!("Identified {count} mod(s) via CurseForge."))
+                },
+                Message::ContentOpFinished,
+            )
+        }
+        Message::OpenSkinsCapes {
+            account_id,
+            username,
+        } => {
+            app.modal = ActiveModal::SkinsCapes {
+                account_id: account_id.clone(),
+                username,
+            };
+            app.skin_capes.clear();
+            app.skin_loading = true;
+            Task::perform(
+                async move {
+                    let secs = secrets::load_msa_secrets(&account_id)
+                        .await
+                        .map_err(|e| e.to_string())?
+                        .ok_or_else(|| "No Microsoft session found. Re-sign in.".to_string())?;
+                    skins::fetch_capes(&secs.mc_access_token)
+                        .await
+                        .map_err(|e| e.to_string())
+                },
+                Message::CapesLoaded,
+            )
+        }
+        Message::CapesLoaded(res) => {
+            app.skin_loading = false;
+            match res {
+                Ok(list) => app.skin_capes = list,
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::SkinVariantChanged(slim) => {
+            app.skin_slim = slim;
+            Task::none()
+        }
+        Message::UploadSkin => Task::perform(
+            async {
+                tokio::task::spawn_blocking(|| instance_ops::pick_local_file_native("png"))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+            },
+            Message::SkinFilePicked,
+        ),
+        Message::SkinFilePicked(res) => {
+            let ActiveModal::SkinsCapes { account_id, .. } = app.modal.clone() else {
+                return Task::none();
+            };
+            match res {
+                Ok(Some(path_str)) => {
+                    let variant = if app.skin_slim { "slim" } else { "classic" }.to_string();
+                    let pool = app.core.pool.clone();
+                    Task::perform(
+                        async move {
+                            let secs = secrets::load_msa_secrets(&account_id)
+                                .await
+                                .map_err(|e| e.to_string())?
+                                .ok_or_else(|| "No Microsoft session found.".to_string())?;
+                            let skin_url = skins::upload_skin_file(
+                                &secs.mc_access_token,
+                                &PathBuf::from(path_str),
+                                &variant,
+                            )
+                            .await
+                            .map_err(|e| e.to_string())?;
+                            if let Ok(Some(acc)) = db::get_account(&pool, &account_id).await {
+                                let _ = db::update_account_profile(
+                                    &pool,
+                                    &acc.id,
+                                    &acc.username,
+                                    acc.uuid.as_deref(),
+                                    skin_url.as_deref().or(acc.skin_url.as_deref()),
+                                    acc.cape_url.as_deref(),
+                                    acc.owns_minecraft,
+                                )
+                                .await;
+                            }
+                            Ok("Skin uploaded successfully.".to_string())
+                        },
+                        Message::SkinOpFinished,
+                    )
+                }
+                Ok(None) => Task::none(),
+                Err(e) => {
+                    app.set_status(e, true);
+                    Task::none()
+                }
+            }
+        }
+        Message::ApplyCape(cape_id) => {
+            let ActiveModal::SkinsCapes { account_id, .. } = app.modal.clone() else {
+                return Task::none();
+            };
+            Task::perform(
+                async move {
+                    let secs = secrets::load_msa_secrets(&account_id)
+                        .await
+                        .map_err(|e| e.to_string())?
+                        .ok_or_else(|| "No Microsoft session found.".to_string())?;
+                    skins::set_active_cape(&secs.mc_access_token, &cape_id)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok("Cape updated.".to_string())
+                },
+                Message::SkinOpFinished,
+            )
+        }
+        Message::SkinOpFinished(res) => {
+            match res {
+                Ok(m) => {
+                    app.set_status(m, false);
+                    if let ActiveModal::SkinsCapes {
+                        account_id,
+                        username,
+                    } = app.modal.clone()
+                    {
+                        return Task::batch([
+                            reload_accounts_task(app.core.clone()),
+                            update(
+                                app,
+                                Message::OpenSkinsCapes {
+                                    account_id,
+                                    username,
+                                },
+                            ),
+                        ]);
+                    }
+                }
                 Err(e) => app.set_status(e, true),
             }
             Task::none()
