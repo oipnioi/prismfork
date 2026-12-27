@@ -5,6 +5,10 @@ on:
     branches: ["**"]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check-and-build:
     name: Build (${{ matrix.label }})
@@ -171,7 +175,7 @@ jobs:
           rc=$?
           if [ $rc -ne 0 ]; then
             echo "=== CLIPPY EXIT $rc ==="
-            tail -n 25 clippy.out | while IFS= read -r line; do
+            grep -vE '^ *(Checking|Compiling|Downloaded|Downloading|Blocking) ' clippy.out | tail -n 10 | awk '{a[NR]=$0} END {for (i=NR; i>=1; i--) print a[i]}' | while IFS= read -r line; do
               echo "::error::${line}"
             done
             exit $rc
