@@ -348,14 +348,12 @@ fn load_edit_content_task(app: &App, tab: EditTab) -> Task<Message> {
     )
 }
 
-fn fetch_curseforge_key_opt() -> impl std::future::Future<Output = Option<String>> {
-    async {
-        let stored = secrets::load_named_secret(CURSEFORGE_KEYRING_NAME)
-            .await
-            .ok()
-            .flatten();
-        curseforge::resolve_api_key(stored.as_deref())
-    }
+async fn fetch_curseforge_key_opt() -> Option<String> {
+    let stored = secrets::load_named_secret(CURSEFORGE_KEYRING_NAME)
+        .await
+        .ok()
+        .flatten();
+    curseforge::resolve_api_key(stored.as_deref())
 }
 
 fn start_pack_search(app: &mut App, append: bool) -> Task<Message> {
