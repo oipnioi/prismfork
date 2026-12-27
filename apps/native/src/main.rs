@@ -358,15 +358,11 @@ fn subscription(app: &App) -> Subscription<Message> {
         let Event::Keyboard(keyboard::Event::KeyPressed {
             key,
             modifiers,
-            repeat,
             ..
         }) = ev
         else {
             return None;
         };
-        if repeat {
-            return None;
-        }
         let ctrl = modifiers.control() || modifiers.command();
         match key {
             keyboard::Key::Character(c) if ctrl && !modifiers.alt() => {
