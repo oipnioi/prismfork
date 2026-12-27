@@ -19,6 +19,7 @@ use prismfork_core::news::NewsEntry;
 use prismfork_core::play_hub::PlayHubSnapshot;
 use prismfork_core::servers::LocalServerRecord;
 use prismfork_core::skins::CapeEntry;
+use prismfork_core::thirdparty_packs::ExternalPackHit;
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -95,9 +96,12 @@ impl std::fmt::Display for SortMode {
 pub enum CreateSource {
     Custom,
     Bedrock,
-    Modrinth,
-    CurseForge,
     Import,
+    ATLauncher,
+    CurseForge,
+    Ftb,
+    Modrinth,
+    Technic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -338,6 +342,7 @@ pub enum ActiveModal {
     },
     FoldersMenu,
     CoopInfo,
+    NewServer,
 }
 
 #[derive(Debug, Clone)]
@@ -651,6 +656,26 @@ pub enum Message {
     OpenCoopModal,
     OpenMetaFolder,
     OpenJavaFolder,
+
+    // N4: PrismFork 1.0.2 Create Instance parity, remote modpack icons, Servers Hub parity
+    CreateReleasesToggled(bool),
+    CreateBetasToggled(bool),
+    CreateAlphasToggled(bool),
+    CreateVersionSearchChanged(String),
+    CreateLoaderSearchChanged(String),
+    RefreshMojangVersions,
+    RefreshLoaderVersions,
+    ExtPackLoaded(Result<Vec<ExternalPackHit>, String>),
+    RemoteIconLoaded {
+        url: String,
+        bytes: Option<Vec<u8>>,
+    },
+    OpenNewServerModal,
+    RefreshServers,
+    ServerTabProps(bool),
+    ServerJoinInstancePicked(String),
+    JoinLocalServer,
+    CopyLanAddress,
 }
 
 pub struct App {
@@ -803,6 +828,18 @@ pub struct App {
     pub skin_loading: bool,
     pub cf_identifying: bool,
     pub collapsed_groups: HashSet<String>,
+
+    // N4 state
+    pub create_releases: bool,
+    pub create_betas: bool,
+    pub create_alphas: bool,
+    pub create_version_search: String,
+    pub create_loader_search: String,
+    pub ext_pack_hits: Vec<ExternalPackHit>,
+    pub remote_icons: HashMap<String, image::Handle>,
+    pub remote_icons_inflight: HashSet<String>,
+    pub srv_tab_props: bool,
+    pub srv_join_instance_id: Option<String>,
 }
 
 impl App {

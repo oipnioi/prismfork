@@ -37,6 +37,7 @@ use prismfork_core::secrets;
 use prismfork_core::server_jar;
 use prismfork_core::servers::{self, CreateServerParams};
 use prismfork_core::skins;
+use prismfork_core::thirdparty_packs;
 use prismfork_core::updater;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -233,6 +234,16 @@ fn init_app(core: Arc<AppCore>) -> (App, Task<Message>) {
         skin_loading: false,
         cf_identifying: false,
         collapsed_groups: HashSet::new(),
+        create_releases: true,
+        create_betas: false,
+        create_alphas: false,
+        create_version_search: String::new(),
+        create_loader_search: String::new(),
+        ext_pack_hits: Vec::new(),
+        remote_icons: HashMap::new(),
+        remote_icons_inflight: HashSet::new(),
+        srv_tab_props: false,
+        srv_join_instance_id: None,
     };
 
     let init_task = Task::perform(
@@ -409,6 +420,55 @@ async fn fetch_curseforge_key_opt() -> Option<String> {
         .ok()
         .flatten();
     curseforge::resolve_api_key(stored.as_deref())
+}
+
+fn queue_remote_icons(app: &mut App, urls: Vec<Option<String>>) -> Task<Message> {
+    let mut tasks = Vec::new();
+    for url in urls.into_iter().flatten() {
+        let trimmed = url.trim();
+        if !trimmed.starts_with("https://")
+            || app.remote_icons.contains_key(trimmed)
+            || app.remote_icons_inflight.contains(trimmed)
+            || app.remote_icons.len() >= 250
+        {
+            continue;
+        }
+        let owned = trimmed.to_string();
+        app.remote_icons_inflight.insert(owned.clone());
+        tasks.push(Task::perform(
+            async move {
+                let bytes = fetch_remote_icon_bytes(&owned).await;
+                (owned, bytes)
+            },
+            |(url, bytes)| Message::RemoteIconLoaded { url, bytes },
+        ));
+    }
+    if tasks.is_empty() {
+        Task::none()
+    } else {
+        Task::batch(tasks)
+    }
+}
+
+async fn fetch_remote_icon_bytes(url: &str) -> Option<Vec<u8>> {
+    let client = meta::http_client().ok()?;
+    let resp = client
+        .get(url)
+        .timeout(Duration::from_secs(8))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    if !resp.url().scheme().eq_ignore_ascii_case("https") {
+        return None;
+    }
+    let bytes = resp.bytes().await.ok()?;
+    if bytes.is_empty() || bytes.len() > 1024 * 1024 {
+        return None;
+    }
+    Some(bytes.to_vec())
 }
 
 fn start_pack_search(app: &mut App, append: bool) -> Task<Message> {
@@ -713,11 +773,19 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             match tab {
                 NavTab::PlayHub => load_play_hub_task(&app.instances),
                 NavTab::Create if app.mojang_versions.is_empty() => {
-                    load_mojang_versions_task(app.core.clone(), app.create_snapshots)
+                    load_mojang_versions_task(app.core.clone(), true)
                 }
                 NavTab::Servers => {
                     let root = app.core.servers_root.clone();
-                    Task::perform(async move { servers::list_servers(&root) }, Message::ServersReloaded)
+                    let srv_task = Task::perform(
+                        async move { servers::list_servers(&root) },
+                        Message::ServersReloaded,
+                    );
+                    if app.mojang_versions.is_empty() {
+                        Task::batch([srv_task, load_mojang_versions_task(app.core.clone(), true)])
+                    } else {
+                        srv_task
+                    }
                 }
                 _ => Task::none(),
             }
@@ -1117,7 +1185,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             app.create_source = src;
             match src {
                 CreateSource::Custom if app.mojang_versions.is_empty() => {
-                    load_mojang_versions_task(app.core.clone(), app.create_snapshots)
+                    load_mojang_versions_task(app.core.clone(), true)
                 }
                 CreateSource::Bedrock if app.bedrock_versions.is_empty() => {
                     update(app, Message::RefreshBedrockCatalog(false))
@@ -1131,6 +1199,27 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
                     app.pack_cf_hits.clear();
                     app.pack_has_more = true;
                     start_pack_search(app, false)
+                }
+                CreateSource::ATLauncher | CreateSource::Ftb | CreateSource::Technic => {
+                    app.ext_pack_hits.clear();
+                    app.pack_loading = true;
+                    let q = app.pack_query.trim().to_string();
+                    Task::perform(
+                        async move {
+                            match src {
+                                CreateSource::ATLauncher => thirdparty_packs::search_atlauncher(&q)
+                                    .await
+                                    .map_err(|e| e.to_string()),
+                                CreateSource::Ftb => thirdparty_packs::search_ftb(&q)
+                                    .await
+                                    .map_err(|e| e.to_string()),
+                                _ => thirdparty_packs::search_technic(&q)
+                                    .await
+                                    .map_err(|e| e.to_string()),
+                            }
+                        },
+                        Message::ExtPackLoaded,
+                    )
                 }
                 _ => Task::none(),
             }
@@ -1164,7 +1253,7 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
         }
         Message::CreateSnapshotsToggled(on) => {
             app.create_snapshots = on;
-            load_mojang_versions_task(app.core.clone(), on)
+            Task::none()
         }
         Message::MojangVersionsLoaded(res) => match res {
             Ok(list) => {
@@ -1367,8 +1456,16 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             start_pack_search(app, false)
         }
         Message::PackSearchSubmit => {
-            app.pack_has_more = true;
-            start_pack_search(app, false)
+            if matches!(
+                app.create_source,
+                CreateSource::ATLauncher | CreateSource::Ftb | CreateSource::Technic
+            ) {
+                let src = app.create_source;
+                update(app, Message::CreateSourceChanged(src))
+            } else {
+                app.pack_has_more = true;
+                start_pack_search(app, false)
+            }
         }
         Message::PackScrolled(vp) => {
             if vp.relative_offset().y >= 0.88 && !app.pack_loading && app.pack_has_more {
@@ -1382,30 +1479,40 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             match result {
                 Ok(hits) => {
                     app.pack_has_more = hits.len() as u32 >= PAGE_LIMIT;
+                    let urls: Vec<Option<String>> =
+                        hits.iter().map(|h| h.icon_url.clone()).collect();
                     if append {
                         app.pack_mr_hits.extend(hits);
                     } else {
                         app.pack_mr_hits = hits;
                     }
+                    queue_remote_icons(app, urls)
                 }
-                Err(e) => app.set_status(e, true),
+                Err(e) => {
+                    app.set_status(e, true);
+                    Task::none()
+                }
             }
-            Task::none()
         }
         Message::PackCfLoaded { append, result } => {
             app.pack_loading = false;
             match result {
                 Ok(hits) => {
                     app.pack_has_more = hits.len() as u32 >= PAGE_LIMIT;
+                    let urls: Vec<Option<String>> =
+                        hits.iter().map(|h| h.logo_url.clone()).collect();
                     if append {
                         app.pack_cf_hits.extend(hits);
                     } else {
                         app.pack_cf_hits = hits;
                     }
+                    queue_remote_icons(app, urls)
                 }
-                Err(e) => app.set_status(e, true),
+                Err(e) => {
+                    app.set_status(e, true);
+                    Task::none()
+                }
             }
-            Task::none()
         }
         Message::InstallMrModpack { project_id, title } => {
             app.creating = true;
@@ -2103,30 +2210,40 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             match result {
                 Ok(hits) => {
                     app.dl_has_more = hits.len() as u32 >= PAGE_LIMIT;
+                    let urls: Vec<Option<String>> =
+                        hits.iter().map(|h| h.icon_url.clone()).collect();
                     if append {
                         app.dl_mr_hits.extend(hits);
                     } else {
                         app.dl_mr_hits = hits;
                     }
+                    queue_remote_icons(app, urls)
                 }
-                Err(e) => app.set_status(e, true),
+                Err(e) => {
+                    app.set_status(e, true);
+                    Task::none()
+                }
             }
-            Task::none()
         }
         Message::DownloadCfLoaded { append, result } => {
             app.dl_loading = false;
             match result {
                 Ok(hits) => {
                     app.dl_has_more = hits.len() as u32 >= PAGE_LIMIT;
+                    let urls: Vec<Option<String>> =
+                        hits.iter().map(|h| h.logo_url.clone()).collect();
                     if append {
                         app.dl_cf_hits.extend(hits);
                     } else {
                         app.dl_cf_hits = hits;
                     }
+                    queue_remote_icons(app, urls)
                 }
-                Err(e) => app.set_status(e, true),
+                Err(e) => {
+                    app.set_status(e, true);
+                    Task::none()
+                }
             }
-            Task::none()
         }
         Message::SelectMrProject(pid) => {
             app.dl_selected_mr = Some(pid.clone());
@@ -2343,7 +2460,9 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             app.srv_creating = false;
             match res {
                 Ok(s) => {
+                    app.modal = ActiveModal::None;
                     app.srv_name.clear();
+                    app.selected_server_id = Some(s.id);
                     app.set_status(format!("Created server '{}'.", s.name), false);
                     let root = app.core.servers_root.clone();
                     Task::perform(async move { servers::list_servers(&root) }, Message::ServersReloaded)
@@ -3120,10 +3239,12 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             match result {
                 Ok(draft) => {
                     app.server_props_content = text_editor::Content::with_text(&draft);
-                    app.modal = ActiveModal::ServerProps {
-                        server_id,
-                        server_name,
-                    };
+                    if !app.srv_tab_props {
+                        app.modal = ActiveModal::ServerProps {
+                            server_id,
+                            server_name,
+                        };
+                    }
                 }
                 Err(e) => app.set_status(e, true),
             }
@@ -3134,11 +3255,18 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             Task::none()
         }
         Message::SaveServerProps => {
-            let ActiveModal::ServerProps { server_id, .. } = app.modal.clone() else {
-                return Task::none();
+            let server_id = match app.modal.clone() {
+                ActiveModal::ServerProps { server_id, .. } => {
+                    app.modal = ActiveModal::None;
+                    server_id
+                }
+                _ if app.srv_tab_props => match app.selected_server_id.clone() {
+                    Some(id) => id,
+                    None => return Task::none(),
+                },
+                _ => return Task::none(),
             };
             let draft = app.server_props_content.text();
-            app.modal = ActiveModal::None;
             let Some(srv) = app.servers.iter().find(|s| s.id == server_id).cloned() else {
                 return Task::none();
             };
@@ -3390,6 +3518,134 @@ fn update(app: &mut App, msg: Message) -> Task<Message> {
             app.modal = ActiveModal::None;
             let _ = instance_ops::open_folder_native(&app.core.java_root);
             Task::none()
+        }
+        Message::CreateReleasesToggled(on) => {
+            app.create_releases = on;
+            Task::none()
+        }
+        Message::CreateBetasToggled(on) => {
+            app.create_betas = on;
+            Task::none()
+        }
+        Message::CreateAlphasToggled(on) => {
+            app.create_alphas = on;
+            Task::none()
+        }
+        Message::CreateVersionSearchChanged(v) => {
+            app.create_version_search = v;
+            Task::none()
+        }
+        Message::CreateLoaderSearchChanged(v) => {
+            app.create_loader_search = v;
+            Task::none()
+        }
+        Message::RefreshMojangVersions => {
+            load_mojang_versions_task(app.core.clone(), true)
+        }
+        Message::RefreshLoaderVersions => {
+            load_loader_versions_task(app.create_loader.clone(), app.create_version.clone())
+        }
+        Message::ExtPackLoaded(res) => {
+            app.pack_loading = false;
+            match res {
+                Ok(hits) => app.ext_pack_hits = hits,
+                Err(e) => app.set_status(e, true),
+            }
+            Task::none()
+        }
+        Message::RemoteIconLoaded { url, bytes } => {
+            app.remote_icons_inflight.remove(&url);
+            if let Some(b) = bytes {
+                app.remote_icons.insert(url, image::Handle::from_bytes(b));
+            }
+            Task::none()
+        }
+        Message::OpenNewServerModal => {
+            app.modal = ActiveModal::NewServer;
+            if app.mojang_versions.is_empty() {
+                load_mojang_versions_task(app.core.clone(), true)
+            } else {
+                Task::none()
+            }
+        }
+        Message::RefreshServers => {
+            let root = app.core.servers_root.clone();
+            Task::perform(async move { servers::list_servers(&root) }, Message::ServersReloaded)
+        }
+        Message::ServerTabProps(show_props) => {
+            app.srv_tab_props = show_props;
+            if show_props
+                && let Some(id) = app.selected_server_id.clone()
+                && let Some(srv) = app.servers.iter().find(|s| s.id == id).cloned()
+            {
+                return Task::perform(
+                    async move {
+                        let res = tokio::task::spawn_blocking(move || {
+                            servers::read_server_properties(&PathBuf::from(srv.dir))
+                        })
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r);
+                        (srv.id, srv.name, res)
+                    },
+                    |(server_id, server_name, result)| Message::ServerPropsLoaded {
+                        server_id,
+                        server_name,
+                        result,
+                    },
+                );
+            }
+            Task::none()
+        }
+        Message::ServerJoinInstancePicked(name) => {
+            app.srv_join_instance_id = app
+                .instances
+                .iter()
+                .find(|i| i.edition == "java" && i.name == name)
+                .map(|i| i.id.clone());
+            Task::none()
+        }
+        Message::JoinLocalServer => {
+            let Some(srv) = app
+                .selected_server_id
+                .as_deref()
+                .and_then(|id| app.servers.iter().find(|s| s.id == id))
+            else {
+                return Task::none();
+            };
+            let target_id = app
+                .srv_join_instance_id
+                .clone()
+                .or_else(|| {
+                    app.instances
+                        .iter()
+                        .find(|i| i.edition == "java")
+                        .map(|i| i.id.clone())
+                });
+            let Some(id) = target_id else {
+                app.set_status("Create a Java instance first to join the local server.", true);
+                return Task::none();
+            };
+            let addr = format!("127.0.0.1:{}", srv.port);
+            update(
+                app,
+                Message::LaunchInstance {
+                    id,
+                    quick_play_world: None,
+                    quick_play_server: Some(addr),
+                },
+            )
+        }
+        Message::CopyLanAddress => {
+            let port = app
+                .selected_server_id
+                .as_deref()
+                .and_then(|id| app.servers.iter().find(|s| s.id == id))
+                .map(|s| s.port)
+                .unwrap_or(25565);
+            let addr = format!("{}:{port}", servers::local_lan_ip());
+            app.set_status(format!("Copied LAN address: {addr}"), false);
+            iced::clipboard::write(addr)
         }
     }
 }

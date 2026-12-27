@@ -27,7 +27,7 @@ pub fn view_root(app: &App) -> Element<'_, Message> {
         let main_page: Element<'_, Message> = match app.active_nav {
             NavTab::Instances => view_instances(app, p),
             NavTab::PlayHub => view_play_hub(app, p),
-            NavTab::Servers => view_servers(app, p),
+            NavTab::Servers => n2_views::view_servers_hub(app, p),
             NavTab::Create => view_create(app, p),
             NavTab::Settings => view_settings(app, p),
         };
@@ -795,212 +795,476 @@ fn view_right_dock(app: &App, p: Palette) -> Element<'_, Message> {
         .into()
 }
 
+fn render_remote_icon<'a>(
+    app: &'a App,
+    url_opt: Option<&str>,
+    fallback_source: &'static str,
+    size: f32,
+) -> Element<'a, Message> {
+    if let Some(url) = url_opt
+        && let Some(handle) = app.remote_icons.get(url)
+    {
+        return container(
+            image(handle.clone())
+                .width(size)
+                .height(size)
+                .content_fit(ContentFit::Contain),
+        )
+        .width(size)
+        .height(size)
+        .center_x(size)
+        .center_y(size)
+        .into();
+    }
+    container(app.icons.render_source(fallback_source, size * 0.78))
+        .width(size)
+        .height(size)
+        .center_x(size)
+        .center_y(size)
+        .into()
+}
+
 fn view_create(app: &App, p: Palette) -> Element<'_, Message> {
-    let tab_btn = |src: CreateSource, icon_key: &'static str, label: &'static str| {
+    let sources: &[(CreateSource, &'static str, &'static str)] = &[
+        (CreateSource::Custom, "custom", app.tr("Custom", "Tuỳ chỉnh")),
+        (CreateSource::Bedrock, "bedrock", "Minecraft Bedrock"),
+        (CreateSource::Import, "import", app.tr("Import", "Nhập file")),
+        (CreateSource::ATLauncher, "atlauncher", "ATLauncher"),
+        (CreateSource::CurseForge, "curseforge", "CurseForge"),
+        (CreateSource::Ftb, "ftb", "FTB"),
+        (CreateSource::Modrinth, "modrinth", "Modrinth"),
+        (CreateSource::Technic, "technic", "Technic"),
+    ];
+
+    let mut side_col = column![].spacing(4).width(180);
+    for &(src, icon_key, label) in sources {
         let active = app.create_source == src;
-        button(
-            row![
-                app.icons.render_source(icon_key, 18.0),
-                text(label).size(13),
+        side_col = side_col.push(
+            button(
+                row![
+                    app.icons.render_source(icon_key, 18.0),
+                    text(label).size(13),
+                ]
+                .spacing(9)
+                .align_y(Alignment::Center),
+            )
+            .on_press(Message::CreateSourceChanged(src))
+            .width(Length::Fill)
+            .padding([8, 12])
+            .style(theme::nav_btn(p, active)),
+        );
+    }
+
+    let top_header = container(
+        row![
+            button(app.icons.render_icon(&app.create_icon_key, 48.0))
+                .on_press(Message::OpenIconPicker {
+                    target_create: true,
+                })
+                .width(64)
+                .height(64)
+                .padding(4)
+                .style(theme::dock_action_btn(p)),
+            column![
+                row![
+                    text(app.tr("Name:", "Tên:")).size(12).color(p.text_muted).width(64),
+                    text_input(
+                        if app.create_version.is_empty() {
+                            "My Instance"
+                        } else {
+                            &app.create_version
+                        },
+                        &app.create_name,
+                    )
+                    .on_input(Message::CreateNameChanged)
+                    .size(13)
+                    .padding([6, 10])
+                    .width(Length::Fill)
+                    .style(theme::input_style(p)),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+                row![
+                    text(app.tr("Group:", "Nhóm:")).size(12).color(p.text_muted).width(64),
+                    text_input(app.tr("No group", "Chưa phân nhóm"), &app.create_group)
+                        .on_input(Message::CreateGroupChanged)
+                        .size(13)
+                        .padding([6, 10])
+                        .width(Length::Fill)
+                        .style(theme::input_style(p)),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+                row![
+                    text(app.tr("Location:", "Vị trí:")).size(12).color(p.text_muted).width(64),
+                    text("Default (instances)").size(12).color(p.text_soft),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
             ]
             .spacing(6)
-            .align_y(Alignment::Center),
-        )
-        .on_press(Message::CreateSourceChanged(src))
-        .padding([8, 14])
-        .style(theme::ghost_btn(p, active))
-    };
-
-    let tabs = row![
-        tab_btn(CreateSource::Custom, "custom", app.tr("Custom", "Tuỳ chỉnh")),
-        tab_btn(CreateSource::Bedrock, "bedrock", "Minecraft Bedrock"),
-        tab_btn(CreateSource::Modrinth, "modrinth", "Modrinth"),
-        tab_btn(CreateSource::CurseForge, "curseforge", "CurseForge"),
-        tab_btn(CreateSource::Import, "import", app.tr("Import", "Nhập file")),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
+            .width(Length::Fill),
+        ]
+        .spacing(14)
+        .align_y(Alignment::Center),
+    )
+    .padding([12, 16])
+    .width(Length::Fill)
+    .style(theme::header_style(p));
 
     let body: Element<'_, Message> = match app.create_source {
         CreateSource::Custom => view_create_custom(app, p),
         CreateSource::Bedrock => view_create_bedrock(app, p),
         CreateSource::Modrinth | CreateSource::CurseForge => view_create_modpacks(app, p),
+        CreateSource::ATLauncher | CreateSource::Ftb | CreateSource::Technic => {
+            view_create_external(app, p)
+        }
         CreateSource::Import => view_create_import(app, p),
     };
 
-    container(
-        column![
-            text(app.tr("Create / Download Instance", "Tạo / Tải bản chơi"))
-                .size(22)
-                .color(p.text),
-            tabs,
-            container(body)
-                .padding(18)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(theme::panel_style(p)),
+    let footer = container(
+        row![
+            Space::with_width(Length::Fill),
+            button(
+                text(if app.creating {
+                    app.tr("Creating...", "Đang tạo...")
+                } else {
+                    "OK"
+                })
+                .size(13)
+                .color(Color::WHITE),
+            )
+            .on_press_maybe(
+                (app.create_source == CreateSource::Custom && !app.creating)
+                    .then_some(Message::CreateJavaInstance),
+            )
+            .padding([7, 22])
+            .style(theme::primary_btn(p)),
+            button(text(app.tr("Cancel", "Huỷ")).size(13))
+                .on_press(Message::NavTo(NavTab::Instances))
+                .padding([7, 16])
+                .style(theme::dock_action_btn(p)),
+            button(text(app.tr("Help", "Trợ giúp")).size(13))
+                .on_press(Message::SettingsTabChanged(SettingsTab::About))
+                .padding([7, 16])
+                .style(theme::dock_action_btn(p)),
         ]
-        .spacing(14)
-        .height(Length::Fill),
+        .spacing(8),
     )
-    .padding(18)
+    .padding([10, 16])
+    .width(Length::Fill)
+    .style(theme::header_style(p));
+
+    column![
+        top_header,
+        row![
+            container(side_col)
+                .padding(10)
+                .height(Length::Fill)
+                .style(theme::rail_style(p)),
+            container(body)
+                .padding(16)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        ]
+        .height(Length::Fill),
+        footer,
+    ]
     .width(Length::Fill)
     .height(Length::Fill)
     .into()
 }
 
+/// Exact PrismFork 1.0.2 Custom tab layout (MC version table + filters, Loader table + radios).
 fn view_create_custom(app: &App, p: Palette) -> Element<'_, Message> {
-    let loaders = vec![
-        "vanilla".to_string(),
-        "fabric".to_string(),
-        "quilt".to_string(),
-        "forge".to_string(),
-        "neoforge".to_string(),
-    ];
-    let mc_versions: Vec<String> = app
+    let vq = app.create_version_search.trim().to_ascii_lowercase();
+    let latest_release = app
         .mojang_versions
         .iter()
-        .filter(|v| app.create_snapshots || v.version_type == "release")
-        .map(|v| v.id.clone())
-        .collect();
-    let loader_versions: Vec<String> = app
-        .loader_versions
-        .iter()
-        .map(|v| v.version.clone())
-        .collect();
+        .find(|v| v.version_type == "release")
+        .map(|v| v.id.as_str());
 
-    let form = column![
-        row![
-            app.icons.render_icon(&app.create_icon_key, 56.0),
-            column![
-                text(app.tr("Instance Icon", "Biểu tượng")).size(13).color(p.text_muted),
-                button(text(app.tr("Pick Icon...", "Chọn icon...")).size(13))
-                    .on_press(Message::OpenIconPicker {
-                        target_create: true,
-                    })
-                    .padding([7, 14])
-                    .style(theme::ghost_btn(p, false)),
-            ]
-            .spacing(6),
-            Space::with_width(Length::Fill),
-            column![
-                text(app.tr("Name", "Tên bản chơi")).size(13).color(p.text_muted),
-                text_input("My Instance", &app.create_name)
-                    .on_input(Message::CreateNameChanged)
-                    .size(14)
-                    .padding([8, 12])
-                    .width(340)
-                    .style(theme::input_style(p)),
-            ]
-            .spacing(4),
-        ]
-        .spacing(16)
-        .align_y(Alignment::Center),
-        row![
-            column![
-                text(app.tr("Group", "Nhóm")).size(13).color(p.text_muted),
-                text_input(app.tr("Optional group", "Nhóm (tuỳ chọn)"), &app.create_group)
-                    .on_input(Message::CreateGroupChanged)
-                    .size(13)
-                    .padding([8, 12])
-                    .width(240)
-                    .style(theme::input_style(p)),
-            ]
-            .spacing(4),
-            column![
-                text("RAM (MB)").size(13).color(p.text_muted),
-                text_input("2048", &app.create_memory)
-                    .on_input(Message::CreateMemoryChanged)
-                    .size(13)
-                    .padding([8, 12])
-                    .width(140)
-                    .style(theme::input_style(p)),
-            ]
-            .spacing(4),
-            column![
-                text("Mod Loader").size(13).color(p.text_muted),
-                pick_list(
-                    loaders,
-                    Some(app.create_loader.clone()),
-                    Message::CreateLoaderChanged,
-                )
-                .text_size(13)
-                .padding([8, 12])
-                .width(160)
-                .style(theme::pick_style(p)),
-            ]
-            .spacing(4),
-        ]
-        .spacing(16),
-        row![
-            column![
-                text("Minecraft Version").size(13).color(p.text_muted),
-                pick_list(
-                    mc_versions,
-                    if app.create_version.is_empty() {
-                        None
-                    } else {
-                        Some(app.create_version.clone())
-                    },
-                    Message::CreateVersionChanged,
-                )
-                .placeholder("Select version...")
-                .text_size(13)
-                .padding([8, 12])
-                .width(240)
-                .style(theme::pick_style(p)),
-            ]
-            .spacing(4),
-            column![
-                text("Loader Version").size(13).color(p.text_muted),
-                pick_list(
-                    loader_versions,
-                    if app.create_loader_version.is_empty() {
-                        None
-                    } else {
-                        Some(app.create_loader_version.clone())
-                    },
-                    Message::CreateLoaderVersionChanged,
-                )
-                .placeholder(if app.create_loader == "vanilla" {
-                    "Vanilla (none)"
-                } else {
-                    "Latest / select..."
-                })
-                .text_size(13)
-                .padding([8, 12])
-                .width(220)
-                .style(theme::pick_style(p)),
-            ]
-            .spacing(4),
-            checkbox(
-                app.tr("Show snapshots", "Hiện bản Snapshot"),
-                app.create_snapshots,
-            )
-            .on_toggle(Message::CreateSnapshotsToggled)
-            .text_size(13),
-        ]
-        .spacing(16)
-        .align_y(Alignment::End),
-        Space::with_height(10),
-        row![
+    let mut ver_rows = column![].spacing(2);
+    for v in &app.mojang_versions {
+        let keep_type = match v.version_type.as_str() {
+            "release" => app.create_releases,
+            "snapshot" => app.create_snapshots,
+            "old_beta" => app.create_betas,
+            "old_alpha" => app.create_alphas,
+            _ => app.create_snapshots,
+        };
+        if !keep_type {
+            continue;
+        }
+        if !vq.is_empty() && !v.id.to_ascii_lowercase().contains(&vq) {
+            continue;
+        }
+        let selected = app.create_version == v.id;
+        let date_short = v.release_time.split('T').next().unwrap_or(&v.release_time);
+        let label = if latest_release == Some(v.id.as_str()) {
+            format!("★ {}", v.id)
+        } else {
+            v.id.clone()
+        };
+        ver_rows = ver_rows.push(
             button(
-                text(if app.creating {
-                    app.tr("Creating...", "Đang tạo...")
-                } else {
-                    app.tr("Create Instance", "Tạo bản chơi")
-                })
-                .size(14)
-                .color(Color::WHITE),
+                row![
+                    text(label).size(12).width(Length::Fill),
+                    text(date_short.to_string()).size(12).width(120).color(p.text_muted),
+                    text(v.version_type.clone()).size(12).width(86).color(p.text_muted),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
             )
-            .on_press_maybe((!app.creating).then_some(Message::CreateJavaInstance))
-            .padding([10, 22])
-            .style(theme::primary_btn(p)),
-        ],
-    ]
-    .spacing(16);
+            .on_press(Message::CreateVersionChanged(v.id.clone()))
+            .width(Length::Fill)
+            .padding([6, 10])
+            .style(theme::nav_btn(p, selected)),
+        );
+    }
 
-    scrollable(form).height(Length::Fill).into()
+    let ver_table_head = container(
+        row![
+            text(app.tr("Version", "Phiên bản")).size(12).width(Length::Fill).color(p.text_muted),
+            text(app.tr("Released", "Ngày ra mắt")).size(12).width(120).color(p.text_muted),
+            text(app.tr("Type", "Loại")).size(12).width(86).color(p.text_muted),
+        ]
+        .spacing(8),
+    )
+    .padding([6, 10])
+    .width(Length::Fill)
+    .style(theme::header_style(p));
+
+    let ver_filters = column![
+        text(app.tr("Filter", "Bộ lọc")).size(12).color(p.text_muted),
+        checkbox("Releases", app.create_releases)
+            .on_toggle(Message::CreateReleasesToggled)
+            .text_size(12),
+        checkbox("Snapshots", app.create_snapshots)
+            .on_toggle(Message::CreateSnapshotsToggled)
+            .text_size(12),
+        checkbox("Betas", app.create_betas)
+            .on_toggle(Message::CreateBetasToggled)
+            .text_size(12),
+        checkbox("Alphas", app.create_alphas)
+            .on_toggle(Message::CreateAlphasToggled)
+            .text_size(12),
+    ]
+    .spacing(8)
+    .width(120);
+
+    let mc_section = column![
+        row![
+            container(
+                column![
+                    ver_table_head,
+                    scrollable(ver_rows).height(Length::Fill),
+                ]
+                .height(Length::Fill),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(theme::panel_style(p)),
+            ver_filters,
+        ]
+        .spacing(12)
+        .height(Length::Fill),
+        row![
+            text_input(app.tr("Search versions...", "Tìm phiên bản..."), &app.create_version_search)
+                .on_input(Message::CreateVersionSearchChanged)
+                .size(12)
+                .padding([6, 10])
+                .width(Length::Fill)
+                .style(theme::input_style(p)),
+            button(text(app.tr("Refresh", "Làm mới")).size(12))
+                .on_press(Message::RefreshMojangVersions)
+                .padding([6, 14])
+                .style(theme::dock_action_btn(p)),
+        ]
+        .spacing(8),
+    ]
+    .spacing(8)
+    .height(Length::FillPortion(3));
+
+    // Bottom section: Mod Loader Versions table + Loader selector list
+    let lq = app.create_loader_search.trim().to_ascii_lowercase();
+    let loader_table: Element<'_, Message> = if app.create_loader == "vanilla" {
+        container(
+            container(
+                text(app.tr("No mod loader is selected.", "Chưa chọn Mod Loader."))
+                    .size(16)
+                    .color(p.text),
+            )
+            .padding([10, 18])
+            .style(theme::card_style(p, false)),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .style(theme::panel_style(p))
+        .into()
+    } else if app.loader_versions.is_empty() {
+        container(
+            text(app.tr(
+                "No loader versions available yet (select Fabric/Quilt or click Refresh).",
+                "Chưa có phiên bản loader (chọn Fabric/Quilt hoặc nhấn Làm mới)."
+            ))
+            .size(13)
+            .color(p.text_muted),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .style(theme::panel_style(p))
+        .into()
+    } else {
+        let mut lrows = column![].spacing(2);
+        for lv in &app.loader_versions {
+            if !lq.is_empty() && !lv.version.to_ascii_lowercase().contains(&lq) {
+                continue;
+            }
+            let sel = app.create_loader_version == lv.version;
+            lrows = lrows.push(
+                button(
+                    row![
+                        text(lv.version.clone()).size(12).width(Length::Fill),
+                        text(if lv.stable { "Stable" } else { "Beta" })
+                            .size(12)
+                            .color(if lv.stable { p.accent_text } else { p.text_muted }),
+                    ]
+                    .spacing(8),
+                )
+                .on_press(Message::CreateLoaderVersionChanged(lv.version.clone()))
+                .width(Length::Fill)
+                .padding([6, 10])
+                .style(theme::nav_btn(p, sel)),
+            );
+        }
+        container(scrollable(lrows).height(Length::Fill))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(theme::panel_style(p))
+            .into()
+    };
+
+    let loader_options = [
+        ("vanilla", "None"),
+        ("neoforge", "NeoForge"),
+        ("forge", "Forge"),
+        ("fabric", "Fabric"),
+        ("quilt", "Quilt"),
+        ("liteloader", "LiteLoader"),
+    ];
+    let mut loader_col = column![text("Mod Loader").size(12).color(p.text_muted)].spacing(4).width(120);
+    for (id, label) in loader_options {
+        let active = app.create_loader == id;
+        loader_col = loader_col.push(
+            button(text(label).size(12))
+                .on_press(Message::CreateLoaderChanged(id.to_string()))
+                .width(Length::Fill)
+                .padding([5, 10])
+                .style(theme::nav_btn(p, active)),
+        );
+    }
+
+    let loader_section = column![
+        row![loader_table, loader_col]
+            .spacing(12)
+            .height(Length::Fill),
+        row![
+            text_input(app.tr("Search loader...", "Tìm loader..."), &app.create_loader_search)
+                .on_input(Message::CreateLoaderSearchChanged)
+                .size(12)
+                .padding([6, 10])
+                .width(Length::Fill)
+                .style(theme::input_style(p)),
+            button(text(app.tr("Refresh", "Làm mới")).size(12))
+                .on_press(Message::RefreshLoaderVersions)
+                .padding([6, 14])
+                .style(theme::dock_action_btn(p)),
+        ]
+        .spacing(8),
+    ]
+    .spacing(8)
+    .height(Length::FillPortion(2));
+
+    column![
+        text(app.tr("Custom", "Tuỳ chỉnh")).size(16).color(p.text),
+        mc_section,
+        loader_section,
+    ]
+    .spacing(10)
+    .height(Length::Fill)
+    .into()
+}
+
+fn view_create_external(app: &App, p: Palette) -> Element<'_, Message> {
+    let fallback = match app.create_source {
+        CreateSource::ATLauncher => "atlauncher",
+        CreateSource::Ftb => "ftb",
+        _ => "technic",
+    };
+    let search_bar = row![
+        text_input(
+            app.tr("Search modpacks...", "Tìm modpack..."),
+            &app.pack_query,
+        )
+        .on_input(Message::PackQueryChanged)
+        .on_submit(Message::PackSearchSubmit)
+        .size(13)
+        .padding([7, 12])
+        .width(Length::Fill)
+        .style(theme::input_style(p)),
+        button(text(app.tr("Search", "Tìm")).size(13).color(Color::WHITE))
+            .on_press(Message::PackSearchSubmit)
+            .padding([7, 16])
+            .style(theme::primary_btn(p)),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+
+    let mut list = column![].spacing(8);
+    if app.pack_loading {
+        list = list.push(text(app.tr("Searching...", "Đang tìm...")).size(13).color(p.accent_text));
+    } else if app.ext_pack_hits.is_empty() {
+        list = list.push(
+            text(app.tr("No modpacks found. Try another search.", "Không tìm thấy modpack phù hợp."))
+                .size(13)
+                .color(p.text_muted),
+        );
+    } else {
+        for hit in &app.ext_pack_hits {
+            list = list.push(
+                container(
+                    row![
+                        app.icons.render_source(fallback, 36.0),
+                        column![
+                            text(hit.name.clone()).size(14).color(p.text),
+                            text(truncate(&hit.description, 120)).size(12).color(p.text_muted),
+                        ]
+                        .spacing(3)
+                        .width(Length::Fill),
+                        button(text(app.tr("Open Page", "Mở trang")).size(12))
+                            .on_press_maybe(hit.url.clone().map(Message::OpenExternalUrl))
+                            .padding([7, 12])
+                            .style(theme::dock_action_btn(p)),
+                    ]
+                    .spacing(12)
+                    .align_y(Alignment::Center),
+                )
+                .padding(10)
+                .width(Length::Fill)
+                .style(theme::card_style(p, false)),
+            );
+        }
+    }
+
+    column![search_bar, scrollable(list).height(Length::Fill)]
+        .spacing(12)
+        .height(Length::Fill)
+        .into()
 }
 
 fn view_create_bedrock(app: &App, p: Palette) -> Element<'_, Message> {
@@ -1184,7 +1448,7 @@ fn view_create_modpacks(app: &App, p: Palette) -> Element<'_, Message> {
             list = list.push(
                 container(
                     row![
-                        app.icons.render_source("modrinth", 34.0),
+                        render_remote_icon(app, hit.icon_url.as_deref(), "modrinth", 42.0),
                         column![
                             text(hit.title.clone()).size(15).color(p.text),
                             text(truncate(&hit.description, 110))
@@ -1237,7 +1501,7 @@ fn view_create_modpacks(app: &App, p: Palette) -> Element<'_, Message> {
             list = list.push(
                 container(
                     row![
-                        app.icons.render_source("curseforge", 34.0),
+                        render_remote_icon(app, hit.logo_url.as_deref(), "curseforge", 42.0),
                         column![
                             text(hit.name.clone()).size(15).color(p.text),
                             text(truncate(&hit.summary, 110))
@@ -1894,153 +2158,6 @@ fn view_play_hub(app: &App, p: Palette) -> Element<'_, Message> {
     .into()
 }
 
-fn view_servers(app: &App, p: Palette) -> Element<'_, Message> {
-    let types = vec![
-        "vanilla".to_string(),
-        "paper".to_string(),
-        "fabric".to_string(),
-    ];
-    let create_panel = container(
-        column![
-            text(app.tr("Create Local Minecraft Server", "Tạo máy chủ Minecraft cục bộ"))
-                .size(15)
-                .color(p.text),
-            row![
-                text_input("Server Name", &app.srv_name)
-                    .on_input(Message::ServerNameChanged)
-                    .size(13)
-                    .padding([7, 12])
-                    .width(220)
-                    .style(theme::input_style(p)),
-                pick_list(types, Some(app.srv_type.clone()), Message::ServerTypeChanged)
-                    .text_size(13)
-                    .padding([7, 12])
-                    .style(theme::pick_style(p)),
-                text_input("1.21.4", &app.srv_version)
-                    .on_input(Message::ServerVersionChanged)
-                    .size(13)
-                    .padding([7, 12])
-                    .width(110)
-                    .style(theme::input_style(p)),
-                text_input("2048", &app.srv_memory)
-                    .on_input(Message::ServerMemoryChanged)
-                    .size(13)
-                    .padding([7, 12])
-                    .width(90)
-                    .style(theme::input_style(p)),
-                text_input("25565", &app.srv_port)
-                    .on_input(Message::ServerPortChanged)
-                    .size(13)
-                    .padding([7, 12])
-                    .width(90)
-                    .style(theme::input_style(p)),
-            ]
-            .spacing(8),
-            row![
-                checkbox(app.tr("Accept Mojang EULA", "Đồng ý Mojang EULA"), app.srv_eula)
-                    .on_toggle(Message::ServerEulaToggled)
-                    .text_size(13),
-                Space::with_width(Length::Fill),
-                button(
-                    text(if app.srv_creating {
-                        app.tr("Creating...", "Đang tạo...")
-                    } else {
-                        app.tr("Create Server", "Tạo máy chủ")
-                    })
-                    .size(13)
-                    .color(Color::WHITE),
-                )
-                .on_press_maybe((!app.srv_creating).then_some(Message::CreateServer))
-                .padding([8, 16])
-                .style(theme::primary_btn(p)),
-            ]
-            .align_y(Alignment::Center),
-        ]
-        .spacing(10),
-    )
-    .padding(16)
-    .width(Length::Fill)
-    .style(theme::panel_style(p));
-
-    let mut list = column![].spacing(8);
-    if app.servers.is_empty() {
-        list = list.push(
-            text(app.tr("No local servers yet.", "Chưa có máy chủ cục bộ nào."))
-                .size(14)
-                .color(p.text_muted),
-        );
-    } else {
-        for s in &app.servers {
-            let selected = app.selected_server_id.as_deref() == Some(s.id.as_str());
-            let running = app.running_server_ids.contains(&s.id);
-            let card = container(
-                row![
-                    column![
-                        text(format!(
-                            "{}{}",
-                            s.name,
-                            if running { " ● Running" } else { "" }
-                        ))
-                        .size(15)
-                        .color(if running { p.accent_text } else { p.text }),
-                        text(format!(
-                            "{} · {} · {} MB · port {}",
-                            s.server_type, s.mc_version, s.memory_mb, s.port
-                        ))
-                        .size(12)
-                        .color(p.text_muted),
-                    ]
-                    .spacing(2)
-                    .width(Length::Fill),
-                    button(text(app.tr("Folder", "Thư mục")).size(13))
-                        .on_press(Message::OpenServerFolder(s.dir.clone()))
-                        .padding([6, 12])
-                        .style(theme::ghost_btn(p, false)),
-                    button(text(app.tr("Delete", "Xoá")).size(13))
-                        .on_press(Message::DeleteServer(s.id.clone()))
-                        .padding([6, 12])
-                        .style(theme::danger_btn(p)),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            )
-            .padding(12)
-            .width(Length::Fill)
-            .style(theme::card_style(p, selected));
-            list = list.push(mouse_area(card).on_press(Message::SelectServer(s.id.clone())));
-        }
-    }
-
-    container(
-        column![
-            row![
-                text(app.tr("Servers Hub", "Quản lý Máy chủ"))
-                    .size(22)
-                    .color(p.text)
-                    .width(Length::Fill),
-                button(text(app.tr("Open Servers Folder", "Mở thư mục")).size(13))
-                    .on_press(Message::OpenServersFolder)
-                    .padding([7, 14])
-                    .style(theme::ghost_btn(p, false)),
-            ]
-            .align_y(Alignment::Center),
-            create_panel,
-            container(scrollable(list).height(Length::Fill))
-                .padding(14)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(theme::panel_style(p)),
-            n2_views::view_server_console_panel(app, p),
-        ]
-        .spacing(12)
-        .height(Length::Fill),
-    )
-    .padding(18)
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into()
-}
-
 fn settings_tab_matches(tab: SettingsTab, query: &str, vi: bool) -> bool {
     if query.is_empty() {
         return true;
@@ -2623,6 +2740,7 @@ fn view_modal_overlay(app: &App, p: Palette) -> Element<'_, Message> {
         }
         ActiveModal::FoldersMenu => view_folders_menu_modal(app, p),
         ActiveModal::CoopInfo => view_coop_modal(app, p),
+        ActiveModal::NewServer => n2_views::view_new_server_modal(app, p),
     };
 
     let backdrop = mouse_area(
@@ -3025,14 +3143,20 @@ fn view_download_mods_modal(app: &App, p: Palette) -> Element<'_, Message> {
         for hit in &app.dl_mr_hits {
             let sel = app.dl_selected_mr.as_deref() == Some(hit.project_id.as_str());
             let card = container(
-                column![
-                    text(hit.title.clone()).size(14).color(p.text),
-                    text(truncate(&hit.description, 90)).size(12).color(p.text_muted),
-                    text(format!("{} downloads", fmt_downloads(hit.downloads)))
-                        .size(11)
-                        .color(p.accent_text),
+                row![
+                    render_remote_icon(app, hit.icon_url.as_deref(), "modrinth", 38.0),
+                    column![
+                        text(hit.title.clone()).size(14).color(p.text),
+                        text(truncate(&hit.description, 85)).size(12).color(p.text_muted),
+                        text(format!("{} downloads", fmt_downloads(hit.downloads)))
+                            .size(11)
+                            .color(p.accent_text),
+                    ]
+                    .spacing(3)
+                    .width(Length::Fill),
                 ]
-                .spacing(3),
+                .spacing(10)
+                .align_y(Alignment::Center),
             )
             .padding(10)
             .width(Length::Fill)
@@ -3052,14 +3176,20 @@ fn view_download_mods_modal(app: &App, p: Palette) -> Element<'_, Message> {
         for hit in &app.dl_cf_hits {
             let sel = app.dl_selected_cf == Some(hit.id);
             let card = container(
-                column![
-                    text(hit.name.clone()).size(14).color(p.text),
-                    text(truncate(&hit.summary, 90)).size(12).color(p.text_muted),
-                    text(format!("{} downloads", fmt_downloads(hit.download_count)))
-                        .size(11)
-                        .color(p.accent_text),
+                row![
+                    render_remote_icon(app, hit.logo_url.as_deref(), "curseforge", 38.0),
+                    column![
+                        text(hit.name.clone()).size(14).color(p.text),
+                        text(truncate(&hit.summary, 85)).size(12).color(p.text_muted),
+                        text(format!("{} downloads", fmt_downloads(hit.download_count)))
+                            .size(11)
+                            .color(p.accent_text),
+                    ]
+                    .spacing(3)
+                    .width(Length::Fill),
                 ]
-                .spacing(3),
+                .spacing(10)
+                .align_y(Alignment::Center),
             )
             .padding(10)
             .width(Length::Fill)

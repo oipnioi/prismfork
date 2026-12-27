@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Slice N2 views: Mod Bisect modal, Server Console & properties modal,
-//! extra Edit Instance tabs (Worlds/Servers/Screenshots/Other Logs), and About/News.
+//! Slice N2/N3/N4 views: PrismFork 1.0.2 Servers Hub split layout + New Server modal,
+//! Mod Bisect modal, extra Edit Instance tabs, Skins & Capes, and About/News.
 
 use crate::app_state::{fmt_bytes, truncate, App, Message};
 use crate::theme::{self, Palette};
 use iced::widget::{
-    button, checkbox, column, container, row, scrollable, text, text_editor, text_input, Space,
+    button, checkbox, column, container, mouse_area, pick_list, row, scrollable, text,
+    text_editor, text_input, Space,
 };
 use iced::{Alignment, Color, Element, Length};
 use prismfork_core::mod_bisect::BisectOutcome;
@@ -273,108 +274,401 @@ pub fn view_mod_bisect_modal(app: &App, p: Palette) -> Element<'_, Message> {
     .into()
 }
 
-pub fn view_server_console_panel(app: &App, p: Palette) -> Element<'_, Message> {
-    let Some(srv) = app
-        .selected_server_id
-        .as_deref()
-        .and_then(|id| app.servers.iter().find(|s| s.id == id))
-    else {
-        return container(
-            text(app.tr(
-                "Select a server above to start, send console commands, backup worlds, or edit server.properties.",
-                "Chọn 1 máy chủ ở trên để khởi động, gửi lệnh console, sao lưu thế giới hoặc sửa server.properties."
-            ))
-            .size(13)
-            .color(p.text_muted),
-        )
-        .padding(14)
-        .width(Length::Fill)
-        .style(theme::panel_style(p))
-        .into();
-    };
-
-    let running = app.running_server_ids.contains(&srv.id);
-    let lan_ip = servers::local_lan_ip();
-    let ctrl_btn: Element<'_, Message> = if running {
-        row![
-            button(text(app.tr("Stop", "Dừng êm")).size(13))
-                .on_press(Message::StopServer(srv.id.clone()))
-                .padding([7, 14])
-                .style(theme::ghost_btn(p, true)),
-            button(text(app.tr("Kill", "Buộc dừng")).size(13))
-                .on_press(Message::KillServer(srv.id.clone()))
-                .padding([7, 14])
-                .style(theme::danger_btn(p)),
-        ]
-        .spacing(8)
-        .into()
+/// Exact PrismFork 1.0.2 2-column Servers Hub layout (matching user's last screenshot).
+pub fn view_servers_hub(app: &App, p: Palette) -> Element<'_, Message> {
+    let mut left_list = column![].spacing(6);
+    if app.servers.is_empty() {
+        left_list = left_list.push(
+            container(
+                text(app.tr("No servers yet.", "Chưa có server nào."))
+                    .size(12)
+                    .color(p.text_muted),
+            )
+            .padding(12),
+        );
     } else {
-        button(text(app.tr("▶ Start Server", "▶ Khởi động")).size(13).color(Color::WHITE))
-            .on_press(Message::StartServer(srv.id.clone()))
-            .padding([7, 16])
-            .style(theme::primary_btn(p))
-            .into()
-    };
+        for s in &app.servers {
+            let selected = app.selected_server_id.as_deref() == Some(s.id.as_str());
+            let running = app.running_server_ids.contains(&s.id);
+            let card = container(
+                column![
+                    text(format!("{}{}", truncate(&s.name, 22), if running { " ●" } else { "" }))
+                        .size(13)
+                        .color(if running { p.accent_text } else { p.text }),
+                    text(format!("{} · {} · :{}", s.server_type, s.mc_version, s.port))
+                        .size(11)
+                        .color(p.text_muted),
+                ]
+                .spacing(2),
+            )
+            .padding([8, 10])
+            .width(Length::Fill)
+            .style(theme::card_style(p, selected));
+            left_list = left_list.push(mouse_area(card).on_press(Message::SelectServer(s.id.clone())));
+        }
+    }
 
-    container(
+    let left_sidebar = container(
         column![
             row![
-                column![
-                    text(srv.name.clone()).size(16).color(p.text),
-                    text(format!("LAN: {lan_ip}:{}", srv.port)).size(12).color(p.accent_text),
-                ]
-                .spacing(2)
-                .width(Length::Fill),
-                ctrl_btn,
-                button(text("server.properties").size(12))
-                    .on_press(Message::OpenServerProps(srv.id.clone()))
-                    .padding([7, 12])
-                    .style(theme::ghost_btn(p, false)),
-                button(text(app.tr("Backup", "Sao lưu")).size(12))
-                    .on_press(Message::BackupServer(srv.id.clone()))
-                    .padding([7, 12])
-                    .style(theme::ghost_btn(p, false)),
+                button(text(app.tr("+ New Server", "+ Tạo Server")).size(12))
+                    .on_press(Message::OpenNewServerModal)
+                    .width(Length::Fill)
+                    .padding([7, 10])
+                    .style(theme::dock_action_btn(p)),
+                button(text(app.tr("Refresh", "Làm mới")).size(12))
+                    .on_press(Message::RefreshServers)
+                    .padding([7, 10])
+                    .style(theme::dock_action_btn(p)),
             ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-            scrollable(
-                container(
+            .spacing(6),
+            scrollable(left_list).height(Length::Fill),
+        ]
+        .spacing(10)
+        .height(Length::Fill),
+    )
+    .padding(10)
+    .width(240)
+    .height(Length::Fill)
+    .style(theme::rail_style(p));
+
+    let selected = app
+        .selected_server_id
+        .as_deref()
+        .and_then(|id| app.servers.iter().find(|s| s.id == id));
+    let running = selected.is_some_and(|s| app.running_server_ids.contains(&s.id));
+    let lan_ip = servers::local_lan_ip();
+    let title = selected
+        .map(|s| s.name.clone())
+        .unwrap_or_else(|| app.tr("Select or create a local server", "Chọn hoặc tạo máy chủ cục bộ").to_string());
+
+    let status_pill = container(
+        text(if running {
+            app.tr("Running", "Đang chạy")
+        } else {
+            app.tr("Stopped", "Đã dừng")
+        })
+        .size(11)
+        .color(if running { p.accent_text } else { p.text_muted }),
+    )
+    .padding([4, 10])
+    .style(theme::badge_style(
+        if running { p.accent_soft } else { p.surface_alt },
+        if running { p.accent_border } else { p.border },
+        if running { p.accent_text } else { p.text_muted },
+    ));
+
+    let start_id = selected.map(|s| s.id.clone());
+    let join_options: Vec<String> = app
+        .instances
+        .iter()
+        .filter(|i| i.edition == "java")
+        .map(|i| i.name.clone())
+        .collect();
+    let selected_join_name = app
+        .srv_join_instance_id
+        .as_deref()
+        .and_then(|id| app.instances.iter().find(|i| i.id == id))
+        .map(|i| i.name.clone())
+        .or_else(|| join_options.first().cloned());
+
+    let mut ctrl_row = row![
+        button(text(app.tr("Start", "Khởi động")).size(12))
+            .on_press_maybe((!running).then_some(start_id.clone()).flatten().map(Message::StartServer))
+            .padding([6, 12])
+            .style(theme::dock_action_btn(p)),
+        button(text(app.tr("Stop", "Dừng")).size(12))
+            .on_press_maybe(running.then_some(start_id.clone()).flatten().map(Message::StopServer))
+            .padding([6, 12])
+            .style(theme::dock_action_btn(p)),
+        button(text(app.tr("Force Kill", "Buộc dừng")).size(12))
+            .on_press_maybe(running.then_some(start_id.clone()).flatten().map(Message::KillServer))
+            .padding([6, 12])
+            .style(theme::dock_action_btn(p)),
+        button(text(app.tr("Backup World", "Sao lưu")).size(12))
+            .on_press_maybe(start_id.clone().map(Message::BackupServer))
+            .padding([6, 12])
+            .style(theme::dock_action_btn(p)),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+
+    if let Some(s) = selected {
+        ctrl_row = ctrl_row
+            .push(
+                button(text(app.tr("Folder", "Thư mục")).size(12))
+                    .on_press(Message::OpenServerFolder(s.dir.clone()))
+                    .padding([6, 12])
+                    .style(theme::dock_action_btn(p)),
+            )
+            .push(
+                button(text(app.tr("Delete", "Xoá")).size(12))
+                    .on_press(Message::DeleteServer(s.id.clone()))
+                    .padding([6, 12])
+                    .style(theme::danger_btn(p)),
+            );
+    }
+
+    let join_row = row![
+        text(app.tr("Join with:", "Vào bằng:")).size(12).color(p.text_muted),
+        pick_list(
+            join_options,
+            selected_join_name,
+            Message::ServerJoinInstancePicked,
+        )
+        .placeholder(app.tr("No Java instance", "Chưa có bản Java"))
+        .text_size(12)
+        .padding([6, 10])
+        .width(Length::Fill)
+        .style(theme::pick_style(p)),
+        button(text("Join 127.0.0.1").size(12))
+            .on_press_maybe(selected.is_some().then_some(Message::JoinLocalServer))
+            .padding([6, 12])
+            .style(theme::dock_action_btn(p)),
+        button(text(format!("Copy LAN ({lan_ip})")).size(12))
+            .on_press(Message::CopyLanAddress)
+            .padding([6, 12])
+            .style(theme::dock_action_btn(p)),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    let sub_tabs = row![
+        button(text("Console").size(12))
+            .on_press(Message::ServerTabProps(false))
+            .padding([6, 14])
+            .style(theme::pill_tab_btn(p, !app.srv_tab_props)),
+        button(text("server.properties").size(12))
+            .on_press_maybe(selected.is_some().then_some(Message::ServerTabProps(true)))
+            .padding([6, 14])
+            .style(theme::pill_tab_btn(p, app.srv_tab_props)),
+    ]
+    .spacing(4);
+
+    let pane_body: Element<'_, Message> = if app.srv_tab_props && selected.is_some() {
+        column![
+            text_editor(&app.server_props_content)
+                .on_action(Message::ServerPropsDraftChanged)
+                .size(12)
+                .height(Length::Fill),
+            row![
+                Space::with_width(Length::Fill),
+                button(text(app.tr("Save server.properties", "Lưu server.properties")).size(13).color(Color::WHITE))
+                    .on_press(Message::SaveServerProps)
+                    .padding([7, 16])
+                    .style(theme::primary_btn(p)),
+            ],
+        ]
+        .spacing(8)
+        .height(Length::Fill)
+        .into()
+    } else {
+        column![
+            container(
+                scrollable(
                     text(if app.server_log_text.is_empty() {
-                        app.tr("Server console output will appear here.", "Log máy chủ sẽ hiển thị tại đây.")
-                            .to_string()
+                        ""
                     } else {
-                        app.server_log_text.clone()
+                        &app.server_log_text
                     })
                     .size(12)
                     .color(p.text_soft),
                 )
-                .padding(10)
                 .width(Length::Fill)
-                .style(theme::card_style(p, false)),
+                .height(Length::Fill),
             )
-            .height(170),
+            .padding(12)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(theme::card_style(p, false)),
             row![
                 text_input(
-                    app.tr("Type command (e.g. say hello, op name)...", "Nhập lệnh (vd: say hello)..."),
+                    app.tr(
+                        "Type server command and press Enter (e.g. whitelist add Steve)...",
+                        "Nhập lệnh máy chủ rồi nhấn Enter (vd: whitelist add Steve)..."
+                    ),
                     &app.server_cmd_draft,
                 )
                 .on_input(Message::ServerCmdDraftChanged)
                 .on_submit(Message::SendServerCmd)
-                .size(13)
-                .padding([7, 12])
+                .size(12)
+                .padding([8, 12])
                 .width(Length::Fill)
                 .style(theme::input_style(p)),
-                button(text(app.tr("Send", "Gửi")).size(13).color(Color::WHITE))
+                button(text(app.tr("Send", "Gửi")).size(12).color(Color::WHITE))
                     .on_press_maybe(running.then_some(Message::SendServerCmd))
-                    .padding([7, 16])
+                    .padding([8, 14])
                     .style(theme::primary_btn(p)),
             ]
             .spacing(8),
         ]
-        .spacing(10),
+        .spacing(8)
+        .height(Length::Fill)
+        .into()
+    };
+
+    let right_pane = container(
+        column![
+            row![
+                text(title).size(19).color(p.text).width(Length::Fill),
+                status_pill,
+            ]
+            .align_y(Alignment::Center),
+            ctrl_row,
+            join_row,
+            sub_tabs,
+            pane_body,
+        ]
+        .spacing(10)
+        .height(Length::Fill),
     )
     .padding(14)
     .width(Length::Fill)
+    .height(Length::Fill);
+
+    row![left_sidebar, right_pane]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+pub fn view_new_server_modal(app: &App, p: Palette) -> Element<'_, Message> {
+    let types = vec![
+        "vanilla".to_string(),
+        "paper".to_string(),
+        "fabric".to_string(),
+    ];
+    let mc_versions: Vec<String> = app
+        .mojang_versions
+        .iter()
+        .filter(|v| v.version_type == "release")
+        .map(|v| v.id.clone())
+        .collect();
+    let ram_presets = vec![
+        "1024".to_string(),
+        "2048".to_string(),
+        "4096".to_string(),
+        "6144".to_string(),
+        "8192".to_string(),
+    ];
+
+    container(
+        column![
+            row![
+                text(app.tr("Create Local Minecraft Server", "Tạo máy chủ Minecraft cục bộ"))
+                    .size(18)
+                    .color(p.text)
+                    .width(Length::Fill),
+                button(text(app.tr("Close", "Đóng")).size(12))
+                    .on_press(Message::CloseModal)
+                    .padding([6, 12])
+                    .style(theme::ghost_btn(p, false)),
+            ]
+            .align_y(Alignment::Center),
+            column![
+                text(app.tr("Server Name", "Tên máy chủ")).size(12).color(p.text_muted),
+                text_input("My Survival Server", &app.srv_name)
+                    .on_input(Message::ServerNameChanged)
+                    .size(13)
+                    .padding([8, 12])
+                    .width(Length::Fill)
+                    .style(theme::input_style(p)),
+            ]
+            .spacing(4),
+            row![
+                column![
+                    text(app.tr("Server Type", "Loại máy chủ")).size(12).color(p.text_muted),
+                    pick_list(types, Some(app.srv_type.clone()), Message::ServerTypeChanged)
+                        .text_size(13)
+                        .padding([8, 12])
+                        .width(Length::Fill)
+                        .style(theme::pick_style(p)),
+                ]
+                .spacing(4)
+                .width(Length::Fill),
+                column![
+                    text(app.tr("Minecraft Version", "Phiên bản Minecraft")).size(12).color(p.text_muted),
+                    pick_list(
+                        mc_versions,
+                        if app.srv_version.is_empty() {
+                            None
+                        } else {
+                            Some(app.srv_version.clone())
+                        },
+                        Message::ServerVersionChanged,
+                    )
+                    .placeholder(app.tr("Loading versions...", "Đang tải phiên bản..."))
+                    .text_size(13)
+                    .padding([8, 12])
+                    .width(Length::Fill)
+                    .style(theme::pick_style(p)),
+                ]
+                .spacing(4)
+                .width(Length::Fill),
+            ]
+            .spacing(12),
+            row![
+                column![
+                    text(app.tr("Memory / RAM (MB) — 2048 MB = 2 GB", "Bộ nhớ RAM (MB) — 2048 MB = 2 GB"))
+                        .size(12)
+                        .color(p.text_muted),
+                    pick_list(ram_presets, Some(app.srv_memory.clone()), Message::ServerMemoryChanged)
+                        .text_size(13)
+                        .padding([8, 12])
+                        .width(Length::Fill)
+                        .style(theme::pick_style(p)),
+                ]
+                .spacing(4)
+                .width(Length::Fill),
+                column![
+                    text(app.tr("Network Port (default 25565)", "Cổng mạng / Port (mặc định 25565)"))
+                        .size(12)
+                        .color(p.text_muted),
+                    text_input("25565", &app.srv_port)
+                        .on_input(Message::ServerPortChanged)
+                        .size(13)
+                        .padding([8, 12])
+                        .width(Length::Fill)
+                        .style(theme::input_style(p)),
+                ]
+                .spacing(4)
+                .width(Length::Fill),
+            ]
+            .spacing(12),
+            checkbox(
+                app.tr(
+                    "I accept the Mojang Minecraft Server EULA",
+                    "Tôi đồng ý với Mojang Minecraft Server EULA"
+                ),
+                app.srv_eula,
+            )
+            .on_toggle(Message::ServerEulaToggled)
+            .text_size(13),
+            row![
+                Space::with_width(Length::Fill),
+                button(text(app.tr("Cancel", "Huỷ")).size(13))
+                    .on_press(Message::CloseModal)
+                    .padding([8, 16])
+                    .style(theme::ghost_btn(p, false)),
+                button(
+                    text(if app.srv_creating {
+                        app.tr("Creating...", "Đang tạo...")
+                    } else {
+                        app.tr("Create Server", "Tạo máy chủ")
+                    })
+                    .size(13)
+                    .color(Color::WHITE),
+                )
+                .on_press_maybe((!app.srv_creating).then_some(Message::CreateServer))
+                .padding([8, 18])
+                .style(theme::primary_btn(p)),
+            ]
+            .spacing(8),
+        ]
+        .spacing(14),
+    )
+    .padding(20)
+    .width(560)
     .style(theme::panel_style(p))
     .into()
 }
